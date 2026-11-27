@@ -47,6 +47,36 @@ export interface FeatureAvailability {
   module: boolean;
 }
 
+/**
+ * Os recursos que dependem do que a empresa faz (Maicol, 27/11/2026). O plano
+ * libera o recurso; a empresa que não trabalha com aquilo não o vê. Vale para
+ * a sessão, para as telas e para as rotas, porque todos leem daqui.
+ */
+export type BusinessLines = {
+  worksWithQuickPrint?: boolean | null;
+  worksWithOffset?: boolean | null;
+};
+
+export const BUSINESS_LINE_FEATURES: Record<
+  string,
+  (lines: BusinessLines) => boolean
+> = {
+  // O papel: o cadastro de Papéis, o tipo Gráfica do produto, a contagem de
+  // folhas, a sangria e as folhas de acerto
+  paper_register: (lines) =>
+    !!lines.worksWithQuickPrint || !!lines.worksWithOffset,
+};
+
+export const applyBusinessLines = (
+  features: Record<string, boolean>,
+  lines: BusinessLines,
+) => {
+  for (const [key, enabled] of Object.entries(BUSINESS_LINE_FEATURES)) {
+    if (features[key] && !enabled(lines)) delete features[key];
+  }
+  return features;
+};
+
 @Injectable()
 export class PlanControlService {
   constructor(private prisma: PrismaService) {}
@@ -77,6 +107,8 @@ export class PlanControlService {
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
       select: {
+        worksWithQuickPrint: true,
+        worksWithOffset: true,
         Subscription: {
           where: {
             status: 'ACTIVE',
@@ -151,6 +183,9 @@ export class PlanControlService {
         features[sf.feature.key] = true;
       }
     });
+
+    // O que a empresa não faz não aparece, mesmo com o plano incluindo
+    applyBusinessLines(features, company);
 
     // Processar limits (SISTEMA DINÂMICO)
     const limits: CompanyLimits = {};

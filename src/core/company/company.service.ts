@@ -7,6 +7,7 @@ import {
 import { SECTORS_WITH_BASE_PRODUCTS } from 'src/seeds/company-base-products';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
+import { BusinessLinesDto } from './dto/business-lines.dto';
 import { PlugService } from '../../svc/plug/plug.service';
 import {
   ClientKind,
@@ -49,6 +50,12 @@ export type CompanyWithFiscalRelations = Prisma.CompanyGetPayload<{
     address?: true;
   };
 }>;
+
+const BUSINESS_LINES_SELECT = {
+  worksWithQuickPrint: true,
+  worksWithOffset: true,
+  worksWithRental: true,
+} as const;
 
 @Injectable()
 export class CompanyService {
@@ -1810,6 +1817,28 @@ export class CompanyService {
       console.error(error);
       throw error;
     }
+  }
+
+  /** O que a empresa faz: gráfica e locação, fora dos setores (27/11/2026). */
+  async businessLines(companyId: string) {
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: BUSINESS_LINES_SELECT,
+    });
+    if (!company) throw new NotFoundException('Empresa não encontrada');
+    return company;
+  }
+
+  async saveBusinessLines(companyId: string, dto: BusinessLinesDto) {
+    return this.prisma.company.update({
+      where: { id: companyId },
+      data: {
+        worksWithQuickPrint: dto.worksWithQuickPrint,
+        worksWithOffset: dto.worksWithOffset,
+        worksWithRental: dto.worksWithRental,
+      },
+      select: BUSINESS_LINES_SELECT,
+    });
   }
 
   private async createDefaultClient(companyId: string) {

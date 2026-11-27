@@ -17,6 +17,7 @@ import {
 import { CompanyService } from './company.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
+import { BusinessLinesDto } from './dto/business-lines.dto';
 import { CreateCompanyHistoryDto } from './dto/create-company-history.dto';
 import { ListCompanyHistoryDto } from './dto/list-company-history.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
@@ -99,6 +100,23 @@ export class CompanyController {
   })
   async createMissingDefaultItems(@Param('companyId') companyId: string) {
     return await this.companyService.createMissingDefaultItems(companyId);
+  }
+
+  // O que a empresa faz (27/11/2026): antes das rotas com :id
+  @Get('business-lines')
+  @HasPermission('view', 'company_settings:company')
+  @ApiOperation({ summary: 'Se a empresa trabalha com gráfica e locação' })
+  businessLines(@Req() req) {
+    return this.companyService.businessLines(req.user.companyId);
+  }
+
+  // Rota nova: a permissão já recusa, fora do modo observar da classe
+  @Patch('business-lines')
+  @HasPermission('edit', 'company_settings:company')
+  @ObservePermissions(false)
+  @ApiOperation({ summary: 'Liga ou desliga gráfica e locação na empresa' })
+  saveBusinessLines(@Req() req, @Body() dto: BusinessLinesDto) {
+    return this.companyService.saveBusinessLines(req.user.companyId, dto);
   }
 
   @Get('check/:cnpj')

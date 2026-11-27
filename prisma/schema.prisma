@@ -42,6 +42,12 @@ model Company {
   // Quando a empresa disse quais são os setores de produção dela (área 9
   // §4.16; Maicol, 26/11/2026): a etapa aparece uma vez, no LITE em diante
   productionSectorsSetAt DateTime?
+  /// O que a empresa faz, fora dos setores (Maicol, 27/11/2026): quem não
+  /// liga não vê papel nem locação em tela nenhuma. O papel (paper_register)
+  /// vale com a gráfica rápida ou a offset ligada
+  worksWithQuickPrint    Boolean                        @default(false)
+  worksWithOffset        Boolean                        @default(false)
+  worksWithRental        Boolean                        @default(false)
   facebook               String?
   instagram              String?
   linkedin               String?

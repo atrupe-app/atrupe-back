@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { PlanControlService } from './plan-control.service';
+import { applyBusinessLines, PlanControlService } from './plan-control.service';
 import { PrismaService } from 'nestjs-prisma';
 
 describe('PlanControlService', () => {
@@ -644,5 +644,34 @@ describe('PlanControlService', () => {
         service.enforceUserLimit('company-1'),
       ).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('O que a empresa faz e os recursos do plano (27/11/2026)', () => {
+  const plan = () => ({ paper_register: true, cost_base: true });
+
+  it('sem gráfica ligada, o papel some mesmo com o plano incluindo', () => {
+    expect(applyBusinessLines(plan(), {})).toEqual({ cost_base: true });
+    expect(
+      applyBusinessLines(plan(), {
+        worksWithQuickPrint: false,
+        worksWithOffset: false,
+      }),
+    ).toEqual({ cost_base: true });
+  });
+
+  it('com a gráfica rápida ou a offset, o papel fica', () => {
+    expect(
+      applyBusinessLines(plan(), { worksWithQuickPrint: true }).paper_register,
+    ).toBe(true);
+    expect(
+      applyBusinessLines(plan(), { worksWithOffset: true }).paper_register,
+    ).toBe(true);
+  });
+
+  it('a chave não dá o que o plano não tem', () => {
+    expect(
+      applyBusinessLines({ cost_base: true }, { worksWithQuickPrint: true }),
+    ).toEqual({ cost_base: true });
   });
 });
