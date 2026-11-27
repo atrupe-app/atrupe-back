@@ -199,6 +199,38 @@ function receivedDay(value: string | undefined, boundary: 'start' | 'end') {
   return date;
 }
 
+/**
+ * A receita do item repartida pelas linhas de cobrança (Maicol, 27/11/2026):
+ * cada linha vai para o setor dela, na proporção do valor (o desconto do
+ * item segue junto). A linha sem setor vai para o setor do produto. O setor
+ * que trabalha sem cobrar não recebe nada: é intencional. Sem linhas, ou com
+ * todas zeradas, o item inteiro fica no setor do produto.
+ */
+export function chargeShares(
+  value: number,
+  items: {
+    totalValue: number | null;
+    productItem?: { sectorId: string | null } | null;
+  }[],
+  fallbackSectorId: string | null,
+): { sectorId: string; value: number }[] {
+  const lines = (items ?? []).filter((item) => (item.totalValue ?? 0) > 0);
+  const total = lines.reduce((sum, item) => sum + (item.totalValue ?? 0), 0);
+  if (!lines.length || total <= 0) {
+    return fallbackSectorId ? [{ sectorId: fallbackSectorId, value }] : [];
+  }
+  const shares = new Map<string, number>();
+  for (const item of lines) {
+    const sectorId = item.productItem?.sectorId ?? fallbackSectorId;
+    if (!sectorId) continue;
+    shares.set(
+      sectorId,
+      (shares.get(sectorId) ?? 0) + (value * (item.totalValue ?? 0)) / total,
+    );
+  }
+  return [...shares].map(([sectorId, share]) => ({ sectorId, value: share }));
+}
+
 @Injectable()
 export class ReportService {
   constructor(
@@ -1545,6 +1577,13 @@ export class ReportService {
         },
         // O material de venda direta entra no setor dele (PO, 14/10/2026)
         material: { select: { sectorId: true } },
+        // As linhas de cobrança, cada uma com o setor dela (27/11/2026)
+        items: {
+          select: {
+            totalValue: true,
+            productItem: { select: { sectorId: true } },
+          },
+        },
         // O item montado se reparte pelos setores das etapas (ORC-11)
         snapshot: { select: { data: true } },
       },
@@ -1592,10 +1631,12 @@ export class ReportService {
         return;
       }
 
-      const sectorId = qp.product?.sectorId ?? qp.material?.sectorId;
-      if (!sectorId || !sectorTotals[sectorId]) return;
-
-      sectorTotals[sectorId].value += value;
+      const fallback = qp.product?.sectorId ?? qp.material?.sectorId ?? null;
+      for (const share of chargeShares(value, qp.items, fallback)) {
+        if (sectorTotals[share.sectorId]) {
+          sectorTotals[share.sectorId].value += share.value;
+        }
+      }
     });
 
     // O setor inativo só aparece quando teve venda no período

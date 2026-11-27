@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ReportService } from './report.service';
+import { chargeShares, ReportService } from './report.service';
 import { PrismaService } from 'nestjs-prisma';
 import { QuotationService } from '../../core/sale/quotation/quotation.service';
 import { OrderService } from '../../core/sale/order/order.service';
@@ -540,5 +540,47 @@ describe('ReportService', () => {
         { name: 'Ana', value: 400, count: 2 },
       ]);
     });
+  });
+});
+
+describe('chargeShares: a receita por linha de cobrança (27/11/2026)', () => {
+  const line = (totalValue: number | null, sectorId: string | null) => ({
+    totalValue,
+    productItem: { sectorId },
+  });
+
+  it('cada linha vai para o setor dela, na proporção, com o desconto junto', () => {
+    // Carro adesivado: R$ 800 de impressão e R$ 200 de instalação, com 10%
+    // de desconto no item (R$ 900)
+    expect(
+      chargeShares(90000, [line(80000, 'imp'), line(20000, 'inst')], 'imp'),
+    ).toEqual([
+      { sectorId: 'imp', value: 72000 },
+      { sectorId: 'inst', value: 18000 },
+    ]);
+  });
+
+  it('a linha sem setor vai para o setor do produto', () => {
+    expect(
+      chargeShares(10000, [line(6000, 'inst'), line(4000, null)], 'imp'),
+    ).toEqual([
+      { sectorId: 'inst', value: 6000 },
+      { sectorId: 'imp', value: 4000 },
+    ]);
+  });
+
+  it('sem linhas ou com tudo zerado, o item fica no setor do produto', () => {
+    expect(chargeShares(5000, [], 'imp')).toEqual([
+      { sectorId: 'imp', value: 5000 },
+    ]);
+    expect(
+      chargeShares(5000, [line(0, 'inst'), line(null, 'x')], 'imp'),
+    ).toEqual([{ sectorId: 'imp', value: 5000 }]);
+    expect(chargeShares(5000, [], null)).toEqual([]);
+  });
+
+  it('o setor que não cobra não recebe nada', () => {
+    const shares = chargeShares(10000, [line(10000, 'imp')], 'imp');
+    expect(shares.map((share) => share.sectorId)).toEqual(['imp']);
   });
 });
