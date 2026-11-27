@@ -790,7 +790,6 @@ describe('ProductionStageService: etapas das agendas da empresa', () => {
         reference: '4-V1',
         client: 'Padaria',
         item: 'Carro adesivado',
-        waitingFor: ['Impressão'],
         fixed: true,
       });
       // O fluxo inteiro do item, com a etapa desta linha marcada

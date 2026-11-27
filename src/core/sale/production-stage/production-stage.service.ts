@@ -643,15 +643,6 @@ export class ProductionStageService {
               status: other.status,
               current: other.id === row.id,
             })),
-          waitingFor: siblings
-            .filter(
-              (other) =>
-                other.quotationProductId === row.quotationProductId &&
-                other.scheduleId === row.scheduleId &&
-                other.order < row.order &&
-                !['DONE', 'CANCELED'].includes(other.status),
-            )
-            .map((other) => other.stage.name),
         };
       }),
     };
