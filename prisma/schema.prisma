@@ -1959,6 +1959,8 @@ model ProductItem {
   sector                 CompanySector?         @relation(fields: [sectorId], references: [id], onDelete: SetNull)
   product                Product                @relation(fields: [productId], references: [id])
   quotationProductItem   QuotationProductItem[]
+  /// As etapas da composição que esta cobrança paga
+  assemblyBlocks         AssemblyBlock[]
   DefaultUnitOfMeasure   DefaultUnitOfMeasure?  @relation(fields: [defaultUnitOfMeasureId], references: [id])
   defaultUnitOfMeasureId String?
 
@@ -2232,6 +2234,11 @@ model AssemblyBlock {
   localRules           Json?
   /// Linhas do processo tiradas só deste produto (CP-21)
   removedSourceLineIds String[]
+  /// A cobrança do produto que paga esta etapa (Maicol, 27/11/2026): a etapa
+  /// que veio de uma etapa de cobrança do LITE aponta para ela. Nulo na
+  /// etapa que não é cobrada (Criação, Acabamento)
+  chargeItemId         String?
+  chargeItem           ProductItem?      @relation(fields: [chargeItemId], references: [id], onDelete: SetNull)
   position             Int               @default(0)
   createdAt            DateTime          @default(now())
   assembly             ProductAssembly   @relation(fields: [assemblyId], references: [id], onDelete: Cascade)

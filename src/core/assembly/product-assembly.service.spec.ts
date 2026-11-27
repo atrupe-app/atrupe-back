@@ -285,6 +285,42 @@ describe('ProductAssemblyService', () => {
     expect(third.baseBlockId).toBe(second.id);
   });
 
+  // Cada etapa do LITE vira uma etapa, uma a uma (27/11/2026)
+  it('duas cobranças no mesmo setor viram duas etapas, cada uma com a sua cobrança', async () => {
+    prisma.product.findFirst
+      .mockResolvedValueOnce(product())
+      .mockResolvedValueOnce({
+        productionStages: [{ id: 's-1', isActive: true }],
+        items: [
+          { id: 'u-imp', name: 'Impressão por m²', sectorId: 's-2' },
+          { id: 'u-lam', name: 'Laminação por m²', sectorId: 's-2' },
+          { id: 'u-inst', name: 'Instalação', sectorId: 's-3' },
+          { id: 'u-frete', name: 'Frete', sectorId: null },
+        ],
+      });
+    prisma.companySector.findMany = jest.fn().mockResolvedValue([
+      { id: 's-1', name: 'Criação' },
+      { id: 's-2', name: 'Impressão' },
+      { id: 's-3', name: 'Instalação' },
+    ]);
+
+    expect(await service.fromFlow(ctx)).toEqual({ created: 4 });
+    const created = tx.assemblyBlock.create.mock.calls.map(([arg]) => [
+      arg.data.name,
+      arg.data.sectorId,
+      arg.data.chargeItemId,
+    ]);
+    expect(created).toEqual([
+      // O ícone livre: sem cobrança
+      ['Criação', 's-1', null],
+      // O setor com duas cobranças: uma etapa para cada, com o nome dela
+      ['Impressão por m²', 's-2', 'u-imp'],
+      ['Laminação por m²', 's-2', 'u-lam'],
+      // Uma cobrança só no setor: o nome do setor, ligada à cobrança
+      ['Instalação', 's-3', 'u-inst'],
+    ]);
+  });
+
   it('o fluxo não mexe na composição que já tem etapas', async () => {
     prisma.productAssembly.findUnique.mockResolvedValue(
       assembly([processBlock()]),

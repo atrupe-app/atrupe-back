@@ -85,6 +85,11 @@ import {
   SaleRules,
 } from './engine/types';
 import { BASE_RULES, FINISHING_RULES, mergeRules, rulesOf } from './sale-rules';
+import {
+  fixedSectors,
+  parseStages,
+  withFixedStages,
+} from '../product/production-flow';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
 export const VARIATION_NOT_FOUND = 'Variação não encontrada';
@@ -662,46 +667,70 @@ export class ProductAssemblyService {
     if (assembly.blocks.length) bad('A composição já tem etapas');
     const product = await this.prisma.product.findFirst({
       where: { id: ctx.productId, companyId: ctx.companyId },
-      select: { productionStages: true },
+      select: {
+        productionStages: true,
+        items: {
+          select: { id: true, name: true, sectorId: true },
+          orderBy: { position: 'asc' },
+        },
+      },
     });
-    const raw = product?.productionStages;
-    const stages = (
-      (typeof raw === 'string' ? JSON.parse(raw) : raw) as
-        | { id: string; isActive?: boolean }[]
-        | null
+    // O fluxo do LITE inteiro: os ícones livres e os setores das etapas de
+    // cobrança, que ficam no fluxo mesmo sem estar na lista de ícones
+    const units = product?.items ?? [];
+    const stages = withFixedStages(
+      parseStages(product?.productionStages),
+      fixedSectors(units),
     )
-      ?.filter((stage) => stage?.isActive !== false)
+      .filter((stage) => stage.isActive)
       .map((stage) => stage.id);
-    if (!stages?.length) bad('O produto não tem fluxo de produção');
+    if (!stages.length) bad('O produto não tem fluxo de produção');
     const sectors = await this.prisma.companySector.findMany({
       where: {
-        id: { in: stages! },
+        id: { in: stages },
         companyId: ctx.companyId,
         isActive: true,
         isProductionStage: true,
       },
       select: { id: true, name: true },
     });
-    const ordered = [...new Set(stages!)]
+    const ordered = [...new Set(stages)]
       .map((id) => sectors.find((sector) => sector.id === id))
       .filter((sector): sector is { id: string; name: string } => !!sector);
     if (!ordered.length) bad('O fluxo não tem setor de produção ativo');
-    // Cada etapa depende da anterior, na ordem dos ícones: na produção, a
-    // seguinte espera a anterior (no ELITE, não nascem todas liberadas). É
-    // o mesmo que acrescentar cada etapa depois da outra: com dependência,
-    // as regras de acabamento (FL-2, MS-5)
+    // Cada etapa do LITE vira uma etapa da composição, uma a uma (Maicol,
+    // 27/11/2026): o setor com duas cobranças (Impressão e Laminação, as duas
+    // na Impressão) vira duas etapas, cada uma com o nome e a cobrança dela.
+    // Com uma cobrança só, ou sem cobrança, a etapa leva o nome do setor
+    const steps = ordered.flatMap((sector) => {
+      const charged = units.filter((unit) => unit.sectorId === sector.id);
+      if (charged.length <= 1) {
+        return [
+          { name: sector.name, sector, chargeItemId: charged[0]?.id ?? null },
+        ];
+      }
+      return charged.map((unit) => ({
+        name: unit.name?.trim() || sector.name,
+        sector,
+        chargeItemId: unit.id,
+      }));
+    });
+    // Cada etapa depende da anterior, na ordem dos ícones: é o mesmo que
+    // acrescentar cada etapa depois da outra, com as regras de acabamento
+    // (FL-2, MS-5). A empresa marca depois o que anda em paralelo
     await this.prisma.$transaction(async (tx) => {
       let previous: string | null = null;
-      for (const [position, sector] of ordered.entries()) {
+      for (const [position, step] of steps.entries()) {
         const id = randomUUID();
         await tx.assemblyBlock.create({
           data: {
             id,
             assemblyId: assembly.id,
             type: 'OWN',
-            name: sector.name,
-            sectorId: sector.id,
-            taskType: sector.name,
+            name: step.name,
+            sectorId: step.sector.id,
+            taskType: step.sector.name,
+            chargeItemId: step.chargeItemId,
             dependsOn: previous ? [previous] : [],
             baseBlockId: previous,
             position,
@@ -711,7 +740,7 @@ export class ProductAssemblyService {
         previous = id;
       }
     });
-    return { created: ordered.length };
+    return { created: steps.length };
   }
 
   async updateBlock(ctx: Ctx, blockId: string, dto: UpdateBlockDto) {
