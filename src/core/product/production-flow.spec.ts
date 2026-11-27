@@ -154,4 +154,41 @@ describe('o fluxo de produção do LITE (área 9 §4.16)', () => {
       ),
     ).toBeNull();
   });
+
+  // Duas cobranças no mesmo setor (Impressão por m² e Laminação por m², as
+  // duas na Impressão): o LITE mostra um ícone só, e concluir o ícone conclui
+  // o setor naquele item (Maicol, 27/11/2026)
+  it('várias etapas de cobrança no mesmo setor viram um ícone só', () => {
+    expect(
+      fixedSectors([
+        { sectorId: 'imp' },
+        { sectorId: 'imp' },
+        { sectorId: 'inst' },
+      ]),
+    ).toEqual(['imp', 'inst']);
+    expect(
+      itemFlow(
+        [{ id: 'cri', isActive: true }],
+        [
+          { sectorId: 'imp', zeroed: false },
+          { sectorId: 'imp', zeroed: false },
+          { sectorId: 'inst', zeroed: false },
+        ],
+      ),
+    ).toEqual([
+      { stageId: 'cri', fixed: false },
+      { stageId: 'imp', fixed: true },
+      { stageId: 'inst', fixed: true },
+    ]);
+    // Uma das duas zerada: o ícone do setor continua, pela outra
+    expect(
+      itemFlow(
+        [],
+        [
+          { sectorId: 'imp', zeroed: true },
+          { sectorId: 'imp', zeroed: false },
+        ],
+      ),
+    ).toEqual([{ stageId: 'imp', fixed: true }]);
+  });
 });
