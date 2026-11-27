@@ -1512,15 +1512,18 @@ export class ReportService {
       name: string;
       icon: string;
       value: number;
+      isActive: boolean;
     }[];
     generalTotal: number;
   }> {
     const { startDate, endDate } = this.getDateRange(filters);
 
-    // Fetch all active sectors for the company
-    const activeSectors = await this.prisma.companySector.findMany({
-      where: { companyId, isActive: true },
-      select: { id: true, name: true, icon: true, color: true },
+    // Todos os setores, ativos ou não: a venda fica no setor em que foi feita,
+    // mesmo que ele seja inativado depois (Maicol, 27/11/2026). Antes, a venda
+    // do setor inativo entrava no total geral e em nenhum setor
+    const companySectors = await this.prisma.companySector.findMany({
+      where: { companyId },
+      select: { id: true, name: true, icon: true, color: true, isActive: true },
       orderBy: { name: 'asc' },
     });
 
@@ -1547,18 +1550,24 @@ export class ReportService {
       },
     });
 
-    // Initialize all active sectors with value 0
     const sectorTotals: Record<
       string,
-      { id: string; name: string; icon: string; value: number }
+      {
+        id: string;
+        name: string;
+        icon: string;
+        value: number;
+        isActive: boolean;
+      }
     > = {};
 
-    activeSectors.forEach((sector) => {
+    companySectors.forEach((sector) => {
       sectorTotals[sector.id] = {
         id: sector.id,
         name: sector.name,
         icon: sector.icon || '',
         value: 0,
+        isActive: sector.isActive,
       };
     });
 
@@ -1589,9 +1598,10 @@ export class ReportService {
       sectorTotals[sectorId].value += value;
     });
 
-    const sectors = Object.values(sectorTotals).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    // O setor inativo só aparece quando teve venda no período
+    const sectors = Object.values(sectorTotals)
+      .filter((sector) => sector.isActive || sector.value !== 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     return { sectors, generalTotal };
   }
