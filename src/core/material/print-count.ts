@@ -10,20 +10,23 @@ import {
  * A contagem de folhas da gráfica rápida no LITE (12/11/2026), sem custo:
  *
  * - **sangria variável (GR-1.1):** a peça ocupa a folha com a sangria dos
- *   dois lados. Vale a do item, senão a do produto, senão a do setor, senão
- *   2 mm por lado;
+ *   dois lados. Vale a do item, senão a do produto, senão a da empresa,
+ *   senão 2 mm por lado;
  * - **folhas de acerto:** as folhas que a máquina gasta para acertar, por
- *   trabalho, somadas às do pedido. Do produto, senão do setor, senão
+ *   trabalho, somadas às do pedido. Do produto, senão da empresa, senão
  *   nenhuma.
+ *
+ * O padrão era do setor; passou para a empresa em 27/11/2026 (Maicol): a
+ * gráfica é ligada na empresa, fora dos setores.
  *
  * Medidas em mm.
  */
 
 export const DEFAULT_BLEED_MM = 2;
 
-/** O que a contagem lê do setor, junto do produto. */
+/** O que a contagem lê da empresa, junto do produto. */
 export const PRINT_PRODUCT_RELATIONS = {
-  sector: { select: { bleedMm: true, setupSheets: true } },
+  company: { select: { printBleedMm: true, printSetupSheets: true } },
 } satisfies Prisma.ProductInclude;
 
 /** O produto como a contagem lê, para os selects do item. */
@@ -37,7 +40,7 @@ export const PRINT_PRODUCT_SELECT = {
 export type BleedSource =
   | 'ITEM'
   | 'PRODUCT'
-  | 'SECTOR'
+  | 'COMPANY'
   | 'DEFAULT'
   | 'COMPOSITION';
 
@@ -65,7 +68,10 @@ export type PrintSpec = {
 export type PrintProduct = {
   bleedMm: number | null;
   setupSheets: number | null;
-  sector?: { bleedMm: number | null; setupSheets: number | null } | null;
+  company?: {
+    printBleedMm: number | null;
+    printSetupSheets: number | null;
+  } | null;
 };
 
 export type PrintCount = SheetCount & {
@@ -94,8 +100,9 @@ export function bleedOf(
   if (isNumber(product?.bleedMm) && product.bleedMm >= 0) {
     return { mm: product.bleedMm, source: 'PRODUCT' };
   }
-  if (isNumber(product?.sector?.bleedMm) && product.sector.bleedMm >= 0) {
-    return { mm: product.sector.bleedMm, source: 'SECTOR' };
+  const company = product?.company?.printBleedMm;
+  if (isNumber(company) && company >= 0) {
+    return { mm: company, source: 'COMPANY' };
   }
   return { mm: DEFAULT_BLEED_MM, source: 'DEFAULT' };
 }
@@ -103,7 +110,7 @@ export function bleedOf(
 export function setupSheetsOf(product: PrintProduct | null | undefined) {
   const value = isNumber(product?.setupSheets)
     ? product.setupSheets
-    : product?.sector?.setupSheets;
+    : product?.company?.printSetupSheets;
   return isNumber(value) && value > 0 ? Math.floor(value) : 0;
 }
 

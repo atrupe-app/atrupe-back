@@ -55,6 +55,8 @@ const BUSINESS_LINES_SELECT = {
   worksWithQuickPrint: true,
   worksWithOffset: true,
   worksWithRental: true,
+  printBleedMm: true,
+  printSetupSheets: true,
 } as const;
 
 @Injectable()
@@ -1836,6 +1838,8 @@ export class CompanyService {
         worksWithQuickPrint: dto.worksWithQuickPrint,
         worksWithOffset: dto.worksWithOffset,
         worksWithRental: dto.worksWithRental,
+        printBleedMm: dto.printBleedMm,
+        printSetupSheets: dto.printSetupSheets,
       },
       select: BUSINESS_LINES_SELECT,
     });

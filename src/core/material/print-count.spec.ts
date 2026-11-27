@@ -25,26 +25,26 @@ const A4 = {
 const product = (over: Partial<PrintProduct> = {}): PrintProduct => ({
   bleedMm: null,
   setupSheets: null,
-  sector: null,
+  company: null,
   ...over,
 });
 
 const card = { width: 50, height: 90 };
 
 describe('bleedOf: a sangria em uso e de onde vem (GR-1.1)', () => {
-  it('item, depois produto, depois setor, depois 2 mm', () => {
-    const sector = { bleedMm: 3, setupSheets: null };
-    expect(bleedOf({ bleedMm: 0 }, product({ bleedMm: 1, sector }))).toEqual({
+  it('item, depois produto, depois empresa, depois 2 mm', () => {
+    const company = { printBleedMm: 3, printSetupSheets: null };
+    expect(bleedOf({ bleedMm: 0 }, product({ bleedMm: 1, company }))).toEqual({
       mm: 0,
       source: 'ITEM',
     });
-    expect(bleedOf(null, product({ bleedMm: 1, sector }))).toEqual({
+    expect(bleedOf(null, product({ bleedMm: 1, company }))).toEqual({
       mm: 1,
       source: 'PRODUCT',
     });
-    expect(bleedOf(null, product({ sector }))).toEqual({
+    expect(bleedOf(null, product({ company }))).toEqual({
       mm: 3,
-      source: 'SECTOR',
+      source: 'COMPANY',
     });
     expect(bleedOf(null, null)).toEqual({
       mm: DEFAULT_BLEED_MM,
@@ -52,10 +52,10 @@ describe('bleedOf: a sangria em uso e de onde vem (GR-1.1)', () => {
     });
   });
 
-  it('as folhas de acerto: do produto, senão do setor, senão nenhuma', () => {
-    const sector = { bleedMm: null, setupSheets: 5 };
-    expect(setupSheetsOf(product({ setupSheets: 2, sector }))).toBe(2);
-    expect(setupSheetsOf(product({ sector }))).toBe(5);
+  it('as folhas de acerto: do produto, senão da empresa, senão nenhuma', () => {
+    const company = { printBleedMm: null, printSetupSheets: 5 };
+    expect(setupSheetsOf(product({ setupSheets: 2, company }))).toBe(2);
+    expect(setupSheetsOf(product({ company }))).toBe(5);
     expect(setupSheetsOf(null)).toBe(0);
   });
 });
@@ -85,7 +85,9 @@ describe('printCounts', () => {
       piece: card,
       pieces: 1000,
       paper: A3,
-      product: product({ sector: { bleedMm: null, setupSheets: 3 } }),
+      product: product({
+        company: { printBleedMm: null, printSetupSheets: 3 },
+      }),
       spec: null,
     });
     expect(count).toMatchObject({

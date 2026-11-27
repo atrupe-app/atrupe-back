@@ -16,7 +16,7 @@ const stored = (over: Record<string, unknown> = {}) => ({
   id: 'prod-1',
   bleedMm: null,
   setupSheets: null,
-  sector: { bleedMm: 3, setupSheets: 5 },
+  company: { printBleedMm: 3, printSetupSheets: 5 },
   items: [{ width: 50, height: 90 }],
   variations: [{ id: 'var-1', paper: A3 }],
   ...over,
@@ -36,12 +36,12 @@ describe('PrintService', () => {
     service = new PrintService(prisma);
   });
 
-  it('a configuração diz o que herda do setor e o valor em uso', async () => {
+  it('a configuração diz o que herda da empresa e o valor em uso', async () => {
     const settings = await service.settings('emp-1', 'prod-1');
     expect(settings).toMatchObject({
       bleedMm: null,
-      sector: { bleedMm: 3, setupSheets: 5 },
-      effective: { bleedMm: 3, bleedSource: 'SECTOR', setupSheets: 5 },
+      company: { bleedMm: 3, setupSheets: 5 },
+      effective: { bleedMm: 3, bleedSource: 'COMPANY', setupSheets: 5 },
     });
     expect(prisma.product.findFirst.mock.calls[0][0].where).toEqual({
       id: 'prod-1',

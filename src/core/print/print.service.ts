@@ -38,16 +38,16 @@ export class PrintService {
     return product;
   }
 
-  /** O que o produto define, o que herda do setor e o valor em uso. */
+  /** O que o produto define, o que herda da empresa e o valor em uso. */
   async settings(companyId: string, id: string) {
     const product = await this.productOf(companyId, id);
     const bleed = bleedOf(null, product);
     return {
       bleedMm: product.bleedMm,
       setupSheets: product.setupSheets,
-      sector: {
-        bleedMm: product.sector?.bleedMm ?? null,
-        setupSheets: product.sector?.setupSheets ?? null,
+      company: {
+        bleedMm: product.company?.printBleedMm ?? null,
+        setupSheets: product.company?.printSetupSheets ?? null,
       },
       effective: {
         bleedMm: bleed.mm,

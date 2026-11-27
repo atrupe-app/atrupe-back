@@ -48,6 +48,11 @@ model Company {
   worksWithQuickPrint    Boolean                        @default(false)
   worksWithOffset        Boolean                        @default(false)
   worksWithRental        Boolean                        @default(false)
+  /// O padrão da gráfica na empresa (27/11/2026; antes era do setor): a
+  /// sangria por lado, em mm (nulo = 2 mm), e as folhas de acerto por
+  /// trabalho (nulo = nenhuma). O produto pode ter os dele
+  printBleedMm           Float?
+  printSetupSheets       Int?
   facebook               String?
   instagram              String?
   linkedin               String?

@@ -1,4 +1,12 @@
-import { IsBoolean, IsOptional } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  Max,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -20,4 +28,27 @@ export class BusinessLinesDto {
   @IsBoolean()
   @ApiPropertyOptional({ description: 'Locação' })
   worksWithRental?: boolean;
+
+  // O padrão da gráfica (antes era do setor): nulo volta ao padrão do sistema
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber()
+  @Min(0)
+  @Max(20)
+  @ApiPropertyOptional({
+    description: 'Sangria padrão por lado, em mm (nulo = 2 mm)',
+    nullable: true,
+  })
+  printBleedMm?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  @ApiPropertyOptional({
+    description: 'Folhas de acerto por trabalho (nulo = nenhuma)',
+    nullable: true,
+  })
+  printSetupSheets?: number | null;
 }
