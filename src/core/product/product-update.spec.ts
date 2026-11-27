@@ -178,17 +178,13 @@ describe('ProductService.update: a estrutura do produto', () => {
     expect(data()).toMatchObject({ structure: 'SHEET', isOutsourced: false });
   });
 
-  // O tipo trava depois de usado em orçamento (25/11/2026)
-  it('produto já usado em orçamento não troca de tipo', async () => {
+  // O tipo troca mesmo depois de usado em orçamento (27/11/2026; a trava de
+  // 25/11 saiu)
+  it('produto já usado em orçamento troca de tipo', async () => {
     prisma.quotationProduct.count.mockResolvedValue(3);
-    await expect(
-      service.update('pr-1', { structure: 'SHEET' } as any),
-    ).rejects.toThrow('já foi usado em orçamento');
-    expect(prisma.product.update).not.toHaveBeenCalled();
-    // Pela empresa do produto, como o "onde é usado" da tela
-    expect(prisma.quotationProduct.count).toHaveBeenCalledWith({
-      where: soldItemsWhere('c-1', 'pr-1'),
-    });
+    await service.update('pr-1', { structure: 'SHEET' } as any);
+    expect(data()).toMatchObject({ structure: 'SHEET' });
+    // O "onde é usado" da tela continua contando pela empresa do produto
     expect(soldItemsWhere('c-1', 'pr-1')).toEqual({
       productId: 'pr-1',
       quotation: { companyId: 'c-1' },
