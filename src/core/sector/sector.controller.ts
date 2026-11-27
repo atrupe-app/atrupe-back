@@ -33,6 +33,7 @@ import { PlanControlService } from '../plan/plan-control.service';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { SectorFilterDto } from './dto/filter.dto';
 import { ProductionSetupDto } from './dto/production-setup.dto';
+import { ActivateSectorDto } from './dto/activate-sector.dto';
 import {
   ApiTags,
   ApiOperation,
@@ -156,6 +157,42 @@ export class SectorController {
   })
   async findOne(@Req() req, @Param('id') id: string) {
     return this.withValues(req, await this.sectorService.findOne(id));
+  }
+
+  // A lista de produtos de fábrica da primeira ativação (27/11/2026)
+  @Get(':id/base-products')
+  @HasPermission('view', 'company_settings:sectors')
+  @TenantResource('companySector')
+  @ApiOperation({
+    summary: 'Os produtos de fábrica do setor, enquanto não foram oferecidos',
+  })
+  async baseProducts(@Param('id') id: string) {
+    return this.sectorService.baseProducts(id);
+  }
+
+  // O aviso antes de inativar (27/11/2026)
+  @Get(':id/inactivation-impact')
+  @HasPermission('view', 'company_settings:sectors')
+  @TenantResource('companySector')
+  @ApiOperation({
+    summary: 'Quantos produtos são inativados e quantos perdem a etapa',
+  })
+  async inactivationImpact(@Param('id') id: string) {
+    return this.sectorService.inactivationImpact(id);
+  }
+
+  // Rota nova: a permissão já recusa, fora do modo observar da classe
+  @Post(':id/activate')
+  @HasPermission('edit', 'company_settings:sectors')
+  @ObservePermissions(false)
+  @TenantResource('companySector')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('sectors_configuration')
+  @ApiOperation({
+    summary: 'Ativa o setor; na primeira vez, com os produtos escolhidos',
+  })
+  async activate(@Param('id') id: string, @Body() dto: ActivateSectorDto) {
+    return this.sectorService.activate(id, dto.codes);
   }
 
   @Patch(':id')

@@ -243,6 +243,13 @@ model CompanySector {
   /// (nulo = 2 mm), e as folhas de acerto por trabalho (nulo = nenhuma)
   bleedMm                     Float?
   setupSheets                 Int?
+  /// O setor da base do sistema de onde este nasceu (27/11/2026): é por ele
+  /// que a lista de produtos de fábrica é achada, mesmo com o nome trocado.
+  /// Nulo no setor criado pela empresa e nos setores das contas antigas
+  baseName                    String?
+  /// Quando a lista de produtos de fábrica foi oferecida, na primeira
+  /// ativação do setor. Nulo = ainda não foi; a lista aparece uma vez só
+  baseProductsOfferedAt       DateTime?
   asset                       Asset[]
   assetGroups                 AssetGroup[]
   materials                   Material[]

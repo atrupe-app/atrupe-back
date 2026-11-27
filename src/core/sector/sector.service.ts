@@ -15,6 +15,13 @@ import {
   SectorNature,
 } from '@prisma/client';
 import { normalizeText } from '../material/material-text';
+import {
+  baseProductsOfSector,
+  createSectorBaseSelection,
+} from 'src/seeds/company-base-products';
+
+export const BASE_PRODUCT_NOT_FOUND =
+  'Um dos produtos escolhidos não é da lista deste setor';
 
 // Entrega e Cliente Retira são as etapas de entrega do sistema (as mesmas
 // de DELIVERY_STAGES na agenda): não nascem como setor de produção
@@ -141,6 +148,18 @@ export class SectorService {
         where: { ...this.productionWhere(companyId), id: { in: [...active] } },
         data: { isActive: true },
       });
+      // Inativar o setor inativa os grupos e os produtos dele, como na tela
+      // de Setores (Maicol, 27/11/2026): antes, por aqui, o produto ficava
+      // ativo num setor inativo
+      const turnedOff = await tx.companySector.findMany({
+        where: {
+          ...this.productionWhere(companyId),
+          id: { notIn: [...active] },
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      for (const row of turnedOff) await this.inactivateContents(tx, row.id);
       await tx.companySector.updateMany({
         where: {
           ...this.productionWhere(companyId),
@@ -233,43 +252,140 @@ export class SectorService {
     return this.prisma.companySector.findFirst({ where: { id: id } });
   }
 
+  /**
+   * Inativar o setor inativa os grupos e os produtos dele. Reativar o setor
+   * não os traz de volta: quem quiser reativa à mão (Maicol, 27/11/2026).
+   */
+  private async inactivateContents(
+    db: Pick<Prisma.TransactionClient, 'category' | 'product' | 'productItem'>,
+    id: string,
+  ) {
+    await db.category.updateMany({
+      where: { sectorId: id, isActive: true },
+      data: { isActive: false },
+    });
+    // Os produtos do setor e os dos grupos do setor
+    await db.product.updateMany({
+      where: { ...this.ownProducts(id), isActive: true },
+      data: { isActive: false },
+    });
+    // O produto de outro setor que passa por este perde a etapa, sem mais
+    // nenhuma mudança (Maicol, 27/11/2026); a cobrança ligada a este setor
+    // fica sem setor
+    const passing = await db.product.findMany({
+      where: this.passingProducts(id),
+      select: { id: true, productionStages: true },
+    });
+    for (const product of passing) {
+      const stages = Array.isArray(product.productionStages)
+        ? (product.productionStages as { id?: string }[])
+        : [];
+      const kept = stages.filter((stage) => stage?.id !== id);
+      await db.product.update({
+        where: { id: product.id },
+        data: {
+          productionStages: kept.length
+            ? (kept as Prisma.InputJsonValue)
+            : Prisma.DbNull,
+        },
+      });
+    }
+    await db.productItem.updateMany({
+      where: { sectorId: id, product: { NOT: this.ownProducts(id) } },
+      data: { sectorId: null },
+    });
+  }
+
+  /** Os produtos do setor e os dos grupos do setor. */
+  private ownProducts(id: string): Prisma.ProductWhereInput {
+    return { OR: [{ sectorId: id }, { category: { sectorId: id } }] };
+  }
+
+  /** Os produtos de outros setores que têm este setor como etapa. */
+  private passingProducts(id: string): Prisma.ProductWhereInput {
+    return {
+      NOT: this.ownProducts(id),
+      productionStages: { array_contains: [{ id }] },
+    };
+  }
+
+  /**
+   * O que inativar o setor muda, para o aviso da tela: quantos produtos
+   * ativos dele serão inativados e quantos de outros setores perdem a etapa.
+   */
+  async inactivationImpact(id: string) {
+    const [ownProducts, passingProducts] = await Promise.all([
+      this.prisma.product.count({
+        where: { ...this.ownProducts(id), isActive: true },
+      }),
+      this.prisma.product.count({
+        where: { ...this.passingProducts(id), isActive: true },
+      }),
+    ]);
+    return { ownProducts, passingProducts };
+  }
+
+  /**
+   * A lista de produtos de fábrica do setor, que aparece uma vez só, na
+   * primeira ativação. Setor criado pela empresa e setor de conta antiga não
+   * têm lista.
+   */
+  async baseProducts(id: string) {
+    const sector = await this.prisma.companySector.findUnique({
+      where: { id },
+      select: { baseName: true, baseProductsOfferedAt: true },
+    });
+    if (!sector) throw new NotFoundException('Setor não encontrado.');
+    const pending = !!sector.baseName && !sector.baseProductsOfferedAt;
+    return {
+      pending,
+      products: pending ? baseProductsOfSector(sector.baseName as string) : [],
+    };
+  }
+
+  /**
+   * Ativa o setor. Na primeira vez, cria os produtos de fábrica escolhidos
+   * (só eles) e marca a lista como oferecida; depois disso, só ativa.
+   */
+  async activate(id: string, codes: string[]) {
+    const sector = await this.prisma.companySector.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        companyId: true,
+        baseName: true,
+        baseProductsOfferedAt: true,
+      },
+    });
+    if (!sector) throw new NotFoundException('Setor não encontrado.');
+    const pending = !!sector.baseName && !sector.baseProductsOfferedAt;
+    if (pending) {
+      const offered = new Set(
+        baseProductsOfSector(sector.baseName as string).map((row) => row.code),
+      );
+      if (codes.some((code) => !offered.has(code))) {
+        throw new BadRequestException(BASE_PRODUCT_NOT_FOUND);
+      }
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const created = pending
+        ? await createSectorBaseSelection(tx, sector.companyId, sector, codes)
+        : { products: 0 };
+      const updated = await tx.companySector.update({
+        where: { id },
+        data: {
+          isActive: true,
+          ...(pending ? { baseProductsOfferedAt: new Date() } : {}),
+        },
+      });
+      return { sector: updated, createdProducts: created.products };
+    });
+  }
+
   async update(id: string, updateSectorDto: UpdateSectorDto) {
-    // Só processa se o updateSectorDto.isActive for explicitamente false
     if (updateSectorDto !== undefined && updateSectorDto.isActive === false) {
-      // Inativar categorias relacionadas ao setor quando o setor for inativado
-      await this.prisma.category.updateMany({
-        where: {
-          sectorId: id,
-          isActive: true, // Só inativa categorias que estão ativas
-        },
-        data: {
-          isActive: false,
-        },
-      });
-
-      // Inativar produtos diretamente associados ao setor
-      await this.prisma.product.updateMany({
-        where: {
-          sectorId: id,
-          isActive: true, // Só inativa produtos que estão ativos
-        },
-        data: {
-          isActive: false,
-        },
-      });
-
-      // Inativar produtos das categorias associadas ao setor
-      await this.prisma.product.updateMany({
-        where: {
-          category: {
-            sectorId: id,
-          },
-          isActive: true, // Só inativa produtos que estão ativos
-        },
-        data: {
-          isActive: false,
-        },
-      });
+      await this.inactivateContents(this.prisma, id);
     }
 
     const data: Prisma.CompanySectorUncheckedUpdateInput = {

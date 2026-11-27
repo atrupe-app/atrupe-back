@@ -2,16 +2,16 @@ import { randomUUID } from 'crypto';
 import { CategoryKind, type Prisma, type PrismaClient } from '@prisma/client';
 import { unitSectorFromFlow } from 'src/core/product/production-flow';
 import { BASE_PRODUCTS, type ProductType } from './products-base';
-import { BASE_PRODUCTS_CATEGORIES } from './products-categories';
-import { createSectorBaseProducts } from './sector-base-products';
+import { sectorBaseProducts } from './sector-base-products';
 
 /**
- * Os grupos e os produtos que a conta nova recebe (27/11/2026).
+ * Os produtos de fábrica de um setor (27/11/2026).
  *
- * Um lugar só: a criação da conta chamava este trecho copiado em dois
- * serviços, e a base tinha de ser mudada duas vezes. Os produtos são gravados
- * em lote, porque a base passou de 25 para 172 produtos e um a um a criação da
- * conta ficaria lenta.
+ * A conta nova nasce com os setores que têm produtos de fábrica inativos e
+ * sem produto nenhum. Na primeira ativação de cada setor, a empresa vê a
+ * lista do setor, toda marcada, e confirma o que vende: só esses produtos
+ * são criados, com os grupos deles. Ativar tudo na criação da conta e
+ * inativar depois deixava lixo no cadastro.
  */
 
 type Db = Pick<
@@ -19,22 +19,31 @@ type Db = Pick<
   'companySector' | 'category' | 'product' | 'productItem'
 >;
 
-type Sector = { id: string; name: string };
-type Category = { id: string; name: string; sectorId: string | null };
+type Sector = { id: string; name: string; baseName?: string | null };
 
-/** Cria os grupos de produtos da conta nova, cada um no seu setor. */
-export async function createBaseProductCategories(db: Db, companyId: string) {
-  const sectors = await db.companySector.findMany({ where: { companyId } });
-  await db.category.createMany({
-    data: BASE_PRODUCTS_CATEGORIES.map((category) => ({
-      name: category.name,
-      kind: CategoryKind.PRODUCT,
-      companyId,
-      sectorId: sectors.find((sector) => sector.name === category.sectorName)
-        ?.id,
-    })),
-  });
-}
+/** Os setores da base que têm produtos de fábrica: nascem inativos. */
+export const SECTORS_WITH_BASE_PRODUCTS = new Set(
+  BASE_PRODUCTS.map((product) => product.setorNome),
+);
+
+const UNIT_LABEL: Record<string, string> = {
+  AREA: 'm²',
+  LENGTH: 'm',
+  UNITY: 'un',
+  DURATION: 'h',
+  DISTANCE: 'km',
+};
+
+/** A lista que a tela mostra na primeira ativação do setor. */
+export const baseProductsOfSector = (baseName: string) =>
+  BASE_PRODUCTS.filter((product) => product.setorNome === baseName).map(
+    (product) => ({
+      code: product.codigo,
+      name: product.nome,
+      group: product.categoriaNome,
+      unit: UNIT_LABEL[product.produto[0]?.tipo] ?? 'un',
+    }),
+  );
 
 /** A medida padrão do item, nos campos do cadastro. */
 const dimensionsOf = (item: ProductType['produto'][number]) => {
@@ -49,32 +58,30 @@ const dimensionsOf = (item: ProductType['produto'][number]) => {
 };
 
 /**
- * As linhas a gravar: o produto e as suas unidades de venda. O produto sem
- * setor ou sem grupo na conta fica de fora, com aviso.
+ * As linhas a gravar para os produtos escolhidos de um setor: o produto e a
+ * sua unidade de venda. `categoryIdOf` devolve o grupo do setor pelo nome.
  */
 export function baseProductRows(
   companyId: string,
+  sector: Sector,
   sectors: Sector[],
-  categories: Category[],
-  warn: (message: string) => void = () => undefined,
+  categoryIdOf: (name: string) => string,
+  codes: string[],
   startedAt = Date.now(),
 ) {
   const products: Prisma.ProductCreateManyInput[] = [];
   const items: Prisma.ProductItemCreateManyInput[] = [];
+  const wanted = new Set(codes);
+  // As etapas apontam para os setores pelo nome de fábrica: o setor pode ter
+  // sido renomeado antes de ser ativado
+  const byBaseName = (name: string) =>
+    sectors.find((item) => (item.baseName ?? item.name) === name);
 
-  BASE_PRODUCTS.forEach((data, index) => {
-    const sector = sectors.find((item) => item.name === data.setorNome);
-    if (!sector) return warn(`Setor não encontrado: ${data.setorNome}`);
-    // O grupo é do setor: o mesmo nome pode existir em dois setores
-    const category = categories.find(
-      (item) => item.name === data.categoriaNome && item.sectorId === sector.id,
-    );
-    if (!category) {
-      return warn(`Categoria não encontrada: ${data.categoriaNome}`);
-    }
-
+  BASE_PRODUCTS.filter(
+    (data) => data.setorNome === sector.baseName && wanted.has(data.codigo),
+  ).forEach((data, index) => {
     const productionStages = data.etapasProducao
-      .map((name) => sectors.find((item) => item.name === name))
+      .map(byBaseName)
       .filter((item): item is Sector => !!item)
       .map((item) => ({ id: item.id, isActive: true }));
 
@@ -86,7 +93,7 @@ export function baseProductRows(
       createdAt: new Date(startedAt + index),
       name: data.nome,
       code: data.codigo,
-      categoryId: category.id,
+      categoryId: categoryIdOf(data.categoriaNome),
       sectorId: sector.id,
       companyId,
       ...(productionStages.length ? { productionStages } : {}),
@@ -122,24 +129,93 @@ export function baseProductRows(
   return { products, items };
 }
 
-/** Cria os produtos da conta nova e o Produto base de cada setor. */
-export async function createBaseProducts(
+/**
+ * Cria, no setor, os produtos de fábrica escolhidos, os grupos deles e o
+ * "Produto base" do setor (a porta para vender o que não está cadastrado).
+ * O código que a empresa já tem não é criado de novo. Devolve quantos criou.
+ */
+export async function createSectorBaseSelection(
   db: Db,
   companyId: string,
-  warn?: (message: string) => void,
+  sector: Sector,
+  codes: string[],
 ) {
-  const sectors = await db.companySector.findMany({ where: { companyId } });
-  const categories = await db.category.findMany({ where: { companyId } });
+  if (!sector.baseName) return { products: 0 };
+  const sectors: Sector[] = await db.companySector.findMany({
+    where: { companyId },
+    select: { id: true, name: true, baseName: true },
+  });
+  const existing = await db.product.findMany({
+    where: { companyId, code: { not: null } },
+    select: { code: true },
+  });
+  const taken = new Set(existing.map((product) => product.code));
+  const fresh = codes.filter((code) => !taken.has(code));
 
-  const rows = baseProductRows(companyId, sectors, categories, warn);
-  await db.product.createMany({ data: rows.products });
-  await db.productItem.createMany({ data: rows.items });
-
-  const bases = await createSectorBaseProducts(
-    db,
-    companyId,
-    sectors,
-    categories,
+  const base = sectorBaseProducts().find(
+    (item) => item.setorNome === sector.baseName,
   );
-  return { products: rows.products.length, bases };
+  // Os grupos dos produtos escolhidos e o do Produto base
+  const groupNames = new Set(
+    BASE_PRODUCTS.filter(
+      (data) =>
+        data.setorNome === sector.baseName && fresh.includes(data.codigo),
+    ).map((data) => data.categoriaNome),
+  );
+  if (base && !taken.has(base.codigo)) groupNames.add(base.categoriaNome);
+
+  const categories = await db.category.findMany({
+    where: { companyId, sectorId: sector.id, kind: CategoryKind.PRODUCT },
+    select: { id: true, name: true },
+  });
+  const categoryIds = new Map(categories.map((row) => [row.name, row.id]));
+  const newCategories = [...groupNames]
+    .filter((name) => !categoryIds.has(name))
+    .map((name) => ({
+      id: randomUUID(),
+      name,
+      kind: CategoryKind.PRODUCT,
+      companyId,
+      sectorId: sector.id,
+    }));
+  if (newCategories.length) {
+    await db.category.createMany({ data: newCategories });
+    newCategories.forEach((row) => categoryIds.set(row.name, row.id));
+  }
+
+  const rows = baseProductRows(
+    companyId,
+    sector,
+    sectors,
+    (name) => categoryIds.get(name) as string,
+    fresh,
+  );
+  if (base && !taken.has(base.codigo)) {
+    const id = randomUUID();
+    rows.products.push({
+      id,
+      createdAt: new Date(Date.now() + rows.products.length),
+      name: base.nome,
+      code: base.codigo,
+      categoryId: categoryIds.get(base.categoriaNome) as string,
+      sectorId: sector.id,
+      companyId,
+      productionStages: [{ id: sector.id, isActive: true }],
+      isStandard: true,
+      allowEditValues: true,
+      allowEditDescription: true,
+    });
+    rows.items.push({
+      name: base.nome,
+      productId: id,
+      unitKind: 'UNITY',
+      salePrice: 0,
+      unitCost: 0,
+    });
+  }
+  if (rows.products.length) {
+    await db.product.createMany({ data: rows.products });
+    await db.productItem.createMany({ data: rows.items });
+  }
+  return { products: rows.products.length };
 }

@@ -1,8 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  createBaseProductCategories,
-  createBaseProducts,
-} from 'src/seeds/company-base-products';
+import { SECTORS_WITH_BASE_PRODUCTS } from 'src/seeds/company-base-products';
 import {
   ClientKind,
   Prisma,
@@ -116,30 +113,6 @@ export class CompanySeedsService {
       checkMethod: async (companyId: string) => {
         const existing = await this.prisma.role.findMany({
           where: { companyId, name: { not: 'Admin' } },
-        });
-        return existing.length > 0;
-      },
-    },
-    {
-      name: 'product-categories',
-      logMessage: 'Creating Product categories...',
-      createMethod: (companyId: string) =>
-        this.createDefaultProductCategories(companyId),
-      checkMethod: async (companyId: string) => {
-        const existing = await this.prisma.category.findMany({
-          where: { companyId, kind: 'PRODUCT' },
-        });
-        return existing.length > 0;
-      },
-    },
-    {
-      name: 'products',
-      logMessage: 'Creating Products...',
-      createMethod: (companyId: string) =>
-        this.createDefaultProducts(companyId),
-      checkMethod: async (companyId: string) => {
-        const existing = await this.prisma.product.findMany({
-          where: { companyId },
         });
         return existing.length > 0;
       },
@@ -314,6 +287,10 @@ export class CompanySeedsService {
       isProductionStage: sector.isProductionStage,
       isSystem: sector.isSystem,
       companyId: companyId,
+      // O setor que tem produtos de fábrica nasce inativo e sem produtos: na
+      // primeira ativação a empresa escolhe o que vende (Maicol, 27/11/2026)
+      baseName: sector.name,
+      isActive: !SECTORS_WITH_BASE_PRODUCTS.has(sector.name),
     }));
 
     await this.prisma.companySector.createMany({ data: companySectors });
@@ -731,19 +708,6 @@ export class CompanySeedsService {
 
     this.logger.log(
       `Motivos de rejeição e tags de orçamento criados para empresa ${companyId}`,
-    );
-  }
-
-  private async createDefaultProductCategories(companyId: string) {
-    await createBaseProductCategories(this.prisma, companyId);
-  }
-
-  private async createDefaultProducts(companyId: string) {
-    const created = await createBaseProducts(this.prisma, companyId, (text) =>
-      this.logger.warn(text),
-    );
-    this.logger.log(
-      `${created.products} produtos padrão e ${created.bases} produtos base criados com sucesso!`,
     );
   }
 

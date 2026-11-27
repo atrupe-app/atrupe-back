@@ -166,8 +166,20 @@ describe('Setor: unidade de venda, cor, natureza e rateio', () => {
 
 describe('SectorService: "Seus setores de produção" (área 9 §4.16)', () => {
   const tx = {
-    companySector: { updateMany: jest.fn(), create: jest.fn() },
+    companySector: {
+      updateMany: jest.fn(),
+      create: jest.fn(),
+      // Os que estavam ativos e saem da lista
+      findMany: jest.fn().mockResolvedValue([{ id: 'serig' }]),
+    },
     company: { update: jest.fn() },
+    category: { updateMany: jest.fn() },
+    product: {
+      updateMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
+    },
+    productItem: { updateMany: jest.fn() },
   };
   const prisma: any = {
     company: {
@@ -234,6 +246,14 @@ describe('SectorService: "Seus setores de produção" (área 9 §4.16)', () => {
       }),
     });
     expect(tx.company.update).toHaveBeenCalled();
+    // O setor que sai leva os grupos e os produtos dele (27/11/2026)
+    expect(tx.category.updateMany).toHaveBeenCalledWith({
+      where: { sectorId: 'serig', isActive: true },
+      data: { isActive: false },
+    });
+    expect(tx.product.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { isActive: false } }),
+    );
   });
 
   it('sem nenhum setor, recusa', async () => {
@@ -293,5 +313,172 @@ describe('SectorService: "Seus setores de produção" (área 9 §4.16)', () => {
     ).rejects.toThrow(sectorNameTaken('Financeiro'));
     expect(tx.companySector.create).not.toHaveBeenCalled();
     expect(tx.company.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('SectorService: ativar e inativar o setor (27/11/2026)', () => {
+  const tx: any = {
+    companySector: {
+      findMany: jest.fn(),
+      update: jest.fn(async ({ data }) => ({ id: 'imp', ...data })),
+    },
+    category: { findMany: jest.fn(), createMany: jest.fn() },
+    product: { findMany: jest.fn(), createMany: jest.fn() },
+    productItem: { createMany: jest.fn() },
+  };
+  const prisma: any = {
+    companySector: { findUnique: jest.fn(), update: jest.fn() },
+    category: { updateMany: jest.fn() },
+    product: {
+      updateMany: jest.fn(),
+      findMany: jest.fn(),
+      update: jest.fn(),
+      count: jest.fn(),
+    },
+    productItem: { updateMany: jest.fn() },
+    $transaction: jest.fn((fn) => fn(tx)),
+  };
+  const service = new SectorService(prisma);
+  const pending = {
+    id: 'imp',
+    name: 'Impressão',
+    companyId: 'c-1',
+    baseName: 'Impressão',
+    baseProductsOfferedAt: null,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    tx.companySector.findMany.mockResolvedValue([
+      { id: 'imp', name: 'Impressão', baseName: 'Impressão' },
+      { id: 'prod', name: 'Acabamento', baseName: 'Produção' },
+    ]);
+    tx.category.findMany.mockResolvedValue([]);
+    tx.product.findMany.mockResolvedValue([]);
+    prisma.product.findMany.mockResolvedValue([]);
+  });
+
+  it('a lista de fábrica aparece só no setor que ainda não a recebeu', async () => {
+    prisma.companySector.findUnique.mockResolvedValue(pending);
+    const first = await service.baseProducts('imp');
+    expect(first.pending).toBe(true);
+    expect(first.products).toHaveLength(51);
+    expect(first.products[0]).toEqual({
+      code: 'LOIMP',
+      name: 'Lona impressa',
+      group: 'Solvente',
+      unit: 'm²',
+    });
+    // Conta antiga (lista marcada na migração) e setor criado pela empresa
+    for (const row of [
+      { ...pending, baseProductsOfferedAt: new Date() },
+      { ...pending, baseName: null },
+    ]) {
+      prisma.companySector.findUnique.mockResolvedValue(row);
+      expect(await service.baseProducts('imp')).toEqual({
+        pending: false,
+        products: [],
+      });
+    }
+  });
+
+  it('a primeira ativação cria só os escolhidos, os grupos deles e o Produto base', async () => {
+    prisma.companySector.findUnique.mockResolvedValue(pending);
+    const result = await service.activate('imp', ['LOIMP', 'BANER']);
+    const products = tx.product.createMany.mock.calls[0][0].data;
+    const base = products.find((row: any) =>
+      row.name.startsWith('Produto base'),
+    );
+    expect(base).toMatchObject({ allowEditValues: true, sectorId: 'imp' });
+    expect(products.map((row: any) => row.code).sort()).toEqual(
+      ['BANER', 'LOIMP', base.code].sort(),
+    );
+    expect(result.createdProducts).toBe(3);
+    // Só o grupo dos escolhidos: nenhum grupo vazio
+    expect(
+      tx.category.createMany.mock.calls[0][0].data.map((row: any) => [
+        row.name,
+        row.sectorId,
+      ]),
+    ).toEqual([['Solvente', 'imp']]);
+    // A etapa acha o setor pelo nome de fábrica, mesmo renomeado
+    const banner = products.find((row: any) => row.code === 'BANER');
+    expect(banner.productionStages).toEqual([
+      { id: 'imp', isActive: true },
+      { id: 'prod', isActive: true },
+    ]);
+    expect(tx.companySector.update).toHaveBeenCalledWith({
+      where: { id: 'imp' },
+      data: { isActive: true, baseProductsOfferedAt: expect.any(Date) },
+    });
+  });
+
+  it('o código que a empresa já tem não é criado de novo', async () => {
+    prisma.companySector.findUnique.mockResolvedValue(pending);
+    tx.product.findMany.mockResolvedValue([{ code: 'LOIMP' }]);
+    await service.activate('imp', ['LOIMP', 'BANER']);
+    const codes = tx.product.createMany.mock.calls[0][0].data.map(
+      (row: any) => row.code,
+    );
+    expect(codes).not.toContain('LOIMP');
+    expect(codes).toContain('BANER');
+  });
+
+  it('produto de outro setor na lista é recusado', async () => {
+    prisma.companySector.findUnique.mockResolvedValue(pending);
+    await expect(service.activate('imp', ['CAVIL'])).rejects.toThrow(
+      'não é da lista deste setor',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('da segunda vez em diante só ativa, sem criar produto', async () => {
+    prisma.companySector.findUnique.mockResolvedValue({
+      ...pending,
+      baseProductsOfferedAt: new Date(),
+    });
+    const result = await service.activate('imp', ['LOIMP']);
+    expect(result.createdProducts).toBe(0);
+    expect(tx.product.createMany).not.toHaveBeenCalled();
+    expect(tx.companySector.update).toHaveBeenCalledWith({
+      where: { id: 'imp' },
+      data: { isActive: true },
+    });
+  });
+
+  it('inativar tira a etapa dos produtos de outros setores e solta a cobrança', async () => {
+    prisma.product.findMany.mockResolvedValue([
+      {
+        id: 'p-1',
+        productionStages: [
+          { id: 'imp', isActive: true },
+          { id: 'inst', isActive: true },
+        ],
+      },
+      { id: 'p-2', productionStages: [{ id: 'inst', isActive: true }] },
+    ]);
+    await service.update('inst', { isActive: false } as any);
+    expect(prisma.product.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { isActive: false } }),
+    );
+    expect(prisma.product.update).toHaveBeenCalledWith({
+      where: { id: 'p-1' },
+      data: { productionStages: [{ id: 'imp', isActive: true }] },
+    });
+    expect(prisma.product.update).toHaveBeenCalledWith({
+      where: { id: 'p-2' },
+      data: { productionStages: Prisma.DbNull },
+    });
+    expect(prisma.productItem.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { sectorId: null } }),
+    );
+  });
+
+  it('o aviso conta os produtos do setor e os que passam por ele', async () => {
+    prisma.product.count.mockResolvedValueOnce(12).mockResolvedValueOnce(5);
+    expect(await service.inactivationImpact('inst')).toEqual({
+      ownProducts: 12,
+      passingProducts: 5,
+    });
   });
 });
