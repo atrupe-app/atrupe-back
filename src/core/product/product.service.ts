@@ -627,6 +627,26 @@ export class ProductService {
     };
   }
 
+  /**
+   * O tipo de vários produtos de uma vez (27/11/2026). Só os da empresa; o
+   * terceirizado fica como está, porque o tipo dele carrega fornecedor e
+   * custo. O que o tipo antigo tinha continua guardado.
+   */
+  async bulkStructure(
+    companyId: string,
+    dto: { productIds: string[]; structure: 'STANDARD' | 'SHEET' },
+  ) {
+    const result = await this.prisma.product.updateMany({
+      where: {
+        id: { in: dto.productIds },
+        companyId,
+        structure: { notIn: ['OUTSOURCED', dto.structure] },
+      },
+      data: { structure: dto.structure },
+    });
+    return { updated: result.count, requested: dto.productIds.length };
+  }
+
   async update(id: string, updateProductDto: UpdateProductDto) {
     const owner = await this.prisma.product.findUnique({
       where: { id },

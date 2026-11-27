@@ -26,6 +26,7 @@ import { UpdateProductDto } from './dto/update-product.dto';
 import { PlanControlService } from '../plan/plan-control.service';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { ToggleStatusDto } from './dto/toggle-status.dto';
+import { BulkStructureDto } from './dto/bulk-structure.dto';
 import {
   ApiTags,
   ApiOperation,
@@ -220,6 +221,22 @@ export class ProductController {
   })
   remove(@Param('id') id: string) {
     return this.productService.remove(id);
+  }
+
+  // Rota nova: a permissão já recusa, fora do modo observar da classe
+  @Post('bulk-structure')
+  @HasPermission('edit', 'product_settings:products')
+  @ObservePermissions(false)
+  @ApiOperation({ summary: 'Define o tipo de vários produtos de uma vez' })
+  async bulkStructure(@Req() req, @Body() dto: BulkStructureDto) {
+    // A Gráfica pede o papel, que é do plano e do que a empresa faz
+    if (dto.structure === 'SHEET') {
+      await this.planControl.enforceFeature(
+        req.user.companyId,
+        'paper_register',
+      );
+    }
+    return this.productService.bulkStructure(req.user.companyId, dto);
   }
 
   @Post(':id/toggle-status')

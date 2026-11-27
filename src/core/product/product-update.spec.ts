@@ -204,4 +204,22 @@ describe('ProductService.update: a estrutura do produto', () => {
     await service.update('pr-1', { structure: 'SHEET' } as any);
     expect(data()).toMatchObject({ structure: 'SHEET' });
   });
+
+  // O tipo de vários produtos de uma vez (27/11/2026)
+  it('em lote: só os da empresa, e o terceirizado fica como está', async () => {
+    prisma.product.updateMany = jest.fn().mockResolvedValue({ count: 2 });
+    const result = await service.bulkStructure('c-1', {
+      productIds: ['pr-1', 'pr-2', 'pr-3'],
+      structure: 'SHEET',
+    });
+    expect(result).toEqual({ updated: 2, requested: 3 });
+    expect(prisma.product.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['pr-1', 'pr-2', 'pr-3'] },
+        companyId: 'c-1',
+        structure: { notIn: ['OUTSOURCED', 'SHEET'] },
+      },
+      data: { structure: 'SHEET' },
+    });
+  });
 });
