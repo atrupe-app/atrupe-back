@@ -1,11 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createSectorBaseProducts } from 'src/seeds/sector-base-products';
+import {
+  createBaseProductCategories,
+  createBaseProducts,
+} from 'src/seeds/company-base-products';
 import {
   ClientKind,
   Prisma,
   RecurringType,
   ReasonType,
-  CategoryKind,
   SectorNature,
 } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
@@ -17,9 +19,7 @@ import {
   BASE_REASONS,
   BASE_QUOTATION_TAGS,
 } from 'src/seeds/reasons-status-base';
-import { BASE_PRODUCTS_CATEGORIES } from 'src/seeds/products-categories';
 import { BASE_SECTORS } from 'src/seeds/sectors-base';
-import { unitSectorFromFlow } from 'src/core/product/production-flow';
 import { BASE_CFOPS } from 'src/seeds/cfop-base';
 import { BASE_OPERATION_NATURES } from 'src/seeds/operation-nature-base';
 
@@ -735,122 +735,15 @@ export class CompanySeedsService {
   }
 
   private async createDefaultProductCategories(companyId: string) {
-    const sectors = await this.prisma.companySector.findMany({
-      where: { companyId },
-    });
-
-    const categories = BASE_PRODUCTS_CATEGORIES.map((category) => ({
-      name: category.name,
-      kind: CategoryKind.PRODUCT,
-      companyId: companyId,
-      sectorId: sectors.find((sector) => sector.name === category.sectorName)
-        ?.id,
-    }));
-
-    await this.prisma.category.createMany({ data: categories });
+    await createBaseProductCategories(this.prisma, companyId);
   }
 
   private async createDefaultProducts(companyId: string) {
-    const { BASE_PRODUCTS } = await import('../../seeds/products-base');
-
-    const sectors = await this.prisma.companySector.findMany({
-      where: { companyId },
-    });
-
-    const categories = await this.prisma.category.findMany({
-      where: { companyId },
-    });
-
-    for (const productData of BASE_PRODUCTS) {
-      const sector = sectors.find((s) => s.name === productData.setorNome);
-      if (!sector) {
-        this.logger.warn(`Setor não encontrado: ${productData.setorNome}`);
-        continue;
-      }
-
-      const category = categories.find(
-        (c) => c.name === productData.categoriaNome,
-      );
-      if (!category) {
-        this.logger.warn(
-          `Categoria não encontrada: ${productData.categoriaNome}`,
-        );
-        continue;
-      }
-
-      const productionStages = productData.etapasProducao
-        .map((etapaName) => {
-          const etapaSector = sectors.find((s) => s.name === etapaName);
-          return {
-            id: etapaSector?.id || '',
-            isActive: !!etapaSector,
-          };
-        })
-        .filter((stage) => stage.id);
-
-      const product = await this.prisma.product.create({
-        data: {
-          name: productData.nome,
-          code: productData.codigo,
-          categoryId: category.id,
-          sectorId: sector.id,
-          companyId: companyId,
-          productionStages:
-            productionStages.length > 0 ? productionStages : null,
-          isStandard: true,
-          imageUrl: productData.imageUrl,
-          // Sem as liberações: o limite de desconto vale sobre o preço do
-          // cadastro; o que não está cadastrado vai pelo Produto base do setor
-          allowEditValues: false,
-          allowEditDescription: false,
-        },
-      });
-
-      for (const item of productData.produto) {
-        const unitKind = item.tipo;
-        const dimensions: any = {};
-        if (item.dimensoes) {
-          if ('largura' in item.dimensoes && item.dimensoes.largura) {
-            dimensions.width = item.dimensoes.largura;
-          }
-          if ('altura' in item.dimensoes && item.dimensoes.altura) {
-            dimensions.height = item.dimensoes.altura;
-          }
-          if ('duracao' in item.dimensoes && item.dimensoes.duracao) {
-            dimensions.duration = item.dimensoes.duracao;
-          }
-        }
-
-        await this.prisma.productItem.create({
-          data: {
-            name: item.nome,
-            productId: product.id,
-            // A etapa de cobrança já com o setor dela (área 9 §4.16)
-            sectorId: unitSectorFromFlow(
-              item.nome,
-              productData.produto.length,
-              sector.id,
-              productionStages,
-              sectors,
-            ),
-            unitKind: unitKind as any,
-            salePrice: item.precoVenda || 0,
-            unitCost: item.precoUnitario || 0,
-            ...dimensions,
-          },
-        });
-      }
-    }
-
-    const baseCount = await createSectorBaseProducts(
-      this.prisma,
-      companyId,
-      sectors,
-      categories,
+    const created = await createBaseProducts(this.prisma, companyId, (text) =>
+      this.logger.warn(text),
     );
-
     this.logger.log(
-      `${BASE_PRODUCTS.length} produtos padrão e ${baseCount} produtos base criados com sucesso!`,
+      `${created.products} produtos padrão e ${created.bases} produtos base criados com sucesso!`,
     );
   }
 
