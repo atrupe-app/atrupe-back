@@ -27,6 +27,7 @@ import {
   StepOrderDto,
   TaskStepDto,
   TaskTypeDto,
+  FlowOrderDto,
   ToggleActiveDto,
   VehicleDto,
 } from './dto/production-config.dto';
@@ -217,6 +218,21 @@ export class ProductionConfigController {
   @ApiOperation({ summary: 'A ocupação por setor e por dia' })
   occupancy(@Req() req, @Query('from') from: string, @Query('to') to: string) {
     return this.occupancyService.occupancy(req.user.companyId, from, to);
+  }
+
+  // Seguir a ordem do fluxo (27/11/2026): a tarefa espera ou não a anterior
+  @Get('flow-order')
+  @HasPermission('view', PRODUCTION)
+  @ApiOperation({ summary: 'Se a produção segue a ordem do fluxo' })
+  flowOrder(@Req() req) {
+    return this.config.flowOrder(req.user.companyId);
+  }
+
+  @Put('flow-order')
+  @HasPermission('edit', PRODUCTION)
+  @ApiOperation({ summary: 'Liga ou desliga a ordem do fluxo na produção' })
+  updateFlowOrder(@Req() req, @Body() dto: FlowOrderDto) {
+    return this.config.updateFlowOrder(req.user.companyId, dto.followFlow);
   }
 
   @Put('calendar')

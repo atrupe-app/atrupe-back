@@ -301,25 +301,30 @@ export class ProductionViewService {
       select: PROJECT_SELECT,
     });
     const projectIds = projects.map((project) => project.id);
-    const [rows, types, managers, collaborators, calendar] = await Promise.all([
-      projectIds.length
-        ? this.prisma.productionTask.findMany({
-            where: { projectId: { in: projectIds } },
-            select: CHAIN_SELECT,
-            orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
-          })
-        : Promise.resolve([] as ChainRow[]),
-      this.prisma.productionTaskType.findMany({
-        where: { companyId },
-        select: TYPE_SELECT,
-      }),
-      this.prisma.productionManager.findMany({
-        where: { companyId },
-        select: MANAGER_SELECT,
-      }),
-      this.config.collaborators(companyId),
-      this.config.calendar(companyId),
-    ]);
+    const [rows, types, managers, collaborators, calendar, company] =
+      await Promise.all([
+        projectIds.length
+          ? this.prisma.productionTask.findMany({
+              where: { projectId: { in: projectIds } },
+              select: CHAIN_SELECT,
+              orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+            })
+          : Promise.resolve([] as ChainRow[]),
+        this.prisma.productionTaskType.findMany({
+          where: { companyId },
+          select: TYPE_SELECT,
+        }),
+        this.prisma.productionManager.findMany({
+          where: { companyId },
+          select: MANAGER_SELECT,
+        }),
+        this.config.collaborators(companyId),
+        this.config.calendar(companyId),
+        this.prisma.company.findUnique({
+          where: { id: companyId },
+          select: { followProductionFlow: true },
+        }),
+      ]);
     const projectMap = new Map(
       projects.map((project) => [project.id, project]),
     );
@@ -374,6 +379,7 @@ export class ProductionViewService {
         ]),
       ),
       { ...productionClock(now), calendar },
+      !!company?.followProductionFlow,
     );
     return {
       viewer,

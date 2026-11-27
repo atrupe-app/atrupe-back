@@ -211,6 +211,23 @@ export class ProductionConfigService {
     });
   }
 
+  /** Seguir a ordem do fluxo na produção: desligada de fábrica. */
+  async flowOrder(companyId: string) {
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: { followProductionFlow: true },
+    });
+    return { followFlow: !!company?.followProductionFlow };
+  }
+
+  async updateFlowOrder(companyId: string, followFlow: boolean) {
+    await this.prisma.company.update({
+      where: { id: companyId },
+      data: { followProductionFlow: followFlow },
+    });
+    return { followFlow };
+  }
+
   /** O expediente da empresa; sem cadastro, o padrão (segunda a sexta). */
   async calendar(companyId: string) {
     const row = await this.prisma.productionCalendar.findUnique({

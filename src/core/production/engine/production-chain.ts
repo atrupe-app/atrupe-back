@@ -158,6 +158,10 @@ export class ProductionChain {
     tasks: ChainTask[],
     private readonly projects: Map<string, ChainProject>,
     private readonly clock: ChainClock,
+    // Seguir a ordem do fluxo (27/11/2026): desligado, a tarefa não fica
+    // travada pela etapa anterior. Só o travamento muda: os avisos e o
+    // agendamento continuam lendo as dependências
+    private readonly followFlow = true,
   ) {
     for (const task of tasks) this.byId.set(task.id, task);
     for (const task of tasks) {
@@ -204,7 +208,7 @@ export class ProductionChain {
 
   blocking(task: ChainTask) {
     const project = this.projects.get(task.projectId);
-    const blocker = this.blocker(task);
+    const blocker = this.followFlow ? this.blocker(task) : null;
     const standby = project?.status === 'STANDBY';
     return {
       blocked: !!blocker || standby,

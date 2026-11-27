@@ -53,6 +53,11 @@ model Company {
   /// trabalho (nulo = nenhuma). O produto pode ter os dele
   printBleedMm           Float?
   printSetupSheets       Int?
+  /// Seguir a ordem do fluxo na produção (Maicol, 27/11/2026). Desligada, a
+  /// tarefa não espera a etapa anterior: cada setor conclui quando quiser.
+  /// Ligada, ela fica travada até a anterior terminar ou liberar. O
+  /// agendamento do ELITE usa as dependências nos dois casos
+  followProductionFlow   Boolean                        @default(false)
   facebook               String?
   instagram              String?
   linkedin               String?

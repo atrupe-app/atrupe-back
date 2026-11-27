@@ -432,4 +432,40 @@ describe('tempo após a conclusão (GP-48 item 21)', () => {
     ]);
     expect(chain.remainingAhead(chain.task('impressao')!)).toBe(40);
   });
+
+  // Seguir a ordem do fluxo (Maicol, 27/11/2026)
+  describe('a chave de seguir a ordem do fluxo', () => {
+    const tasks = () => [
+      task({ id: 'impressao', status: 'IN_PROGRESS' }),
+      task({ id: 'instalacao', dependsOn: ['impressao'] }),
+    ];
+    const project = new Map([
+      ['p1', { id: 'p1', status: 'PRODUCTION', due: '2026-10-09' }],
+    ]) as Map<string, ChainProject>;
+
+    it('ligada: a etapa espera a anterior', () => {
+      const chain = new ProductionChain(tasks(), project, clock, true);
+      expect(chain.blocking(chain.task('instalacao')!)).toEqual({
+        blocked: true,
+        blockedBy: 'impressao',
+      });
+    });
+
+    it('desligada: nenhuma etapa espera, e a produção não liberada continua travando', () => {
+      const chain = new ProductionChain(tasks(), project, clock, false);
+      expect(chain.blocking(chain.task('instalacao')!)).toEqual({
+        blocked: false,
+        blockedBy: null,
+      });
+      const standby = new ProductionChain(
+        tasks(),
+        new Map([
+          ['p1', { id: 'p1', status: 'STANDBY', due: '2026-10-09' }],
+        ]) as Map<string, ChainProject>,
+        clock,
+        false,
+      );
+      expect(standby.blocking(standby.task('instalacao')!).blocked).toBe(true);
+    });
+  });
 });

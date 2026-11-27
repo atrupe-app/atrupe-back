@@ -242,3 +242,10 @@ export class VehicleDto {
   @IsString()
   assetId?: string | null;
 }
+
+/** Seguir a ordem do fluxo na produção (27/11/2026). */
+export class FlowOrderDto {
+  @IsBoolean()
+  @ApiProperty()
+  followFlow: boolean;
+}
