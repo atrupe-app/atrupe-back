@@ -92,6 +92,15 @@ export class SectorService {
     return { done: !!company?.productionSectorsSetAt, sectors };
   }
 
+  /** A empresa arrumou os setores na tela de Setores: a etapa não volta. */
+  async finishProductionSetup(companyId: string) {
+    await this.prisma.company.update({
+      where: { id: companyId },
+      data: { productionSectorsSetAt: new Date() },
+    });
+    return this.productionSetup(companyId);
+  }
+
   /**
    * Grava a etapa: os marcados ficam ativos, os demais setores de produção
    * ficam inativos (não se apagam) e os novos nascem como etapa de produção.

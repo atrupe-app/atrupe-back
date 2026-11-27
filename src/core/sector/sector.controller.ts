@@ -129,6 +129,18 @@ export class SectorController {
     return this.sectorService.saveProductionSetup(req.user.companyId, dto);
   }
 
+  // A etapa passou para a tela de Setores (27/11/2026): lá cada setor é
+  // ativado com a lista de produtos dele, e este aviso só marca como feita
+  @Post('production-setup/done')
+  @HasPermission('edit', 'company_settings:sectors')
+  @ObservePermissions(false)
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('product_production_stages')
+  @ApiOperation({ summary: 'Marca a etapa dos setores de produção como feita' })
+  async finishProductionSetup(@Req() req) {
+    return this.sectorService.finishProductionSetup(req.user.companyId);
+  }
+
   @Get('with-products')
   @HasPermission('view', 'sale:quotation')
   @ApiOperation({ summary: 'Obtém a lista de todos os setores com produtos' })
