@@ -524,7 +524,16 @@ export class ProductionStageService {
           done ? {} : { status: { in: ['IN_PRODUCTION', 'DELIVERING'] } },
         ],
       },
-      quotationProduct: { quotation: { productionProject: null } },
+      // O que vira tarefa no gerenciador (PRO e ELITE) fica lá. Aqui ficam o
+      // pedido sem projeto de produção e, no pedido com projeto, o item sem
+      // composição: ele continua produzindo pelas etapas do LITE (Maicol,
+      // 27/11/2026). Antes, esse item não aparecia em tela nenhuma
+      quotationProduct: {
+        OR: [
+          { quotation: { productionProject: null } },
+          { snapshot: { is: null } },
+        ],
+      },
       status: done ? 'DONE' : { in: WORK_OPEN },
       ...(done ? { updatedAt: { gte: since } } : {}),
     };
