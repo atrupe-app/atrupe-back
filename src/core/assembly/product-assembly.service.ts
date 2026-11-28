@@ -85,11 +85,7 @@ import {
   SaleRules,
 } from './engine/types';
 import { BASE_RULES, FINISHING_RULES, mergeRules, rulesOf } from './sale-rules';
-import {
-  fixedSectors,
-  parseStages,
-  withFixedStages,
-} from '../product/production-flow';
+import { createFlowBlocks, flowSteps } from './flow-conversion';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
 export const VARIATION_NOT_FOUND = 'Variação não encontrada';
@@ -675,71 +671,23 @@ export class ProductAssemblyService {
         },
       },
     });
-    // O fluxo do LITE inteiro: os ícones livres e os setores das etapas de
-    // cobrança, que ficam no fluxo mesmo sem estar na lista de ícones
-    const units = product?.items ?? [];
-    const stages = withFixedStages(
-      parseStages(product?.productionStages),
-      fixedSectors(units),
-    )
-      .filter((stage) => stage.isActive)
-      .map((stage) => stage.id);
-    if (!stages.length) bad('O produto não tem fluxo de produção');
     const sectors = await this.prisma.companySector.findMany({
       where: {
-        id: { in: stages },
         companyId: ctx.companyId,
         isActive: true,
         isProductionStage: true,
       },
       select: { id: true, name: true },
     });
-    const ordered = [...new Set(stages)]
-      .map((id) => sectors.find((sector) => sector.id === id))
-      .filter((sector): sector is { id: string; name: string } => !!sector);
-    if (!ordered.length) bad('O fluxo não tem setor de produção ativo');
-    // Cada etapa do LITE vira uma etapa da composição, uma a uma (Maicol,
-    // 27/11/2026): o setor com duas cobranças (Impressão e Laminação, as duas
-    // na Impressão) vira duas etapas, cada uma com o nome e a cobrança dela.
-    // Com uma cobrança só, ou sem cobrança, a etapa leva o nome do setor
-    const steps = ordered.flatMap((sector) => {
-      const charged = units.filter((unit) => unit.sectorId === sector.id);
-      if (charged.length <= 1) {
-        return [
-          { name: sector.name, sector, chargeItemId: charged[0]?.id ?? null },
-        ];
-      }
-      return charged.map((unit) => ({
-        name: unit.name?.trim() || sector.name,
-        sector,
-        chargeItemId: unit.id,
-      }));
-    });
-    // Cada etapa depende da anterior, na ordem dos ícones: é o mesmo que
-    // acrescentar cada etapa depois da outra, com as regras de acabamento
-    // (FL-2, MS-5). A empresa marca depois o que anda em paralelo
-    await this.prisma.$transaction(async (tx) => {
-      let previous: string | null = null;
-      for (const [position, step] of steps.entries()) {
-        const id = randomUUID();
-        await tx.assemblyBlock.create({
-          data: {
-            id,
-            assemblyId: assembly.id,
-            type: 'OWN',
-            name: step.name,
-            sectorId: step.sector.id,
-            taskType: step.sector.name,
-            chargeItemId: step.chargeItemId,
-            dependsOn: previous ? [previous] : [],
-            baseBlockId: previous,
-            position,
-            rules: { ...(previous ? FINISHING_RULES : BASE_RULES) },
-          },
-        });
-        previous = id;
-      }
-    });
+    const steps = flowSteps(
+      product?.productionStages,
+      product?.items ?? [],
+      sectors,
+    );
+    if (!steps.length) bad('O fluxo não tem setor de produção ativo');
+    await this.prisma.$transaction((tx) =>
+      createFlowBlocks(tx, assembly.id, steps),
+    );
     return { created: steps.length };
   }
 

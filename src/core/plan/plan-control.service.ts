@@ -2,9 +2,11 @@ import {
   Injectable,
   BadRequestException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
 import { aiUsageMonth } from '../ai/ai-usage-month';
+import { convertCompanyFlows } from '../assembly/flow-conversion';
 
 export interface CompanyLimits {
   [key: string]: number; // Sistema dinâmico - qualquer limite
@@ -79,6 +81,8 @@ export const applyBusinessLines = (
 
 @Injectable()
 export class PlanControlService {
+  private readonly logger = new Logger(PlanControlService.name);
+
   constructor(private prisma: PrismaService) {}
 
   /**
@@ -109,6 +113,7 @@ export class PlanControlService {
       select: {
         worksWithQuickPrint: true,
         worksWithOffset: true,
+        flowsConvertedAt: true,
         Subscription: {
           where: {
             status: 'ACTIVE',
@@ -186,6 +191,24 @@ export class PlanControlService {
 
     // O que a empresa não faz não aparece, mesmo com o plano incluindo
     applyBusinessLines(features, company);
+
+    // A troca do LITE para o PRO (Maicol, 28/11/2026): na primeira vez que
+    // a empresa aparece com a composição num plano pago, o fluxo de todos os
+    // produtos vira composição em montagem. Fica aqui porque é a fonte única
+    // dos recursos: pega a troca de plano por qualquer caminho. No período
+    // de teste não converte, para a conversão valer na assinatura. Não
+    // segura a resposta, e o erro não derruba a sessão
+    if (
+      features.product_composition &&
+      plan.planType !== 'TRIAL' &&
+      !company.flowsConvertedAt
+    ) {
+      void convertCompanyFlows(this.prisma, companyId).catch((error) =>
+        this.logger.error(
+          `Conversão dos fluxos da empresa ${companyId}: ${error?.message}`,
+        ),
+      );
+    }
 
     // Processar limits (SISTEMA DINÂMICO)
     const limits: CompanyLimits = {};

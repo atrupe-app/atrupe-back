@@ -142,7 +142,11 @@ describe('ProductAssemblyService', () => {
 
   beforeEach(() => {
     tx = {
-      assemblyBlock: { create: jest.fn(), update: jest.fn() },
+      assemblyBlock: {
+        create: jest.fn(),
+        createMany: jest.fn(),
+        update: jest.fn(),
+      },
       assemblyLine: { create: jest.fn(), update: jest.fn(), delete: jest.fn() },
     };
     prisma = {
@@ -237,11 +241,9 @@ describe('ProductAssemblyService', () => {
     ]);
 
     expect(await service.fromFlow(ctx)).toEqual({ created: 2 });
-    const created = tx.assemblyBlock.create.mock.calls.map(([arg]) => [
-      arg.data.name,
-      arg.data.position,
-      arg.data.type,
-    ]);
+    const created = tx.assemblyBlock.createMany.mock.calls[0][0].data.map(
+      (row) => [row.name, row.position, row.type],
+    );
     expect(created).toEqual([
       ['Criação', 0, 'OWN'],
       ['Impressão', 1, 'OWN'],
@@ -265,9 +267,8 @@ describe('ProductAssemblyService', () => {
     ]);
 
     expect(await service.fromFlow(ctx)).toEqual({ created: 3 });
-    const [first, second, third] = tx.assemblyBlock.create.mock.calls.map(
-      ([arg]) => arg.data,
-    );
+    const [first, second, third] =
+      tx.assemblyBlock.createMany.mock.calls[0][0].data;
     expect([first.name, second.name, third.name]).toEqual([
       'Criação',
       'Impressão',
@@ -305,11 +306,9 @@ describe('ProductAssemblyService', () => {
     ]);
 
     expect(await service.fromFlow(ctx)).toEqual({ created: 4 });
-    const created = tx.assemblyBlock.create.mock.calls.map(([arg]) => [
-      arg.data.name,
-      arg.data.sectorId,
-      arg.data.chargeItemId,
-    ]);
+    const created = tx.assemblyBlock.createMany.mock.calls[0][0].data.map(
+      (row) => [row.name, row.sectorId, row.chargeItemId],
+    );
     expect(created).toEqual([
       // O ícone livre: sem cobrança
       ['Criação', 's-1', null],

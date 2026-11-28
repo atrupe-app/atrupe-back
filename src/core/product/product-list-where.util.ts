@@ -112,14 +112,11 @@ export function buildProductListWhere(
     extra.push({ NOT: { assemblies: { some: COMPOSED } } });
   }
   if (filter.forSale) {
-    // O produto sem composição continua vendável (START)
+    // O produto vende sempre, com a composição em montagem ou sem ela
+    // (IP-14 revisto em 29/10/2026); só a parte fica fora da venda
     where = { ...where, isActive: true };
     extra.push({
-      NOT: {
-        assemblies: {
-          some: { ...COMPOSED, status: { in: ['DRAFT', 'PART'] } },
-        },
-      },
+      NOT: { assemblies: { some: { ...COMPOSED, status: 'PART' } } },
     });
   }
   if (extra.length) {

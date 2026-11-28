@@ -13,16 +13,12 @@ describe('buildProductListWhere: composição', () => {
     ]);
   });
 
-  it('para venda: só ativos, sem a composição em edição ou só parte', () => {
+  it('para venda: só ativos, sem a parte; em montagem vende (IP-14)', () => {
     const where = buildProductListWhere({ forSale: true, status: 'INACTIVE' });
     expect(where.isActive).toBe(true);
     expect(where.AND).toEqual([
       {
-        NOT: {
-          assemblies: {
-            some: { ...composed, status: { in: ['DRAFT', 'PART'] } },
-          },
-        },
+        NOT: { assemblies: { some: { ...composed, status: 'PART' } } },
       },
     ]);
   });

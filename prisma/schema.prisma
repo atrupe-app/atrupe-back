@@ -58,6 +58,11 @@ model Company {
   /// Ligada, ela fica travada até a anterior terminar ou liberar. O
   /// agendamento do ELITE usa as dependências nos dois casos
   followProductionFlow   Boolean                        @default(false)
+  /// A troca do LITE para o PRO (Maicol, 28/11/2026): quando o fluxo de
+  /// todos os produtos virou composição em montagem. Nulo = ainda não
+  /// convertido; a conversão roda na primeira vez que a empresa aparece
+  /// com a composição no plano pago
+  flowsConvertedAt       DateTime?
   facebook               String?
   instagram              String?
   linkedin               String?
