@@ -532,3 +532,22 @@ describe('o crédito sem os valores (quem não vê valores)', () => {
     expect(body.message).not.toMatch(/R\$/);
   });
 });
+
+describe('o dia do vencimento no limite de crédito', () => {
+  it('a parcela de amanhã, gravada à meia-noite, não vence hoje', () => {
+    // Aprovação em 25/11 às 15h de Brasília; parcela de 26/11 só com o dia
+    const reference = new Date('2026-11-25T18:00:00Z');
+    const parcels = [
+      { value: 1000, dueDate: new Date('2026-11-26T00:00:00Z') },
+    ];
+    expect(creditPartOf(parcels as never, reference)).toBe(1000);
+  });
+
+  it('a parcela de hoje, gravada à meia-noite, é paga no ato', () => {
+    const reference = new Date('2026-11-25T18:00:00Z');
+    const parcels = [
+      { value: 1000, dueDate: new Date('2026-11-25T00:00:00Z') },
+    ];
+    expect(creditPartOf(parcels as never, reference)).toBe(0);
+  });
+});

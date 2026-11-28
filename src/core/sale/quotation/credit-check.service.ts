@@ -186,6 +186,20 @@ const SAO_PAULO_DAY = new Intl.DateTimeFormat('en-CA', {
 });
 
 /**
+ * O dia do vencimento. A parcela gravada só com o dia chega à meia-noite em
+ * UTC: lida no horário de Brasília caía no dia anterior, e a parcela de
+ * 26/11 contava como "vence hoje" em 25/11 (achado de 25/11/2026). A data
+ * com hora continua valendo pelo horário de Brasília.
+ */
+export const dueDayOf = (date: Date) =>
+  date.getUTCHours() === 0 &&
+  date.getUTCMinutes() === 0 &&
+  date.getUTCSeconds() === 0 &&
+  date.getUTCMilliseconds() === 0
+    ? date.toISOString().slice(0, 10)
+    : SAO_PAULO_DAY.format(date);
+
+/**
  * O que da venda é crédito: a parcela que vence depois do dia de referência
  * (a aprovação). A que vence no dia é paga no ato, e cartão é da operadora:
  * nenhuma das duas conta (decisão do PO, 14/10/2026).
@@ -197,7 +211,7 @@ export function creditPartOf(parcels: Parcel[], reference: Date): number {
       (parcel) =>
         !CARD_METHODS.includes(parcel.methodCode ?? '') &&
         !!parcel.dueDate &&
-        SAO_PAULO_DAY.format(parcel.dueDate) > day,
+        dueDayOf(new Date(parcel.dueDate)) > day,
     )
     .reduce((sum, parcel) => sum + (parcel.value || 0), 0);
   return Math.round(total);
@@ -232,7 +246,7 @@ export function holdOf(
   const upfront = parcels.filter(
     (parcel) =>
       !CARD_METHODS.includes(parcel.methodCode ?? '') &&
-      (!parcel.dueDate || SAO_PAULO_DAY.format(parcel.dueDate) <= day),
+      (!parcel.dueDate || dueDayOf(new Date(parcel.dueDate)) <= day),
   );
   const upfrontTotal = Math.round(
     upfront.reduce((sum, parcel) => sum + parcel.value, 0),
