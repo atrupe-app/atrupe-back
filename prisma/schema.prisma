@@ -5484,6 +5484,8 @@ model BankStatementLine {
   importedByName          String?
   matchedAt               DateTime?
   matchedByName           String?
+  /// Por que foi reconhecida: MEMORY, NAME ou nulo (só valor e data)
+  matchReason             String?
   company                 Company             @relation(fields: [companyId], references: [id])
   bankAccount             BankAccount         @relation(fields: [bankAccountId], references: [id])
 

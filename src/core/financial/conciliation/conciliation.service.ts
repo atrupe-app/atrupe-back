@@ -470,6 +470,7 @@ export class ConciliationService {
           where: { id: line.id },
           data: {
             status: automatic ? 'MATCHED' : 'SUGGESTED',
+            matchReason: options[0].reason,
             transactionId,
             receivableInstallmentId:
               !automatic && best.kind === 'receivable' ? best.id : null,
@@ -562,6 +563,8 @@ export class ConciliationService {
           ? (names.get(line.transactionId) ?? null)
           : null,
         matchedBy: line.matchedByName,
+        // Reconhecida pelo histórico (MEMORY) ou pelo nome (NAME)
+        reason: line.matchReason,
       })),
       // No sistema e não no extrato (CX-6.4): o que não caiu
       systemOnly: pool.sort((a, b) => a.day.localeCompare(b.day)),
@@ -680,6 +683,35 @@ export class ConciliationService {
     return this.lineView(id);
   }
 
+  /**
+   * Confirma de uma vez as sugestões da conta (AC-3): cada uma pelo mesmo
+   * caminho da confirmação da linha. A que não der certo fica como estava e
+   * volta na lista com o motivo.
+   */
+  async confirmAll(companyId: string, bankAccountId: string, actor: CashActor) {
+    const account = await this.account(companyId, bankAccountId);
+    const lines = await this.prisma.bankStatementLine.findMany({
+      where: { companyId, bankAccountId: account.id, status: 'SUGGESTED' },
+      select: { id: true, memo: true },
+      orderBy: { date: 'asc' },
+    });
+    let confirmed = 0;
+    const failed: { id: string; memo: string; message: string }[] = [];
+    for (const line of lines) {
+      try {
+        await this.confirm(companyId, line.id, actor);
+        confirmed++;
+      } catch (error) {
+        failed.push({
+          id: line.id,
+          memo: line.memo,
+          message: (error as Error)?.message ?? 'Não foi possível confirmar',
+        });
+      }
+    }
+    return { confirmed, failed };
+  }
+
   /** Casa à mão com um lançamento ou uma parcela prevista da conta. */
   async match(
     companyId: string,
@@ -748,6 +780,7 @@ export class ConciliationService {
         payableInstallmentId: null,
         matchedAt: null,
         matchedByName: null,
+        matchReason: null,
       },
     });
     return this.lineView(id);

@@ -31,3 +31,7 @@ BEGIN
       ON DELETE CASCADE ON UPDATE CASCADE;
   END IF;
 END $$;
+
+-- Por que a linha foi reconhecida, para a tela dizer: MEMORY (o texto do
+-- banco já conciliado antes) ou NAME (o nome parecido); nulo, só valor e data
+ALTER TABLE "bank_statement_lines" ADD COLUMN IF NOT EXISTS "matchReason" TEXT;

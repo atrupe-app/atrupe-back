@@ -109,6 +109,17 @@ export class ConciliationController {
     );
   }
 
+  @Post('confirm-all')
+  @HasPermission('edit', 'financial:cash_control')
+  @ApiOperation({ summary: 'Confirma todas as sugestões da conta (AC-3)' })
+  async confirmAll(@Req() req, @Body() dto: ConciliationImportDto) {
+    return this.conciliation.confirmAll(
+      req.user.companyId,
+      dto.bankAccountId,
+      await this.actor(req),
+    );
+  }
+
   @Post('line/:id/confirm')
   @HasPermission('edit', 'financial:cash_control')
   @ApiOperation({ summary: 'Confirma a sugestão de casamento' })
