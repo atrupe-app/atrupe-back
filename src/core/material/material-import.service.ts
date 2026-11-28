@@ -6,6 +6,7 @@ import { ImportDecidedRowDto, ImportRowDto } from './dto/import-material.dto';
 import { materialNumbers } from './material-number';
 import { costChange } from './material.service';
 import { materialCode, normalizeText, unitFromText } from './material-text';
+import { matchScore } from '../ai/ai-text-match';
 
 export type ImportStatus = 'NEW' | 'MATCH' | 'LINKED' | 'INVALID';
 
@@ -21,6 +22,11 @@ export type ImportPreviewRow = {
   materialName: string | null;
   unitKey: MaterialUnit | null;
   problem?: string;
+  /**
+   * O material parecido, quando o nome não é igual nem está no de-para
+   * (IA-2): a tela sugere, a pessoa confirma, e a confirmação vira de-para.
+   */
+  suggestion?: { materialId: string; materialName: string } | null;
 };
 
 type KnownMaterial = { id: string; name: string; searchName: string };
@@ -101,8 +107,39 @@ export function classifyImportRow(
     ...base,
     sectorId,
     status: 'NEW',
+    suggestion: similarMaterial(name, registry),
     ...(sectorId ? {} : { problem: NEW_WITHOUT_SECTOR }),
   };
+}
+
+/** A nota mínima do nome parecido e a vantagem sobre o segundo. */
+const SIMILAR_SCORE = 0.6;
+const SIMILAR_LEAD = 0.1;
+
+/**
+ * O material do cadastro com o nome mais parecido (IA-2; Maicol,
+ * 28/11/2026): "Lona front 440g" da planilha e "Lona Frontlit 440 g" do
+ * cadastro. Só sugere quando um se destaca; no empate, nada. Sem o modelo:
+ * é comparação de palavras, igual toda vez.
+ */
+export function similarMaterial(name: string, registry: Registry) {
+  let best: { material: KnownMaterial; score: number } | null = null;
+  let second = 0;
+  for (const material of registry.byId.values()) {
+    const score = Math.max(
+      matchScore(name, { name: material.name }),
+      matchScore(material.name, { name }),
+    );
+    if (!best || score > best.score) {
+      second = best?.score ?? 0;
+      best = { material, score };
+    } else if (score > second) {
+      second = score;
+    }
+  }
+  if (!best || best.score < SIMILAR_SCORE) return null;
+  if (best.score - second < SIMILAR_LEAD) return null;
+  return { materialId: best.material.id, materialName: best.material.name };
 }
 
 /**

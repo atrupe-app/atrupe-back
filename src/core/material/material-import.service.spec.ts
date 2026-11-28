@@ -393,3 +393,38 @@ describe('MaterialImportService', () => {
     expect(prisma.material.create).not.toHaveBeenCalled();
   });
 });
+
+describe('o material parecido na lista importada (IA-2)', () => {
+  it('sugere o material de nome parecido, sem vincular sozinho', () => {
+    const row = classifyImportRow(
+      {
+        name: 'Lona 440 g front',
+        unit: 'm²',
+        sector: 'Serralheria',
+        cost: 100,
+      },
+      1,
+      registry(),
+    );
+    expect(row.status).toBe('NEW');
+    expect(row.materialId).toBeNull();
+    expect(row.suggestion).toEqual({
+      materialId: 'm-lona',
+      materialName: 'Lona 440',
+    });
+  });
+
+  it('nome sem nada parecido não tem sugestão', () => {
+    const row = classifyImportRow(
+      {
+        name: 'Parafuso sextavado',
+        unit: 'un',
+        sector: 'Serralheria',
+        cost: 5,
+      },
+      1,
+      registry(),
+    );
+    expect(row.suggestion).toBeNull();
+  });
+});
