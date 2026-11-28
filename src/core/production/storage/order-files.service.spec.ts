@@ -19,6 +19,7 @@ const setup = (opts: { sellerId?: string; others?: boolean } = {}) => {
         quotation: { sellerId: opts.sellerId ?? 'e1' },
       }),
     },
+    financialFile: { findFirst: jest.fn().mockResolvedValue(null) },
     orderFile: {
       findMany: jest.fn().mockResolvedValue([
         {

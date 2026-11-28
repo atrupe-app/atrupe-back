@@ -256,6 +256,12 @@ export const RESET_STEPS: ResetStep[] = [
     group: 'financial',
     where: (companyId) => ({ companyId }),
   },
+  // Os arquivos do financeiro saem com os lançamentos (ARQ-1)
+  {
+    model: 'FinancialFile',
+    group: 'financial',
+    where: (companyId) => ({ companyId }),
+  },
   // O que a conciliação aprendeu sai com os extratos (AC-2)
   {
     model: 'ConciliationMemory',

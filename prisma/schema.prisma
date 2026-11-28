@@ -151,6 +151,7 @@ model Company {
   stockLots              StockLot[]
   bankStatementLines     BankStatementLine[]
   conciliationMemories   ConciliationMemory[]
+  financialFiles         FinancialFile[]
   dataResets             CompanyDataReset[]
 
   rentalContractModels RentalContractModel[]
@@ -5056,6 +5057,29 @@ model OrderFile {
   @@index([orderId])
   @@index([companyId])
   @@map("order_files")
+}
+
+/// Os arquivos do financeiro (ARQ-1): boleto, nota e comprovante da conta a
+/// pagar ou a receber. Não entram na limpeza do espaço: documento fica.
+model FinancialFile {
+  id           String   @id @default(uuid())
+  companyId    String
+  /// PAYABLE ou RECEIVABLE
+  kind         String
+  /// A conta a pagar ou a receber
+  entryId      String
+  fileName     String
+  size         Int
+  mime         String
+  storageKey   String
+  uploadedById String?
+  uploadedBy   String
+  uploadedAt   DateTime @default(now())
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([kind, entryId])
+  @@index([companyId])
+  @@map("financial_files")
 }
 
 /// A limpeza do espaço dos arquivos (GP-49): quem apagou, quando e quanto.

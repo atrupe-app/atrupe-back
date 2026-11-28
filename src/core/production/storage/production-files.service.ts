@@ -98,7 +98,7 @@ export function refusalOf(
 
 type Db = Pick<
   PrismaClient,
-  'productionAttachmentVersion' | 'orderFile' | 'feature'
+  'productionAttachmentVersion' | 'orderFile' | 'financialFile' | 'feature'
 >;
 
 /**
@@ -106,7 +106,7 @@ type Db = Pick<
  * arquivos das O.S. (GP-49). O apagado na limpeza não ocupa mais espaço.
  */
 export async function usedBytesOf(db: Db, companyId: string) {
-  const [versions, orders] = await Promise.all([
+  const [versions, orders, financial] = await Promise.all([
     db.productionAttachmentVersion.aggregate({
       _sum: { size: true },
       where: { removedAt: null, attachment: { task: { companyId } } },
@@ -115,8 +115,17 @@ export async function usedBytesOf(db: Db, companyId: string) {
       _sum: { size: true },
       where: { removedAt: null, companyId },
     }),
+    // Os arquivos do financeiro contam no mesmo espaço (ARQ-1)
+    db.financialFile.aggregate({
+      _sum: { size: true },
+      where: { companyId },
+    }),
   ]);
-  return Number(versions._sum.size ?? 0) + Number(orders._sum.size ?? 0);
+  return (
+    Number(versions._sum.size ?? 0) +
+    Number(orders._sum.size ?? 0) +
+    Number(financial._sum.size ?? 0)
+  );
 }
 
 /** A maior faixa entre os recursos que a empresa tem. */

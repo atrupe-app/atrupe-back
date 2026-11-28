@@ -33,6 +33,7 @@ const setup = () => {
       updateMany: jest.fn().mockResolvedValue({}),
       create: jest.fn().mockResolvedValue({}),
     },
+    financialFile: { findFirst: jest.fn().mockResolvedValue(null) },
     orderFile: { findFirst: jest.fn().mockResolvedValue(null) },
     productionAttachment: {
       create: jest.fn().mockResolvedValue({ id: 'a1' }),

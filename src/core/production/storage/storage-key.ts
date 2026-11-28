@@ -29,7 +29,10 @@ export function isStorageKeyOf(key: string, folder: string, safeName: string) {
 
 export const KEY_ALREADY_SAVED = 'Este arquivo já foi guardado';
 
-type KeyDb = Pick<PrismaClient, 'productionAttachmentVersion' | 'orderFile'>;
+type KeyDb = Pick<
+  PrismaClient,
+  'productionAttachmentVersion' | 'orderFile' | 'financialFile'
+>;
 
 /** A chave já está num anexo ou num arquivo de O.S. (mesmo apagado na limpeza). */
 export async function storageKeyRegistered(db: KeyDb, key: string) {
@@ -42,7 +45,13 @@ export async function storageKeyRegistered(db: KeyDb, key: string) {
     where: { storageKey: key },
     select: { id: true },
   });
-  return !!order;
+  if (order) return true;
+  // Os arquivos do financeiro (ARQ-1) usam o mesmo armazenamento
+  const financial = await db.financialFile.findFirst({
+    where: { storageKey: key },
+    select: { id: true },
+  });
+  return !!financial;
 }
 
 /** Trava a chave até o fim da transação: o envio repetido espera o outro. */

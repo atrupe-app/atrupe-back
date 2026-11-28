@@ -24,6 +24,8 @@ import { ProductionLiveService } from './production-live.service';
 import { ProductionTripService } from './production-trip.service';
 import { CompanyStorageService } from './storage/company-storage.service';
 import { ProductionStorageService } from './storage/production-storage.service';
+import { FinancialFilesController } from '../financial/files/financial-files.controller';
+import { FinancialFilesService } from '../financial/files/financial-files.service';
 
 /**
  * O gerenciador de produção (módulo 3, ELITE, Fase 6). O orçamento importa
@@ -38,6 +40,8 @@ import { ProductionStorageService } from './storage/production-storage.service';
     ProductionController,
     ProductionTaskController,
     OrderFilesController,
+    // Os arquivos do financeiro usam o armazenamento deste módulo (ARQ-1)
+    FinancialFilesController,
     CompanyStorageController,
     ProductionTripController,
   ],
@@ -53,6 +57,7 @@ import { ProductionStorageService } from './storage/production-storage.service';
     ProductionFilesService,
     ProductionCleanupService,
     OrderFilesService,
+    FinancialFilesService,
     CompanyStorageService,
     ProductionOccupancyService,
     ProductionTripService,

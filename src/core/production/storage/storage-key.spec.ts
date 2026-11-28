@@ -16,6 +16,7 @@ const db = (found: { version?: boolean; order?: boolean } = {}) => ({
   productionAttachmentVersion: {
     findFirst: jest.fn().mockResolvedValue(found.version ? { id: 'v1' } : null),
   },
+  financialFile: { findFirst: jest.fn().mockResolvedValue(null) },
   orderFile: {
     findFirst: jest.fn().mockResolvedValue(found.order ? { id: 'f1' } : null),
   },
