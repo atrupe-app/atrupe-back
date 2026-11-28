@@ -597,4 +597,17 @@ export class AddItemDto {
   @IsUUID('all', { message: 'Fornecedor não encontrado' })
   @ApiProperty({ required: false, nullable: true })
   supplierId?: string | null;
+
+  // Locação (área 14, 28/11/2026): o início da locação; o fim sai dos dias
+  // do período. Nulo tira as datas do item
+  @IsOptional()
+  @IsDateString({}, { message: 'Informe a data de início da locação' })
+  @ApiProperty({ required: false, nullable: true, example: '2026-12-01' })
+  rentalStart?: string | null;
+
+  // Cobrar todo mês enquanto a locação durar (LC-12): só acima de 30 dias
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  rentalMonthly?: boolean;
 }

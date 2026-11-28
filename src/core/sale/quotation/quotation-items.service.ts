@@ -1,3 +1,4 @@
+import { rentalItemData } from '../../rental/rental-item';
 import {
   Injectable,
   NotFoundException,
@@ -380,6 +381,14 @@ export class QuotationItemsService {
         data.items,
         data.composition,
       );
+      // A locação no item (área 14): início, fim pelos dias do período
+      const rental = await rentalItemData(
+        this.prisma,
+        product,
+        variationId,
+        data.rentalStart,
+        data.rentalMonthly,
+      );
 
       // Usar o valor total calculado do frontend, ou calcular se não fornecido
       const totalValue =
@@ -407,6 +416,7 @@ export class QuotationItemsService {
           allowEditDescription: product.allowEditDescription,
           allowEditValues: product.allowEditValues,
           variationId,
+          ...rental,
           // A sangria do item (gráfica rápida, 12/11/2026)
           ...(data.printSpec ? { printSpec: asJson(data.printSpec) } : {}),
           // O fornecedor do terceirizado nesta venda (12/11/2026)
@@ -532,6 +542,25 @@ export class QuotationItemsService {
           ? await this.variationFor(product.productId, data.variationId, false)
           : product.variationId;
 
+      // A locação é refeita quando muda o início, a cobrança mensal ou a
+      // variação, que é o período (área 14)
+      const rental =
+        product.product &&
+        !frozen &&
+        (data.rentalStart !== undefined ||
+          data.rentalMonthly !== undefined ||
+          (data.variationId !== undefined && product.rentalStart))
+          ? await rentalItemData(
+              this.prisma,
+              product.product,
+              variationId,
+              data.rentalStart !== undefined
+                ? data.rentalStart
+                : product.rentalStart,
+              data.rentalMonthly ?? product.rentalMonthly,
+            )
+          : null;
+
       // A composição escolhida é refeita com a medida nova: a venda ainda
       // não aconteceu (AB-4 vale depois)
       const measureChanged =
@@ -612,6 +641,7 @@ export class QuotationItemsService {
             }),
             ...(data.addition !== undefined && { addition: data.addition }),
             ...(data.variationId !== undefined && !frozen && { variationId }),
+            ...(rental ?? {}),
             // O fornecedor muda até a aprovação: depois a conta a pagar já
             // nasceu com ele
             ...(data.supplierId !== undefined &&

@@ -58,11 +58,12 @@ const approvedQuotation = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-// A consulta dos itens montados sem etapa (MS-12) responde vazio; as outras
-// consultas de itens, o que o teste pedir
+// A consulta dos itens montados sem etapa (MS-12) e a da reserva da locação
+// (área 14) respondem vazio; as outras consultas de itens, o que o teste pedir
 const itemsOnly =
-  (rows: unknown[] | Error) => (args?: { where?: { origin?: string } }) =>
-    args?.where?.origin === 'COMPOSED'
+  (rows: unknown[] | Error) =>
+  (args?: { where?: { origin?: string; rentalStart?: unknown } }) =>
+    args?.where?.origin === 'COMPOSED' || args?.where?.rentalStart
       ? Promise.resolve([])
       : rows instanceof Error
         ? Promise.reject(rows)

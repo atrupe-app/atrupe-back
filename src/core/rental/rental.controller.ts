@@ -2,9 +2,11 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   NotFoundException,
   Param,
   ParseUUIDPipe,
+  Post,
   Put,
   Req,
   UseGuards,
@@ -16,7 +18,7 @@ import { HasPermission } from '../auth/abac/has-permission.decorator';
 import { PermissionsGuard } from '../auth/abac/permissions.guard';
 import { FeatureGuard } from '../plan/guards/feature.guard';
 import { RequiresFeature } from '../plan/decorators/requires-feature.decorator';
-import { SaveRentalSettingsDto } from './rental.dto';
+import { RentalAvailabilityDto, SaveRentalSettingsDto } from './rental.dto';
 import { RentalService } from './rental.service';
 
 const PRODUCTS = 'product_settings:products';
@@ -60,5 +62,17 @@ export class RentalController {
     @Body() dto: SaveRentalSettingsDto,
   ) {
     return this.service.save(req.user.companyId, id, dto);
+  }
+
+  @Post(':id/rental-availability')
+  @HttpCode(200)
+  @HasAnyPermission(...READERS)
+  @ApiOperation({ summary: 'O período do item e o que já segura o bem' })
+  availability(
+    @Req() req,
+    @Param('id', ProductId) id: string,
+    @Body() dto: RentalAvailabilityDto,
+  ) {
+    return this.service.availability(req.user.companyId, id, dto);
   }
 }

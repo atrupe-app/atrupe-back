@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsDateString,
   IsInt,
   IsOptional,
   IsString,
@@ -102,4 +103,23 @@ export class SaveRentalSettingsDto {
     description: 'Os dias de cada variação; as que não vêm ficam como estão',
   })
   variations?: RentalVariationDaysDto[];
+}
+
+/** POST /product/:id/rental-availability: o período do item, antes de gravar. */
+export class RentalAvailabilityDto {
+  @IsOptional()
+  @IsDateString({}, { message: 'Informe a data de início da locação' })
+  @ApiProperty({ required: false, nullable: true, example: '2026-12-01' })
+  start?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Variação não encontrada' })
+  @ApiProperty({ required: false, nullable: true })
+  variationId?: string | null;
+
+  /** O item que está sendo editado: sai da conta da reserva */
+  @IsOptional()
+  @IsUUID('all', { message: 'Item não encontrado' })
+  @ApiProperty({ required: false, nullable: true })
+  itemId?: string | null;
 }

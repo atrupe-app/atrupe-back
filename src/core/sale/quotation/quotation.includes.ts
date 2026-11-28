@@ -223,6 +223,10 @@ export const QUOTATION_PRODUCT_SELECT = {
       isOutsourced: true,
       // A contagem de folhas da gráfica rápida (12/11/2026)
       ...PRINT_PRODUCT_SELECT,
+      // A locação (área 14): o tipo, o bem único e os dados do ponto
+      structure: true,
+      rentalSingle: true,
+      rentalSpot: true,
       // As faixas de quantidade do produto, para o preço base (FQ-1, ALT-8)
       priceTiers: {
         where: { variationId: null },
@@ -235,6 +239,11 @@ export const QUOTATION_PRODUCT_SELECT = {
     },
   },
   productId: true,
+  // A locação no item (área 14)
+  rentalStart: true,
+  rentalEnd: true,
+  rentalDays: true,
+  rentalMonthly: true,
   // O material de venda direta (ORG-1): o material, a variação e o preço
   materialId: true,
   unitPrice: true,

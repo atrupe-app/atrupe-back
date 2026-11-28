@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
-import { SaveRentalSettingsDto } from './rental.dto';
-import { parseSpot } from './rental-product';
+import { RentalAvailabilityDto, SaveRentalSettingsDto } from './rental.dto';
+import { MONTHLY_FROM_DAYS, rentalReservations } from './rental-item';
+import { dayOf, parseSpot, rentalDaysOf, rentalEnd } from './rental-product';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
 export const VARIATION_NOT_FOUND = 'Variação não encontrada';
@@ -78,5 +79,49 @@ export class RentalService {
       ),
     ]);
     return this.settings(companyId, id);
+  }
+
+  /**
+   * O período do item no orçamento, antes de gravar: os dias, o fim, se
+   * pode cobrar todo mês e o que já segura o bem. No bem único, qualquer
+   * reserva que cruza o período é conflito; no que aceita várias locações
+   * (peças, anúncios) a lista serve para o vendedor conferir.
+   */
+  async availability(
+    companyId: string,
+    id: string,
+    dto: RentalAvailabilityDto,
+  ) {
+    const product = await this.productOf(companyId, id);
+    if (
+      dto.variationId &&
+      !product.variations.some((item) => item.id === dto.variationId)
+    ) {
+      throw new NotFoundException(VARIATION_NOT_FOUND);
+    }
+    const days = rentalDaysOf(product, dto.variationId);
+    const start = dto.start ? dayOf(new Date(dto.start)) : null;
+    const end = start ? rentalEnd(start, days) : null;
+    const reservations = await rentalReservations(this.prisma, {
+      companyId,
+      productId: id,
+      exceptItemId: dto.itemId,
+    });
+    const overlapping = (item: { start: Date | null; end: Date | null }) =>
+      !!start && !!end && !!item.start && !!item.end
+        ? item.start <= end && item.end >= start
+        : false;
+    return {
+      isRental: product.structure === 'RENTAL',
+      days,
+      start,
+      end,
+      single: product.rentalSingle,
+      monthlyAllowed: days > MONTHLY_FROM_DAYS,
+      spot: parseSpot(product.rentalSpot),
+      // Só o bem único trava: o que cruza o período pedido
+      conflicts: product.rentalSingle ? reservations.filter(overlapping) : [],
+      reservations,
+    };
   }
 }

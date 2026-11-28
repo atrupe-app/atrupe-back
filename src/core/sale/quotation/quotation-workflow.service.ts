@@ -1,3 +1,4 @@
+import { assertRentalFree } from '../../rental/rental-item';
 import {
   Injectable,
   NotFoundException,
@@ -695,6 +696,8 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     if (billing === 'ON_SALE' && !options.charge) {
       throw new BadRequestException(CHARGES_AT_SALE);
     }
+    // O bem único não aluga o mesmo período duas vezes (área 14)
+    await assertRentalFree(this.prisma, quotationId);
     if (billing === 'ON_CHECKOUT' && options.charge) {
       throw new BadRequestException(NOT_AT_CHECKOUT);
     }
@@ -1943,6 +1946,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       throw new BadRequestException(PENDING_PAYMENT_LOCKED);
     }
     await this.assertComposedReady(quotationId, 'concluir');
+    // A reserva começa aqui, no Aguardando: o bem único já reservado no
+    // período não vai para o cliente (LC-8, área 14)
+    await assertRentalFree(this.prisma, quotationId);
 
     // Concluir sem condição de pagamento (sem as parcelas) pode, decisão de
     // 05/10/2026: só a aprovação exige. A tela avisa antes o que falta

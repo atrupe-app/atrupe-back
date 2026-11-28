@@ -2,6 +2,7 @@
  * Transformadores para dados de Quotation
  * Extraídos do método findOne() para melhor testabilidade
  */
+import { parseSpot } from '../../rental/rental-product';
 import { DEFAULT_IMAGE_SIZE, FALLBACK_IMAGE_SIZE } from './quotation.utils';
 import {
   itemProductName,
@@ -274,6 +275,18 @@ export function transformQuotationItem(qp: any, base?: BasePriceContext) {
     sheetCount: itemPrintCounts(qp)[0] ?? null,
     sheetCounts: itemPrintCounts(qp),
     printSpec: qp.printSpec ?? null,
+    // A locação no item (área 14): nula no produto que não é de locação
+    rental:
+      qp.product?.structure === 'RENTAL'
+        ? {
+            start: qp.rentalStart ?? null,
+            end: qp.rentalEnd ?? null,
+            days: qp.rentalDays ?? null,
+            monthly: !!qp.rentalMonthly,
+            single: !!qp.product.rentalSingle,
+            spot: parseSpot(qp.product.rentalSpot),
+          }
+        : null,
     // O fornecedor do terceirizado escolhido no item; nulo = o primeiro
     supplier: qp.supplier ?? null,
     composition: qp.composition ?? null,

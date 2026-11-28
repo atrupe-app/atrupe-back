@@ -1,0 +1,177 @@
+import {
+  assertRentalFree,
+  holdingQuotations,
+  rentalItemData,
+  rentalReservations,
+} from './rental-item';
+
+const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+
+describe('A locação no item do orçamento (área 14)', () => {
+  const db = (variations: { id: string; rentalDays: number | null }[] = []) =>
+    ({
+      productVariation: { findMany: jest.fn().mockResolvedValue(variations) },
+    }) as any;
+  const outdoor = { id: 'p1', structure: 'RENTAL', rentalDays: 14 };
+
+  it('o fim sai do início e dos dias do período', async () => {
+    const data = await rentalItemData(db(), outdoor, null, '2026-12-01', false);
+    expect(data).toEqual({
+      rentalStart: day('2026-12-01'),
+      rentalEnd: day('2026-12-14'),
+      rentalDays: 14,
+      rentalMonthly: false,
+    });
+  });
+
+  it('com variação, valem os dias dela', async () => {
+    const data = await rentalItemData(
+      db([{ id: 'tri', rentalDays: 90 }]),
+      outdoor,
+      'tri',
+      '2026-12-01',
+      true,
+    );
+    expect(data.rentalDays).toBe(90);
+    expect(data.rentalEnd).toEqual(day('2027-02-28'));
+    expect(data.rentalMonthly).toBe(true);
+  });
+
+  it('a cobrança mensal só vale acima de 30 dias', async () => {
+    const month = await rentalItemData(
+      db([{ id: 'mes', rentalDays: 30 }]),
+      outdoor,
+      'mes',
+      '2026-12-01',
+      true,
+    );
+    expect(month.rentalMonthly).toBe(false);
+  });
+
+  it('o produto que não é de locação, ou sem início, limpa os campos', async () => {
+    const empty = {
+      rentalStart: null,
+      rentalEnd: null,
+      rentalDays: null,
+      rentalMonthly: false,
+    };
+    expect(
+      await rentalItemData(
+        db(),
+        { ...outdoor, structure: 'STANDARD' },
+        null,
+        '2026-12-01',
+        true,
+      ),
+    ).toEqual(empty);
+    expect(await rentalItemData(db(), outdoor, null, null, true)).toEqual(
+      empty,
+    );
+  });
+});
+
+describe('A reserva do bem único (LC-8)', () => {
+  const today = day('2026-11-28');
+
+  it('Digitação não reserva; Aguardando reserva até vencer; aprovado confirma', () => {
+    expect(holdingQuotations('c1', today)).toEqual({
+      companyId: 'c1',
+      isActive: true,
+      OR: [
+        { status: { in: ['APPROVED', 'PENDING_PAYMENT'] } },
+        {
+          status: 'DONE',
+          OR: [{ dueDate: null }, { dueDate: { gte: today } }],
+        },
+      ],
+    });
+  });
+
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: 'item-2',
+    quantity: 1,
+    rentalStart: day('2026-12-05'),
+    rentalEnd: day('2026-12-18'),
+    rentalMonthly: false,
+    variation: { name: 'Bissemana' },
+    quotation: {
+      id: 'q2',
+      quotationNumber: 38,
+      status: 'DONE',
+      dueDate: day('2026-12-01'),
+      client: { name: 'Supermercado Bom Preço' },
+    },
+    ...over,
+  });
+
+  it('procura o que cruza o período e tira o próprio item da conta', async () => {
+    const findMany = jest.fn().mockResolvedValue([row()]);
+    const list = await rentalReservations(
+      { quotationProduct: { findMany } } as any,
+      {
+        companyId: 'c1',
+        productId: 'p1',
+        start: day('2026-12-01'),
+        end: day('2026-12-14'),
+        exceptItemId: 'item-1',
+        now: new Date('2026-11-28T15:00:00Z'),
+      },
+    );
+    expect(findMany.mock.calls[0][0].where).toMatchObject({
+      productId: 'p1',
+      id: { not: 'item-1' },
+      rentalStart: { not: null, lte: day('2026-12-14') },
+      rentalEnd: { gte: day('2026-12-01') },
+    });
+    expect(list[0]).toMatchObject({
+      quotationNumber: 38,
+      client: 'Supermercado Bom Preço',
+      confirmed: false,
+      validUntil: day('2026-12-01'),
+    });
+  });
+
+  const item = (over: Record<string, unknown> = {}) => ({
+    id: 'item-1',
+    productId: 'p1',
+    rentalStart: day('2026-12-01'),
+    rentalEnd: day('2026-12-14'),
+    product: { name: 'Outdoor Av. Brasil, 1200' },
+    quotation: { companyId: 'c1' },
+    ...over,
+  });
+
+  it('recusa o período que outro orçamento já segura', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValueOnce([item()])
+      .mockResolvedValueOnce([row()]);
+    await expect(
+      assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
+    ).rejects.toThrow(
+      'O período já está reservado: Outdoor Av. Brasil, 1200 está reservado de 05/12/2026 a 18/12/2026, no orçamento 38 (Supermercado Bom Preço).',
+    );
+  });
+
+  it('recusa o mesmo bem duas vezes no mesmo orçamento', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValueOnce([
+        item(),
+        item({ id: 'item-9', rentalStart: day('2026-12-10') }),
+      ]);
+    await expect(
+      assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
+    ).rejects.toThrow('aparece duas vezes neste orçamento');
+  });
+
+  it('passa quando o período está livre', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValueOnce([item()])
+      .mockResolvedValueOnce([]);
+    await expect(
+      assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
+    ).resolves.toBeUndefined();
+  });
+});

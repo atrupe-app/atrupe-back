@@ -1,0 +1,213 @@
+import { BadRequestException } from '@nestjs/common';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { dayOf, rentalDaysOf, rentalEnd } from './rental-product';
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+/** Acima disso a locação pode ser cobrada todo mês (LC-12). */
+export const MONTHLY_FROM_DAYS = 30;
+
+export const RENTAL_TAKEN = 'O período já está reservado';
+
+type RentalProduct = {
+  id: string;
+  structure: string;
+  rentalDays: number | null;
+};
+
+/**
+ * O que o item do orçamento guarda da locação: o início, o fim calculado
+ * pelos dias do período (da variação ou do produto), os dias como foram
+ * vendidos e a cobrança mensal, que só vale acima de 30 dias. O produto que
+ * não é de locação limpa os campos.
+ */
+export async function rentalItemData(
+  db: Db,
+  product: RentalProduct,
+  variationId: string | null | undefined,
+  start: Date | string | null | undefined,
+  monthly: boolean | null | undefined,
+) {
+  if (product.structure !== 'RENTAL' || !start) {
+    return {
+      rentalStart: null,
+      rentalEnd: null,
+      rentalDays: null,
+      rentalMonthly: false,
+    };
+  }
+  const variations = variationId
+    ? await db.productVariation.findMany({
+        where: { id: variationId, productId: product.id },
+        select: { id: true, rentalDays: true },
+      })
+    : [];
+  const days = rentalDaysOf({ ...product, variations }, variationId);
+  const rentalStart = dayOf(new Date(start));
+  if (Number.isNaN(rentalStart.getTime())) {
+    throw new BadRequestException('Informe a data de início da locação');
+  }
+  return {
+    rentalStart,
+    rentalEnd: rentalEnd(rentalStart, days),
+    rentalDays: days,
+    rentalMonthly: !!monthly && days > MONTHLY_FROM_DAYS,
+  };
+}
+
+/**
+ * Quem segura o bem (LC-8, ajustada em 16/11/2026): o orçamento em
+ * Digitação não reserva; o Aguardando reserva até a proposta vencer; o
+ * aprovado confirma. `today` é o dia de hoje, sem a hora.
+ */
+export const holdingQuotations = (
+  companyId: string,
+  today: Date,
+): Prisma.QuotationWhereInput => ({
+  companyId,
+  isActive: true,
+  OR: [
+    { status: { in: ['APPROVED', 'PENDING_PAYMENT'] } },
+    { status: 'DONE', OR: [{ dueDate: null }, { dueDate: { gte: today } }] },
+  ],
+});
+
+const RESERVATION_SELECT = {
+  id: true,
+  quantity: true,
+  rentalStart: true,
+  rentalEnd: true,
+  rentalMonthly: true,
+  variation: { select: { name: true } },
+  quotation: {
+    select: {
+      id: true,
+      quotationNumber: true,
+      status: true,
+      dueDate: true,
+      client: { select: { name: true } },
+    },
+  },
+} satisfies Prisma.QuotationProductSelect;
+
+type ReservationRow = Prisma.QuotationProductGetPayload<{
+  select: typeof RESERVATION_SELECT;
+}>;
+
+const toReservation = (row: ReservationRow) => ({
+  id: row.id,
+  quotationId: row.quotation.id,
+  quotationNumber: row.quotation.quotationNumber,
+  client: row.quotation.client?.name ?? null,
+  period: row.variation?.name ?? null,
+  quantity: row.quantity,
+  start: row.rentalStart,
+  end: row.rentalEnd,
+  monthly: row.rentalMonthly,
+  // Confirmada pelo aprovado; a do Aguardando vale até a proposta vencer
+  confirmed: row.quotation.status !== 'DONE',
+  validUntil: row.quotation.status === 'DONE' ? row.quotation.dueDate : null,
+});
+
+export type RentalReservation = ReturnType<typeof toReservation>;
+
+/**
+ * As locações do produto que seguram o bem e cruzam o período. Sem o
+ * período, todas as que ainda não terminaram. `exceptItemId` tira da conta o
+ * próprio item que está sendo editado.
+ */
+export async function rentalReservations(
+  db: Db,
+  input: {
+    companyId: string;
+    productId: string;
+    start?: Date | null;
+    end?: Date | null;
+    exceptItemId?: string | null;
+    now?: Date;
+  },
+): Promise<RentalReservation[]> {
+  const today = dayOf(input.now ?? new Date());
+  const rows = await db.quotationProduct.findMany({
+    where: {
+      productId: input.productId,
+      ...(input.exceptItemId && { id: { not: input.exceptItemId } }),
+      rentalStart: { not: null, ...(input.end && { lte: input.end }) },
+      rentalEnd: { gte: input.start ?? today },
+      quotation: holdingQuotations(input.companyId, today),
+    },
+    select: RESERVATION_SELECT,
+    orderBy: { rentalStart: 'asc' },
+  });
+  return rows.map(toReservation);
+}
+
+const formatDay = (date: Date | null) =>
+  date
+    ? `${String(date.getUTCDate()).padStart(2, '0')}/${String(
+        date.getUTCMonth() + 1,
+      ).padStart(2, '0')}/${date.getUTCFullYear()}`
+    : '';
+
+/**
+ * O bem único não aluga o mesmo período duas vezes (LITE): confere os itens
+ * de locação do orçamento antes de ele ir para o cliente e antes de ser
+ * aprovado. Dois itens do mesmo orçamento com o mesmo bem no mesmo período
+ * também recusam.
+ */
+export async function assertRentalFree(
+  db: Db,
+  quotationId: string,
+  now = new Date(),
+) {
+  const items = await db.quotationProduct.findMany({
+    where: {
+      quotationId,
+      rentalStart: { not: null },
+      product: { structure: 'RENTAL', rentalSingle: true },
+    },
+    select: {
+      id: true,
+      productId: true,
+      rentalStart: true,
+      rentalEnd: true,
+      product: { select: { name: true } },
+      quotation: { select: { companyId: true } },
+    },
+  });
+  for (const item of items) {
+    if (!item.productId || !item.rentalStart || !item.rentalEnd) continue;
+    const twin = items.find(
+      (other) =>
+        other.id !== item.id &&
+        other.productId === item.productId &&
+        other.rentalStart! <= item.rentalEnd! &&
+        other.rentalEnd! >= item.rentalStart!,
+    );
+    if (twin) {
+      throw new BadRequestException(
+        `${RENTAL_TAKEN}: ${item.product?.name} aparece duas vezes neste orçamento no mesmo período.`,
+      );
+    }
+    const taken = (
+      await rentalReservations(db, {
+        companyId: item.quotation.companyId,
+        productId: item.productId,
+        start: item.rentalStart,
+        end: item.rentalEnd,
+        exceptItemId: item.id,
+        now,
+      })
+    ).filter((reservation) => reservation.quotationId !== quotationId);
+    if (taken.length) {
+      const first = taken[0];
+      throw new BadRequestException(
+        `${RENTAL_TAKEN}: ${item.product?.name} está ${
+          first.confirmed ? 'locado' : 'reservado'
+        } de ${formatDay(first.start)} a ${formatDay(first.end)}, no orçamento ${
+          first.quotationNumber ?? ''
+        }${first.client ? ` (${first.client})` : ''}.`,
+      );
+    }
+  }
+}

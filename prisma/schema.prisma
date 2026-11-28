@@ -1616,6 +1616,12 @@ model QuotationProduct {
   /// O fornecedor do produto terceirizado nesta venda (12/11/2026): um dos
   /// do produto; nulo = o primeiro. A conta a pagar sai com ele
   supplierId           String?
+  /// Locação (área 14, 28/11/2026): o início, o fim calculado pelos dias do
+  /// período, os dias como foram vendidos e a cobrança mensal (LC-12)
+  rentalStart          DateTime?
+  rentalEnd            DateTime?
+  rentalDays           Int?
+  rentalMonthly        Boolean                @default(false)
   supplier             Supplier?              @relation("QuotationProductSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
   lines                QuotationItemLine[]
   items                QuotationProductItem[]
@@ -1633,6 +1639,7 @@ model QuotationProduct {
   /// As etapas do item na Agenda de entrega (área 9 §4.7, LITE)
   productionItemStages ProductionItemStage[]
 
+  @@index([productId, rentalStart])
   @@map("quotation_products")
 }
 
