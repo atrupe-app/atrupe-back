@@ -21,6 +21,7 @@ import { FeatureGuard } from '../plan/guards/feature.guard';
 import { RequiresFeature } from '../plan/decorators/requires-feature.decorator';
 import { RentalAvailabilityDto, SaveRentalSettingsDto } from './rental.dto';
 import { RentalService } from './rental.service';
+import { AbacService } from '../auth/abac/abac.service';
 import { SaveContractModelDto } from './contract-model.dto';
 import { ContractModelService } from './contract-model.service';
 
@@ -77,6 +78,32 @@ export class RentalController {
     @Body() dto: RentalAvailabilityDto,
   ) {
     return this.service.availability(req.user.companyId, id, dto);
+  }
+}
+
+/** As locações em andamento (área 14): quem vê as ordens de serviço. */
+@ApiTags('Locação: em andamento')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
+@RequiresFeature('rental')
+@Controller('rental/ongoing')
+export class RentalOngoingController {
+  constructor(
+    private readonly service: RentalService,
+    private readonly abac: AbacService,
+  ) {}
+
+  @Get()
+  @HasPermission('view', 'sale:order')
+  @ApiOperation({ summary: 'As locações aprovadas que ainda não terminaram' })
+  async list(@Req() req) {
+    // O vendedor que não vê as vendas dos outros vê só as dele
+    const seesOthers = await this.abac.canAccessOtherSellers(req.user);
+    const sellerId =
+      !seesOthers && !req.user.isAdmin && req.user.employeeId
+        ? req.user.employeeId
+        : undefined;
+    return this.service.ongoing(req.user.companyId, sellerId);
   }
 }
 

@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { RentalAvailabilityDto, SaveRentalSettingsDto } from './rental.dto';
-import { rentalReservations } from './rental-item';
+import { ongoingRentals, rentalReservations } from './rental-item';
 import { dayOf, parseSpot, rentalDaysOf, rentalEnd } from './rental-product';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
@@ -122,5 +122,10 @@ export class RentalService {
       conflicts: product.rentalSingle ? reservations.filter(overlapping) : [],
       reservations,
     };
+  }
+
+  /** As locações em andamento, para acompanhar o vencimento e renovar. */
+  async ongoing(companyId: string, sellerId?: string) {
+    return { data: await ongoingRentals(this.prisma, { companyId, sellerId }) };
   }
 }

@@ -222,3 +222,79 @@ export async function assertRentalFree(
     }
   }
 }
+
+/** Avisa com esta antecedência que a locação vai vencer. */
+export const RENEWAL_WARNING_DAYS = 15;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * As locações em andamento (Maicol, 28/11/2026): as vendas aprovadas com
+ * item de locação que ainda não terminou, das que vencem primeiro às que
+ * vencem depois. A locação termina sozinha na data do fim e sai da lista;
+ * não há "concluir". `sellerId` limita às vendas do vendedor que não vê as
+ * dos outros.
+ */
+export async function ongoingRentals(
+  db: Db,
+  input: { companyId: string; sellerId?: string; now?: Date },
+) {
+  const today = dayOf(input.now ?? new Date());
+  const rows = await db.quotationProduct.findMany({
+    where: {
+      rentalStart: { not: null },
+      rentalEnd: { gte: today },
+      product: { structure: 'RENTAL' },
+      quotation: {
+        companyId: input.companyId,
+        isActive: true,
+        status: 'APPROVED',
+        ...(input.sellerId && { sellerId: input.sellerId }),
+      },
+    },
+    select: {
+      id: true,
+      quantity: true,
+      description: true,
+      rentalStart: true,
+      rentalEnd: true,
+      rentalDays: true,
+      product: { select: { name: true } },
+      variation: { select: { name: true } },
+      quotation: {
+        select: {
+          id: true,
+          quotationNumber: true,
+          client: { select: { name: true } },
+          seller: { select: { name: true } },
+          order: { select: { id: true } },
+        },
+      },
+    },
+    orderBy: { rentalEnd: 'asc' },
+  });
+  return rows.map((row) => {
+    const end = row.rentalEnd as Date;
+    const start = row.rentalStart as Date;
+    // Dias que faltam, contando hoje
+    const daysLeft = Math.round((end.getTime() - today.getTime()) / DAY_MS) + 1;
+    const started = start <= today;
+    return {
+      id: row.id,
+      name: row.description || row.product?.name || 'Locação',
+      period: row.variation?.name ?? null,
+      quantity: row.quantity,
+      client: row.quotation.client?.name ?? null,
+      seller: row.quotation.seller?.name ?? null,
+      quotationId: row.quotation.id,
+      quotationNumber: row.quotation.quotationNumber,
+      orderId: row.quotation.order?.id ?? null,
+      start,
+      end,
+      days: row.rentalDays,
+      daysLeft,
+      started,
+      expiring: started && daysLeft <= RENEWAL_WARNING_DAYS,
+    };
+  });
+}

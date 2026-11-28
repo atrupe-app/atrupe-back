@@ -1,6 +1,7 @@
 import {
   assertRentalFree,
   holdingQuotations,
+  ongoingRentals,
   renewedRental,
   rentalItemData,
   rentalReservations,
@@ -171,5 +172,64 @@ describe('Renovar a locação', () => {
 
   it('o item sem datas não leva nada', () => {
     expect(renewedRental({ rentalEnd: null, rentalDays: null })).toEqual({});
+  });
+});
+
+describe('As locações em andamento', () => {
+  const row = (start: string, end: string) => ({
+    id: `i-${end}`,
+    quantity: 1,
+    description: null,
+    rentalStart: day(start),
+    rentalEnd: day(end),
+    rentalDays: 14,
+    product: { name: 'Outdoor Av. Brasil, 1200' },
+    variation: { name: 'Bissemana' },
+    quotation: {
+      id: 'q1',
+      quotationNumber: 41,
+      client: { name: 'Loja Mundo Kids' },
+      seller: { name: 'Ana' },
+      order: { id: 'o1' },
+    },
+  });
+
+  it('só as aprovadas que não terminaram, do vendedor quando ele é limitado', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    await ongoingRentals({ quotationProduct: { findMany } } as any, {
+      companyId: 'c1',
+      sellerId: 's1',
+      now: new Date('2026-11-28T15:00:00Z'),
+    });
+    expect(findMany.mock.calls[0][0].where).toMatchObject({
+      rentalEnd: { gte: day('2026-11-28') },
+      quotation: { companyId: 'c1', status: 'APPROVED', sellerId: 's1' },
+    });
+  });
+
+  it('avisa a que vence em até 15 dias e já começou', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        row('2026-11-20', '2026-12-03'),
+        row('2026-11-01', '2027-01-30'),
+        row('2026-12-05', '2026-12-10'),
+      ]);
+    const list = await ongoingRentals(
+      { quotationProduct: { findMany } } as any,
+      { companyId: 'c1', now: new Date('2026-11-28T15:00:00Z') },
+    );
+    expect(
+      list.map((item) => [item.daysLeft, item.started, item.expiring]),
+    ).toEqual([
+      [6, true, true],
+      [64, true, false],
+      [13, false, false],
+    ]);
+    expect(list[0]).toMatchObject({
+      name: 'Outdoor Av. Brasil, 1200',
+      client: 'Loja Mundo Kids',
+      orderId: 'o1',
+    });
   });
 });

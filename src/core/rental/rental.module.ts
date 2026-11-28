@@ -5,6 +5,7 @@ import { PlanControlModule } from '../plan/plan-control.module';
 import {
   RentalContractModelController,
   RentalController,
+  RentalOngoingController,
 } from './rental.controller';
 import { RentalService } from './rental.service';
 import { ContractModelService } from './contract-model.service';
@@ -12,7 +13,11 @@ import { ContractModelService } from './contract-model.service';
 /** A locação do LITE em diante (área 14, 28/11/2026). */
 @Module({
   imports: [AuthModule, PrismaModule, PlanControlModule],
-  controllers: [RentalController, RentalContractModelController],
+  controllers: [
+    RentalController,
+    RentalContractModelController,
+    RentalOngoingController,
+  ],
   providers: [RentalService, ContractModelService],
   exports: [RentalService],
 })
