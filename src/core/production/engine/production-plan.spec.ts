@@ -245,6 +245,29 @@ describe('planTasks', () => {
       expect(tasks[1].dependsOnKeys).toEqual(['i1:imp']);
     });
 
+    it('a etapa sem nada cadastrado vira tarefa, para ir ao setor dela', () => {
+      const tasks = planTasks(
+        [
+          item([
+            base,
+            stage({
+              blockId: 'acabamento',
+              dependsOn: ['imp'],
+              lines: [],
+              setupMinutes: 0,
+              emptyBlock: true,
+            }),
+          ]),
+        ],
+        types,
+        fallback,
+      );
+      expect(tasks.map((task) => task.key)).toEqual([
+        'i1:imp',
+        'i1:acabamento',
+      ]);
+    });
+
     it('a etapa só com preparo vira tarefa', () => {
       const tasks = planTasks(
         [item([stage({ blockId: 'setup', lines: [], setupMinutes: 15 })])],

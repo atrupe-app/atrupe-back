@@ -56,6 +56,11 @@ export type PlanStage = {
   lines: PlanLine[];
   /** As caixas de dentro da parte (FL-10); nulo na etapa comum */
   parts?: PlanStage[] | null;
+  /**
+   * A etapa sem nada cadastrado na composição (a que veio do LITE e ainda
+   * não foi montada): vira tarefa do mesmo jeito, para ir ao setor dela
+   */
+  emptyBlock?: boolean;
 };
 
 export type PlanItem = {
@@ -298,7 +303,10 @@ export function planTasks(
     // A etapa vazia nesta venda (a opcional desmarcada) não vira tarefa
     const kept = new Set(
       itemStages
-        .filter((stage) => stage.lines.length || stage.setupMinutes > 0)
+        .filter(
+          (stage) =>
+            stage.lines.length || stage.setupMinutes > 0 || stage.emptyBlock,
+        )
         .map((stage) => stage.blockId),
     );
     const keyOf = (blockId: string) => `${item.itemId}:${blockId}`;

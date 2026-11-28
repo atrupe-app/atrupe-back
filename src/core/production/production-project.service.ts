@@ -33,6 +33,7 @@ import {
   projectView,
 } from './production-view.service';
 import { consumeSale } from '../stock/stock-consumption';
+import { isZeroed } from '../product/production-flow';
 
 // O projeto nasce também na tela por setor do PRO (GP-46, GP-47)
 export const PRODUCTION_FEATURE = ['production_manager', 'sector_board'];
@@ -129,7 +130,22 @@ const QUOTATION_SELECT = {
       product: { select: { name: true, imageUrl: true } },
       material: { select: { name: true } },
       materialVariation: { select: { brand: true, color: true } },
-      items: { select: { width: true, height: true }, take: 1 },
+      // As unidades vendidas: a medida do item e a etapa de cobrança zerada
+      items: {
+        orderBy: { createdAt: 'asc' },
+        select: {
+          productItemId: true,
+          quantity: true,
+          unitKind: true,
+          width: true,
+          height: true,
+          length: true,
+          volume: true,
+          weight: true,
+          distance: true,
+          duration: true,
+        },
+      },
       snapshot: { select: { data: true } },
       lines: {
         where: { kind: 'PROCESS' },
@@ -751,6 +767,30 @@ export class ProductionProjectService {
         })
       : [];
     const blockOf = new Map(blocks.map((block) => [block.id, block]));
+    // Um cadastro só de etapas (área 9 §4.16; Maicol, 26 e 28/11/2026): a
+    // etapa sem nada cadastrado também vai para o setor dela, e a etapa de
+    // cobrança zerada neste pedido (Instalação 0 h, o cliente retira) sai
+    const stageIds = [
+      ...new Set(
+        raw.flatMap(({ stages }) =>
+          stages
+            .map((stage) => stage.blockId)
+            .filter((id): id is string => !!id),
+        ),
+      ),
+    ];
+    const registered = stageIds.length
+      ? await this.prisma.assemblyBlock.findMany({
+          where: { id: { in: stageIds } },
+          select: {
+            id: true,
+            type: true,
+            chargeItemId: true,
+            _count: { select: { lines: true } },
+          },
+        })
+      : [];
+    const registeredOf = new Map(registered.map((block) => [block.id, block]));
 
     return raw.map(({ item, stages, measure }) => {
       const notes =
@@ -761,9 +801,22 @@ export class ProductionProjectService {
         )?.notes ?? [];
       const planStages: PlanStage[] = stages
         .filter((stage) => stage.blockId)
+        .filter((stage) => {
+          const chargeItemId = registeredOf.get(stage.blockId!)?.chargeItemId;
+          if (!chargeItemId) return true;
+          // Só sai a etapa cuja unidade está no pedido e ficou zerada
+          const unit = item.items.find(
+            (row) => row.productItemId === chargeItemId,
+          );
+          return !unit || !isZeroed(unit);
+        })
         .map((stage) => {
           const block = blockOf.get(stage.blockId!);
+          const own = registeredOf.get(stage.blockId!);
           return {
+            // A etapa própria sem recurso nenhum no cadastro: vazia de
+            // propósito, não a opcional desmarcada
+            emptyBlock: own?.type === 'OWN' && own._count.lines === 0,
             blockId: stage.blockId!,
             name: stage.name ?? '',
             sector: stage.sector ?? '',
