@@ -27,6 +27,7 @@ import { QuotationGroup } from './quotation.service';
 import { reassignQuotationSeries } from './quotation-series.util';
 import { PENDING_PAYMENT_LOCKED } from './quotation-workflow.service';
 import { copyItemLines } from './quotation-lines.service';
+import { renewedRental } from '../../rental/rental-item';
 import { itemValue } from './quotation-totals';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
 import { followDeliveryInTx } from '../../production/production-follow';
@@ -1378,6 +1379,9 @@ export class QuotationCrudService {
           composition: product.composition ?? Prisma.DbNull,
           addition: product.addition,
           linesTotal: product.linesTotal,
+          // Renovar a locação (área 14): o mesmo período, a partir do dia
+          // seguinte ao fim. O duplicar comum não leva as datas
+          ...(duplicateDto.renewRental ? renewedRental(product) : {}),
           ...(product.snapshot && {
             snapshot: {
               create: { data: product.snapshot.data as Prisma.InputJsonValue },

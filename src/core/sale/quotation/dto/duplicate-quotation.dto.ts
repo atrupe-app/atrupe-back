@@ -40,6 +40,16 @@ export class DuplicateQuotationDto {
     default: false,
   })
   updatePrices?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({
+    description:
+      'Renovar a locação (área 14): os itens de locação saem com o mesmo período, a partir do dia seguinte ao fim. Sem isto, a cópia não leva as datas',
+    required: false,
+    default: false,
+  })
+  renewRental?: boolean;
 }
 
 // Exemplo de estrutura do DTO

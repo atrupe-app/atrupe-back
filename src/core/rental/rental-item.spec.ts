@@ -1,6 +1,7 @@
 import {
   assertRentalFree,
   holdingQuotations,
+  renewedRental,
   rentalItemData,
   rentalReservations,
 } from './rental-item';
@@ -154,5 +155,21 @@ describe('A reserva do bem único (LC-8)', () => {
     await expect(
       assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('Renovar a locação', () => {
+  it('o mesmo período, a partir do dia seguinte ao fim', () => {
+    expect(
+      renewedRental({ rentalEnd: day('2026-12-14'), rentalDays: 14 }),
+    ).toEqual({
+      rentalStart: day('2026-12-15'),
+      rentalEnd: day('2026-12-28'),
+      rentalDays: 14,
+    });
+  });
+
+  it('o item sem datas não leva nada', () => {
+    expect(renewedRental({ rentalEnd: null, rentalDays: null })).toEqual({});
   });
 });

@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { dayOf, rentalDaysOf, rentalEnd } from './rental-product';
+import { addDays, dayOf, rentalDaysOf, rentalEnd } from './rental-product';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -47,6 +47,24 @@ export async function rentalItemData(
     rentalStart,
     rentalEnd: rentalEnd(rentalStart, days),
     rentalDays: days,
+  };
+}
+
+/**
+ * Renovar a locação (Maicol, 28/11/2026): novo prazo, igual ao anterior,
+ * a partir do dia seguinte ao fim. O pagamento do orçamento novo é definido
+ * como em toda venda. O item sem datas não leva nada.
+ */
+export function renewedRental(item: {
+  rentalEnd: Date | null;
+  rentalDays: number | null;
+}) {
+  if (!item.rentalEnd || !item.rentalDays) return {};
+  const rentalStart = addDays(item.rentalEnd, 1);
+  return {
+    rentalStart,
+    rentalEnd: rentalEnd(rentalStart, item.rentalDays),
+    rentalDays: item.rentalDays,
   };
 }
 

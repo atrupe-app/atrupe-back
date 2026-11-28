@@ -1,3 +1,4 @@
+import { parseSpot } from '../../rental/rental-product';
 import { itemProductName, itemValuesOf } from '../quotation/item-origin';
 import { SheetCountPaper } from '../../material/sheet-count';
 import { PrintProduct, itemPrintCounts } from '../../material/print-count';
@@ -116,9 +117,15 @@ type QuotationProductRaw = {
         name: string;
         imageUrl: string | null;
         isService: boolean;
+        // A locação (área 14): o tipo e os dados do ponto
+        structure?: string;
+        rentalSpot?: unknown;
       } & Partial<PrintProduct>)
     | null;
   printSpec?: unknown;
+  rentalStart?: Date | null;
+  rentalEnd?: Date | null;
+  rentalDays?: number | null;
   items: ProductItemRaw[];
 };
 
@@ -322,6 +329,16 @@ export function transformOrderItem(qp: QuotationProductRaw) {
     // uma contagem por parte impressa; sheetCount é a primeira
     sheetCount: itemPrintCounts(qp)[0] ?? null,
     sheetCounts: itemPrintCounts(qp),
+    // A locação na O.S. (área 14): o período, para o contrato e o Renovar
+    rental:
+      qp.product?.structure === 'RENTAL'
+        ? {
+            start: qp.rentalStart ?? null,
+            end: qp.rentalEnd ?? null,
+            days: qp.rentalDays ?? null,
+            spot: parseSpot(qp.product.rentalSpot),
+          }
+        : null,
     product: {
       originalProductId: qp.productId ?? null,
       name: itemProductName(qp),
