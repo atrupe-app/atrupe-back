@@ -648,6 +648,13 @@ export const RESET_STEPS: ResetStep[] = [
     group: 'settings',
     where: (companyId) => ({ companyId }),
   },
+  // Os modelos do contrato de locação (LC-15): os dois padrão renascem na
+  // primeira vez que a empresa abre o contrato
+  {
+    model: 'RentalContractModel',
+    group: 'settings',
+    where: (companyId) => ({ companyId }),
+  },
 ];
 
 /**

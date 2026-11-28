@@ -16,7 +16,8 @@ import { omitMoneyFields } from './values-visibility.interceptor';
  * `values:values:view`.
  */
 const NOT_MONEY: Record<keyof typeof MONEY_COLUMNS, string[]> = {
-  ProductVariation: ['position'],
+  // rentalDays: os dias do período da locação (área 14)
+  ProductVariation: ['position', 'rentalDays'],
   ProductItem: [
     'distance',
     'duration',
@@ -35,7 +36,7 @@ const NOT_MONEY: Record<keyof typeof MONEY_COLUMNS, string[]> = {
     'monthlyProductivity',
   ],
   Quotation: ['quotationNumber'],
-  QuotationProduct: ['quantity'],
+  QuotationProduct: ['quantity', 'rentalDays'],
   QuotationItemLine: [],
   QuotationProductItem: [
     'quantity',
