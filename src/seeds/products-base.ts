@@ -1,6 +1,6 @@
-// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 172
+// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 178
 // produtos, do jeito que o cliente vende. O grupo é o tipo de trabalho onde o
-// setor junta vários (em Impressão: Solvente, UV, Sublimação, DTF, Recorte).
+// setor junta vários (em Impressão: Solvente, UV, Sublimação, DTF, Recorte, Flexografia).
 // Vale só para contas novas; as que já existem não são alteradas.
 // A lista vem das regras (base-inicial-start-nos-setores-de-hoje.md).
 
@@ -10,6 +10,7 @@ interface DimensionsType {
   duracao?: number;
   comprimento?: number;
   distancia?: number;
+  peso?: number;
 }
 
 interface ProductItemType {
@@ -37,14 +38,14 @@ export interface ProductType {
   imageUrl?: string;
 }
 
-type Unit = 'm2' | 'm' | 'un' | 'h' | 'km';
+type Unit = 'm2' | 'm' | 'un' | 'h' | 'km' | 'kg';
 
 // Todo produto nasce com R$ 100,00 (decidido em 17/11/2026): não há como
 // saber o preço de cada empresa, e a pessoa edita o que vende
 const PRICE = 10000;
 
 // A medida padrão de cada unidade, na unidade bruta do cadastro, e o preço
-// por unidade bruta: 1 m² (mm × mm), 1 m (mm), 1 h (s) e 1 km (m)
+// por unidade bruta: 1 m² (mm × mm), 1 m (mm), 1 h (s), 1 km (m) e 1 kg (mg)
 const UNIT_ITEM: Record<Unit, Omit<ProductItemType, 'nome'>> = {
   m2: {
     tipo: 'AREA',
@@ -75,6 +76,12 @@ const UNIT_ITEM: Record<Unit, Omit<ProductItemType, 'nome'>> = {
     dimensoes: { distancia: 1000 },
     precoVenda: PRICE,
     precoUnitario: PRICE / 1000,
+  },
+  kg: {
+    tipo: 'WEIGHT',
+    dimensoes: { peso: 1_000_000 },
+    precoVenda: PRICE,
+    precoUnitario: PRICE / 1_000_000,
   },
 };
 
@@ -194,6 +201,12 @@ const ROWS: Row[] = [
   ['IMP038', 'Impressão', 'Recorte', 'Placa PS recortada em formato', 'm2', ['Impressão']],
   ['IMP039', 'Impressão', 'Recorte', 'Envelopamento de veículo', 'm2', ['Impressão', 'Instalação']],
   ['IMP040', 'Impressão', 'Recorte', 'Adesivação de frota', 'm2', ['Impressão', 'Instalação']],
+  ['IMP041', 'Impressão', 'Flexografia', 'Rótulo adesivo em bobina — milheiro', 'un', ['Impressão', 'Produção']],
+  ['IMP042', 'Impressão', 'Flexografia', 'Etiqueta adesiva em bobina — milheiro', 'un', ['Impressão', 'Produção']],
+  ['IMP043', 'Impressão', 'Flexografia', 'Etiqueta em branco (para impressão térmica) — milheiro', 'un', ['Impressão']],
+  ['IMP044', 'Impressão', 'Flexografia', 'Embalagem flexível impressa', 'kg', ['Impressão']],
+  ['IMP045', 'Impressão', 'Flexografia', 'Sacola plástica impressa — milheiro', 'un', ['Impressão']],
+  ['IMP046', 'Impressão', 'Flexografia', 'Clichê de flexografia (por cor)', 'un', ['Impressão']],
   // CNC
   ['CNC001', 'CNC', 'Laser', 'Corte de acrílico a laser', 'm2', ['CNC']],
   ['CNC002', 'CNC', 'Laser', 'Corte de MDF a laser', 'm2', ['CNC']],

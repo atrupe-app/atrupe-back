@@ -32,6 +32,7 @@ const UNIT_LABEL: Record<string, string> = {
   UNITY: 'un',
   DURATION: 'h',
   DISTANCE: 'km',
+  WEIGHT: 'kg',
 };
 
 /** A lista que a tela mostra na primeira ativação do setor. */
@@ -54,6 +55,7 @@ const dimensionsOf = (item: ProductType['produto'][number]) => {
     ...(source.duracao ? { duration: source.duracao } : {}),
     ...(source.comprimento ? { length: source.comprimento } : {}),
     ...(source.distancia ? { distance: source.distancia } : {}),
+    ...(source.peso ? { weight: source.peso } : {}),
   };
 };
 

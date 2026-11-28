@@ -362,7 +362,7 @@ describe('SectorService: ativar e inativar o setor (27/11/2026)', () => {
     prisma.companySector.findUnique.mockResolvedValue(pending);
     const first = await service.baseProducts('imp');
     expect(first.pending).toBe(true);
-    expect(first.products).toHaveLength(51);
+    expect(first.products).toHaveLength(57);
     expect(first.products[0]).toEqual({
       code: 'LOIMP',
       name: 'Lona impressa',
