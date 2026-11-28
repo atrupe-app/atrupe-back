@@ -2,8 +2,11 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { CostBaseSnapshotService } from '../cost-base/cost-base-snapshot.service';
+import { PricingParametersService } from '../pricing/pricing-parameters.service';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { PAPER_SELECT } from '../material/paper';
@@ -14,6 +17,11 @@ import { OffsetMachineDto, OffsetPlanDto } from './offset.dto';
 export const OFFSET_OFF =
   'A gráfica offset não está ligada. Ligue em Configurações › Empresa e sistema › O que a empresa faz.';
 export const ASSET_NOT_FOUND = 'Patrimônio não encontrado';
+
+type SetupRow = { id: string; unit: string; timePerUnit: number };
+const SETUP_SELECT = {
+  select: { id: true, unit: true, timePerUnit: true },
+} as const;
 
 const KEYS = [
   'maxWidth',
@@ -59,7 +67,59 @@ export function parseOffsetMachine(asset: {
  */
 @Injectable()
 export class OffsetService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(OffsetService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly costBase: CostBaseSnapshotService,
+    private readonly pricing: PricingParametersService,
+  ) {}
+
+  /**
+   * O custo-hora de cada máquina pela Base de custos, como o resto do
+   * sistema: a configuração produtiva por hora do patrimônio; sem ela, a
+   * por unidade com o tempo por unidade. O bem sem configuração (ou a base
+   * ainda não calculada) fica com o custo-hora informado na máquina offset.
+   */
+  private async hourCostsOf(
+    companyId: string,
+    assets: { id: string; setups: SetupRow[] }[],
+  ) {
+    const result = new Map<string, number>();
+    let lines: { kind: string; refId: string; cost: number | null }[] = [];
+    try {
+      lines = (await this.costBase.ratesOf(companyId)).machines;
+    } catch (error) {
+      this.logger.warn(
+        `Base de custos da empresa ${companyId} não calculada: ${error?.message}`,
+      );
+      return result;
+    }
+    const costOf = new Map(
+      lines
+        .filter((line) => line.kind === 'setup' && (line.cost ?? 0) > 0)
+        .map((line) => [line.refId, line.cost as number]),
+    );
+    for (const asset of assets) {
+      const byHour = asset.setups.find(
+        (setup) => setup.unit === 'HR' && costOf.has(setup.id),
+      );
+      if (byHour) {
+        result.set(asset.id, Math.round(costOf.get(byHour.id)!));
+        continue;
+      }
+      const timed = asset.setups.find(
+        (setup) => setup.timePerUnit > 0 && costOf.has(setup.id),
+      );
+      if (timed) {
+        result.set(
+          asset.id,
+          Math.round((costOf.get(timed.id)! * 60) / timed.timePerUnit),
+        );
+      }
+    }
+    return result;
+  }
 
   private async assertOn(companyId: string) {
     const company = await this.prisma.company.findUnique({
@@ -74,15 +134,19 @@ export class OffsetService {
     await this.assertOn(companyId);
     const assets = await this.prisma.asset.findMany({
       where: { companyId, active: true, kind: 'MACHINES' },
-      select: { id: true, name: true, offset: true },
+      select: { id: true, name: true, offset: true, setups: SETUP_SELECT },
       orderBy: { name: 'asc' },
     });
+    const hourCosts = await this.hourCostsOf(companyId, assets);
     return {
       data: assets.map((asset) => {
         const machine = parseOffsetMachine(asset);
         return {
           id: asset.id,
           name: asset.name,
+          // O custo-hora da Base de custos, quando o bem tem configuração:
+          // é ele que o cálculo usa, no lugar do informado
+          costBaseHourCents: hourCosts.get(asset.id) ?? null,
           offset: machine
             ? (({ id: _id, name: _name, ...rest }) => rest)(machine)
             : null,
@@ -160,11 +224,16 @@ export class OffsetService {
 
     const assets = await this.prisma.asset.findMany({
       where: { companyId, active: true, offset: { not: Prisma.DbNull } },
-      select: { id: true, name: true, offset: true },
+      select: { id: true, name: true, offset: true, setups: SETUP_SELECT },
     });
+    const hourCosts = await this.hourCostsOf(companyId, assets);
     const machines = assets
       .map(parseOffsetMachine)
-      .filter((machine): machine is OffsetMachine => !!machine);
+      .filter((machine): machine is OffsetMachine => !!machine)
+      .map((machine) => ({
+        ...machine,
+        hourCents: hourCosts.get(machine.id) ?? machine.hourCents,
+      }));
     if (!machines.length) {
       warnings.push(
         'Nenhuma máquina offset cadastrada. Informe os dados da máquina no patrimônio.',
@@ -207,6 +276,18 @@ export class OffsetService {
         'A peça não cabe em nenhuma máquina offset com este papel.',
       );
     }
-    return { bleedMm, paper: paper.name, ...ranked, warnings };
+    // O preço sugerido é o custo com o markup de referência da Precificação
+    // (PR-1), a mesma regra do recurso sem preço próprio na composição
+    const markup = await this.pricing.referenceMarkupOf(companyId);
+    return {
+      bleedMm,
+      paper: paper.name,
+      viable: ranked.viable.map((result) => ({
+        ...result,
+        suggestedCents: Math.round(result.costs.totalCents * markup),
+      })),
+      unfit: ranked.unfit,
+      warnings,
+    };
   }
 }

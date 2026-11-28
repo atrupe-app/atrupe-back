@@ -33,6 +33,8 @@ const MONEY = [
   'setupCents',
   'runCents',
   'totalCents',
+  'suggestedCents',
+  'costBaseHourCents',
 ] as const;
 
 /**
