@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   NotFoundException,
@@ -20,6 +21,8 @@ import { FeatureGuard } from '../plan/guards/feature.guard';
 import { RequiresFeature } from '../plan/decorators/requires-feature.decorator';
 import { RentalAvailabilityDto, SaveRentalSettingsDto } from './rental.dto';
 import { RentalService } from './rental.service';
+import { SaveContractModelDto } from './contract-model.dto';
+import { ContractModelService } from './contract-model.service';
 
 const PRODUCTS = 'product_settings:products';
 
@@ -110,5 +113,61 @@ export class RentalBillingController {
   })
   apply(@Req() req, @Param('id', QuotationId) id: string) {
     return this.service.applyPlan(req.user.companyId, id);
+  }
+}
+
+const ModelId = new ParseUUIDPipe({
+  exceptionFactory: () =>
+    new NotFoundException('Modelo de contrato não encontrado'),
+});
+
+const COMPANY = 'company_settings:company';
+
+/** Os modelos do contrato de locação (LC-15): as cláusulas da empresa. */
+@ApiTags('Locação: modelos do contrato')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
+@RequiresFeature('rental')
+@Controller('rental/contract-model')
+export class RentalContractModelController {
+  constructor(private readonly service: ContractModelService) {}
+
+  // Quem imprime o contrato lê os modelos
+  @Get()
+  @HasAnyPermission(
+    { action: 'view', resource: 'sale:quotation' },
+    { action: 'edit', resource: 'sale:quotation' },
+    { action: 'edit', resource: COMPANY },
+  )
+  @ApiOperation({ summary: 'Os modelos de contrato da empresa' })
+  list(@Req() req) {
+    return this.service.list(req.user.companyId);
+  }
+
+  @Post()
+  @HasPermission('edit', COMPANY)
+  @ApiOperation({ summary: 'Novo modelo de contrato' })
+  create(@Req() req, @Body() dto: SaveContractModelDto) {
+    return this.service.create(req.user.companyId, dto);
+  }
+
+  @Put(':id')
+  @HasPermission('edit', COMPANY)
+  @ApiOperation({ summary: 'Muda o nome e as cláusulas do modelo' })
+  update(
+    @Req() req,
+    @Param('id', ModelId) id: string,
+    @Body() dto: SaveContractModelDto,
+  ) {
+    return this.service.update(req.user.companyId, id, dto);
+  }
+
+  @Delete(':id')
+  @HasPermission('edit', COMPANY)
+  @ApiOperation({
+    summary: 'Exclui o modelo (a empresa fica com pelo menos um)',
+  })
+  remove(@Req() req, @Param('id', ModelId) id: string) {
+    return this.service.remove(req.user.companyId, id);
   }
 }

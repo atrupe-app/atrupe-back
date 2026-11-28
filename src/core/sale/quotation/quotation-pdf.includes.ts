@@ -97,6 +97,9 @@ export const PDF_QUOTATION_PRODUCT_INCLUDE = {
       technicalDescription: true,
       // A contagem de folhas na proposta (gráfica rápida, 12/11/2026)
       ...PRINT_PRODUCT_SELECT,
+      // A locação na proposta e no contrato (área 14): o tipo e o ponto
+      structure: true,
+      rentalSpot: true,
     },
   },
   // O material de venda direta (ORG-1): o nome dele no lugar do produto

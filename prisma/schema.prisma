@@ -152,6 +152,8 @@ model Company {
   bankStatementLines     BankStatementLine[]
   dataResets             CompanyDataReset[]
 
+  rentalContractModels RentalContractModel[]
+
   @@map("companies")
 }
 
@@ -1691,6 +1693,24 @@ model QuotationItemLine {
 
   @@index([quotationProductId])
   @@map("quotation_item_lines")
+}
+
+/// Modelo do contrato de locação (LC-15, área 14): as cláusulas que a
+/// empresa edita. No LITE a empresa pode ter mais de um modelo (outdoor e
+/// painéis, eventos) e escolhe ao imprimir
+model RentalContractModel {
+  id        String    @id @default(uuid())
+  companyId String
+  name      String
+  /// [{ title, text }], na ordem das cláusulas
+  clauses   Json
+  position  Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime? @updatedAt
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("rental_contract_models")
 }
 
 /// Configurações de venda da empresa (MS-16, T-4): o markup do

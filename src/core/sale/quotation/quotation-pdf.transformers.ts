@@ -2,6 +2,7 @@
  * Transformadores para dados de PDF de Quotation
  * Extraídos do método getQuotationPdfData() para melhor testabilidade
  */
+import { parseSpot } from '../../rental/rental-product';
 import { DEFAULT_IMAGE_SIZE, FALLBACK_IMAGE_SIZE } from './quotation.utils';
 import { itemProductName, itemValuesOf } from './item-origin';
 import { UNIT_SYMBOL } from '../../material/material-text';
@@ -416,6 +417,17 @@ export function transformPdfQuotationItem(
     },
     origin: qp.origin ?? 'PRODUCT',
     variation: qp.variation ? { name: qp.variation.name } : null,
+    // A locação na proposta e no contrato (área 14): o período e o ponto
+    rental:
+      qp.product?.structure === 'RENTAL'
+        ? {
+            start: qp.rentalStart ?? null,
+            end: qp.rentalEnd ?? null,
+            days: qp.rentalDays ?? null,
+            monthly: !!qp.rentalMonthly,
+            spot: parseSpot(qp.product.rentalSpot),
+          }
+        : null,
     // A ficha da O.S. e a proposta: peças por folha e folhas do item, sem
     // custo (Papéis no LITE, 13/10/2026); nula sem papel na variação
     // Sangria, folhas de acerto, bloco e apostila (gráfica rápida, 12/11/2026):
