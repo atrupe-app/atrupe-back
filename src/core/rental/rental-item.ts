@@ -1,6 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { addDays, dayOf, rentalDaysOf, rentalEnd } from './rental-product';
+import {
+  addDays,
+  dayOf,
+  rentalDaysOf,
+  rentalEnd,
+  todayOf,
+} from './rental-product';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -138,7 +144,7 @@ export async function rentalReservations(
     now?: Date;
   },
 ): Promise<RentalReservation[]> {
-  const today = dayOf(input.now ?? new Date());
+  const today = todayOf(input.now ?? new Date());
   const rows = await db.quotationProduct.findMany({
     where: {
       productId: input.productId,
@@ -239,7 +245,7 @@ export async function ongoingRentals(
   db: Db,
   input: { companyId: string; sellerId?: string; now?: Date },
 ) {
-  const today = dayOf(input.now ?? new Date());
+  const today = todayOf(input.now ?? new Date());
   const rows = await db.quotationProduct.findMany({
     where: {
       rentalStart: { not: null },

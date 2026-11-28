@@ -1640,9 +1640,10 @@ export class ReportService {
     });
 
     // O setor inativo só aparece quando teve venda no período
-    const sectors = Object.values(sectorTotals)
-      .filter((sector) => sector.isActive || sector.value !== 0)
-      .sort((a, b) => a.name.localeCompare(b.name));
+    // Na ordem que a empresa arrumou na tela de Setores (a da consulta)
+    const sectors = companySectors
+      .map((sector) => sectorTotals[sector.id])
+      .filter((sector) => sector.isActive || sector.value !== 0);
 
     return { sectors, generalTotal };
   }

@@ -55,6 +55,23 @@ export const dayOf = (date: Date) =>
     Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
   );
 
+/**
+ * O dia de hoje no Brasil, sem a hora. Pelo relógio em UTC, a locação que
+ * termina hoje sairia da lista às 21h, três horas antes de o dia acabar.
+ */
+export const todayOf = (now: Date = new Date()) => {
+  const [year, month, day] = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+    .format(now)
+    .split('-')
+    .map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+};
+
 export const addDays = (date: Date, days: number) =>
   new Date(dayOf(date).getTime() + days * DAY);
 

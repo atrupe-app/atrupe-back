@@ -36,3 +36,16 @@ describe('O produto de locação (área 14)', () => {
     });
   });
 });
+
+describe('todayOf', () => {
+  it('é o dia do Brasil, não o do relógio em UTC', () => {
+    const { todayOf } = jest.requireActual('./rental-product');
+    // 22h de 28/11 em Brasília já é 29/11 em UTC
+    expect(todayOf(new Date('2026-11-29T01:00:00Z')).toISOString()).toBe(
+      '2026-11-28T00:00:00.000Z',
+    );
+    expect(todayOf(new Date('2026-11-28T15:00:00Z')).toISOString()).toBe(
+      '2026-11-28T00:00:00.000Z',
+    );
+  });
+});
