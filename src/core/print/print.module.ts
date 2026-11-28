@@ -4,12 +4,14 @@ import { AuthModule } from '../auth/auth.module';
 import { PlanControlModule } from '../plan/plan-control.module';
 import { PrintController } from './print.controller';
 import { PrintService } from './print.service';
+import { OffsetController } from './offset.controller';
+import { OffsetService } from './offset.service';
 
 /** A impressão da gráfica rápida no LITE (12/11/2026). */
 @Module({
   imports: [AuthModule, PrismaModule, PlanControlModule],
-  controllers: [PrintController],
-  providers: [PrintService],
+  controllers: [PrintController, OffsetController],
+  providers: [PrintService, OffsetService],
   exports: [PrintService],
 })
 export class PrintModule {}

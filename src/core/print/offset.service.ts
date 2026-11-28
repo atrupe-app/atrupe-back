@@ -1,0 +1,212 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from 'nestjs-prisma';
+import { PAPER_SELECT } from '../material/paper';
+import { OffsetMachine, rankMachines } from '../material/offset-calc';
+import { PRINT_PRODUCT_SELECT, bleedOf } from '../material/print-count';
+import { OffsetMachineDto, OffsetPlanDto } from './offset.dto';
+
+export const OFFSET_OFF =
+  'A gráfica offset não está ligada. Ligue em Configurações › Empresa e sistema › O que a empresa faz.';
+export const ASSET_NOT_FOUND = 'Patrimônio não encontrado';
+
+const KEYS = [
+  'maxWidth',
+  'maxHeight',
+  'minWidth',
+  'minHeight',
+  'gripperMm',
+  'towers',
+  'makereadySheetsPerPlate',
+  'setupMinutesPerPlate',
+  'sheetsPerHour',
+  'plateCents',
+  'engravingCents',
+  'hourCents',
+] as const;
+
+/** A máquina offset gravada no patrimônio; nula quando falta algum campo. */
+export function parseOffsetMachine(asset: {
+  id: string;
+  name: string;
+  offset: unknown;
+}): OffsetMachine | null {
+  const raw = asset.offset as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object') return null;
+  const machine: Record<string, unknown> = {
+    id: asset.id,
+    name: asset.name,
+    workAndTurn: raw.workAndTurn === true,
+  };
+  for (const key of KEYS) {
+    const value = Number(raw[key]);
+    if (!Number.isFinite(value) || value < 0) return null;
+    machine[key] = value;
+  }
+  return machine as unknown as OffsetMachine;
+}
+
+/**
+ * A gráfica offset (área 8 §3.11.1 e §3.11.2): a máquina offset no
+ * patrimônio (OF-7) e o cálculo do trabalho (OF-1 a OF-6), com a escolha da
+ * máquina pelo menor custo (OF-5). Tudo só existe para a empresa que liga
+ * o Offset em O que a empresa faz (Maicol, 28/11/2026).
+ */
+@Injectable()
+export class OffsetService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async assertOn(companyId: string) {
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: { worksWithOffset: true },
+    });
+    if (!company?.worksWithOffset) throw new ForbiddenException(OFFSET_OFF);
+  }
+
+  /** As máquinas da empresa, com a configuração offset de cada uma. */
+  async machines(companyId: string) {
+    await this.assertOn(companyId);
+    const assets = await this.prisma.asset.findMany({
+      where: { companyId, active: true, kind: 'MACHINES' },
+      select: { id: true, name: true, offset: true },
+      orderBy: { name: 'asc' },
+    });
+    return {
+      data: assets.map((asset) => {
+        const machine = parseOffsetMachine(asset);
+        return {
+          id: asset.id,
+          name: asset.name,
+          offset: machine
+            ? (({ id: _id, name: _name, ...rest }) => rest)(machine)
+            : null,
+        };
+      }),
+    };
+  }
+
+  /** Grava (ou tira, com nulo) a configuração offset do patrimônio. */
+  async saveMachine(
+    companyId: string,
+    assetId: string,
+    dto: OffsetMachineDto | null,
+  ) {
+    await this.assertOn(companyId);
+    const asset = await this.prisma.asset.findFirst({
+      where: { id: assetId, companyId },
+      select: { id: true },
+    });
+    if (!asset) throw new NotFoundException(ASSET_NOT_FOUND);
+    if (dto && (dto.minWidth > dto.maxWidth || dto.minHeight > dto.maxHeight)) {
+      throw new BadRequestException(
+        'O formato mínimo precisa ser menor que o máximo',
+      );
+    }
+    await this.prisma.asset.update({
+      where: { id: assetId },
+      data: {
+        offset: dto
+          ? ({ ...dto } as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
+      },
+    });
+    return this.machines(companyId);
+  }
+
+  /**
+   * O plano do trabalho: para cada máquina offset que aceita o papel, a
+   * folha de máquina, as peças por folha, as chapas, as folhas de acerto,
+   * as folhas inteiras a comprar e o custo. A primeira da lista é a
+   * escolhida (a de menor custo). O papel é o da variação.
+   */
+  async plan(companyId: string, productId: string, dto: OffsetPlanDto) {
+    await this.assertOn(companyId);
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, companyId },
+      select: {
+        id: true,
+        ...PRINT_PRODUCT_SELECT,
+        items: { select: { width: true, height: true }, take: 1 },
+        variations: { select: { id: true, paper: { select: PAPER_SELECT } } },
+      },
+    });
+    if (!product) throw new NotFoundException('Produto não encontrado');
+    const variation = dto.variationId
+      ? product.variations.find((item) => item.id === dto.variationId)
+      : product.variations.length === 1
+        ? product.variations[0]
+        : undefined;
+    if (dto.variationId && !variation) {
+      throw new NotFoundException('Variação não encontrada');
+    }
+    const paper = variation?.paper ?? null;
+    const width = dto.width || product.items[0]?.width || 0;
+    const height = dto.height || product.items[0]?.height || 0;
+    const bleedMm = dto.bleedMm ?? bleedOf(null, product).mm;
+    const warnings: string[] = [];
+    if (!paper) warnings.push('Escolha o papel na variação do produto.');
+    else if (!paper.sheetWidth || !paper.sheetHeight) {
+      warnings.push('O papel não tem a medida da folha.');
+    }
+    if (!(width > 0) || !(height > 0)) {
+      warnings.push('Informe o tamanho final da peça.');
+    }
+
+    const assets = await this.prisma.asset.findMany({
+      where: { companyId, active: true, offset: { not: Prisma.DbNull } },
+      select: { id: true, name: true, offset: true },
+    });
+    const machines = assets
+      .map(parseOffsetMachine)
+      .filter((machine): machine is OffsetMachine => !!machine);
+    if (!machines.length) {
+      warnings.push(
+        'Nenhuma máquina offset cadastrada. Informe os dados da máquina no patrimônio.',
+      );
+    }
+    if (warnings.length || !paper) {
+      return {
+        bleedMm,
+        paper: paper?.name ?? null,
+        viable: [],
+        unfit: [],
+        warnings,
+      };
+    }
+    // O custo do papel é o do cadastro do material (a folha inteira)
+    const material = await this.prisma.material.findUnique({
+      where: { id: paper.id },
+      select: { cost: true },
+    });
+    const ranked = rankMachines(
+      {
+        width,
+        height,
+        quantity: dto.quantity,
+        frontColors: dto.frontColors,
+        backColors: dto.backColors,
+        bleedMm,
+        workAndTurn: dto.workAndTurn ?? 'AUTO',
+      },
+      {
+        name: paper.name,
+        width: paper.sheetWidth as number,
+        height: paper.sheetHeight as number,
+        costCents: material?.cost ?? 0,
+      },
+      machines,
+    );
+    if (!ranked.viable.length) {
+      warnings.push(
+        'A peça não cabe em nenhuma máquina offset com este papel.',
+      );
+    }
+    return { bleedMm, paper: paper.name, ...ranked, warnings };
+  }
+}

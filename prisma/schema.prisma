@@ -724,6 +724,9 @@ model Asset {
   active                     Boolean        @default(true)
   inactivatedAt              DateTime?
   inactiveReason             String?
+  /// A máquina offset (OF-7): formato, pinça, torres, acerto, chapa; nulo
+  /// no bem que não é máquina offset
+  offset                     Json?
   /// Venda do bem (P-25): valor, resultado e a receita lançada
   soldAt                     DateTime?
   saleValue                  Int?

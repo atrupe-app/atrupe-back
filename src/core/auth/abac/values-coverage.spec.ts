@@ -64,6 +64,9 @@ const SEM_VALOR: Record<string, string> = {
   // A linha do tempo da negociação (CRM fase 2): contatos e eventos do
   // histórico, sem campo de valor
   'QuotationController.contacts': 'linha do tempo da negociação, sem valor',
+  // O plano de corte (CP-20): peças, quantidades e medidas, sem custo nem
+  // preço
+  'QuotationController.cutPlan': 'plano de corte: só peças e medidas',
   // A leitura da composição do rascunho omite o preço sem a permissão e
   // nunca devolve o custo (withoutCost), como a leitura da composição
   'QuotationController.readComposedDraft':
