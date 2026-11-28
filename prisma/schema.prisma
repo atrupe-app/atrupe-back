@@ -150,6 +150,7 @@ model Company {
   purchaseOrders         PurchaseOrder[]
   stockLots              StockLot[]
   bankStatementLines     BankStatementLine[]
+  conciliationMemories   ConciliationMemory[]
   dataResets             CompanyDataReset[]
 
   rentalContractModels RentalContractModel[]
@@ -5490,6 +5491,25 @@ model BankStatementLine {
   @@index([companyId, bankAccountId, status])
   @@index([transactionId])
   @@map("bank_statement_lines")
+}
+
+/// A memória da conciliação (AC-2): o texto do banco, sem os números, e o
+/// cliente ou fornecedor do lançamento com que a linha foi conciliada
+model ConciliationMemory {
+  id        String    @id @default(uuid())
+  companyId String
+  /// O texto do extrato normalizado: minúsculas, sem acento e sem números
+  memoKey   String
+  /// client:<id> ou supplier:<id>
+  party     String
+  partyName String?
+  hits      Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime? @updatedAt
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, memoKey])
+  @@map("conciliation_memories")
 }
 
 enum StatementLineStatus {

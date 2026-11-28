@@ -24,6 +24,8 @@ import {
   ConciliationMatchDto,
 } from './dto/conciliation.dto';
 
+import { rankByName, usefulMemoKey } from './conciliation-name';
+
 type Tx = Prisma.TransactionClient;
 
 const bad = (message: string): never => {
@@ -52,7 +54,18 @@ type Candidate = {
   day: string;
   amount: number;
   description: string;
+  /** client:<id> ou supplier:<id>: quem paga ou recebe o título */
+  party: string | null;
+  partyName: string | null;
 };
+
+type Party = { id: string; name: string | null } | null | undefined;
+const partyOf = (client: Party, supplier: Party) =>
+  client
+    ? { party: `client:${client.id}`, partyName: client.name }
+    : supplier
+      ? { party: `supplier:${supplier.id}`, partyName: supplier.name }
+      : { party: null, partyName: null };
 
 // Os lançamentos e as parcelas já estão em centavos, como a linha do OFX
 // (17/11/2026: antes multiplicava por 100 e nada casava com a baixa antiga)
@@ -134,6 +147,23 @@ export class ConciliationService {
           description: true,
           operationDate: true,
           transactionDate: true,
+          // De quem é o lançamento, para o nome do extrato (AC-1)
+          receivableInstallment: {
+            take: 1,
+            select: {
+              receivable: {
+                select: { client: { select: { id: true, name: true } } },
+              },
+            },
+          },
+          payableInstallment: {
+            take: 1,
+            select: {
+              payable: {
+                select: { supplier: { select: { id: true, name: true } } },
+              },
+            },
+          },
         },
       }),
       // Recebido por PIX ou cartão, previsto na conta: casar o realiza
@@ -152,7 +182,12 @@ export class ConciliationService {
           paidAmount: true,
           provisionDate: true,
           dueDate: true,
-          receivable: { select: { description: true } },
+          receivable: {
+            select: {
+              description: true,
+              client: { select: { id: true, name: true } },
+            },
+          },
         },
       }),
       this.prisma.payableInstallment.findMany({
@@ -170,7 +205,12 @@ export class ConciliationService {
           paidAmount: true,
           provisionDate: true,
           dueDate: true,
-          payable: { select: { description: true } },
+          payable: {
+            select: {
+              description: true,
+              supplier: { select: { id: true, name: true } },
+            },
+          },
         },
       }),
     ]);
@@ -181,6 +221,10 @@ export class ConciliationService {
         day: dayOf(row.operationDate ?? row.transactionDate),
         amount: signed(row.type, row.amount),
         description: row.description ?? '',
+        ...partyOf(
+          row.receivableInstallment[0]?.receivable?.client,
+          row.payableInstallment[0]?.payable?.supplier,
+        ),
       })),
       ...receivables.map((row) => ({
         kind: 'receivable' as const,
@@ -188,6 +232,7 @@ export class ConciliationService {
         day: dayOf(row.provisionDate ?? row.dueDate),
         amount: Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.receivable?.description ?? ''}`,
+        ...partyOf(row.receivable?.client, null),
       })),
       ...payables.map((row) => ({
         kind: 'payable' as const,
@@ -195,6 +240,7 @@ export class ConciliationService {
         day: dayOf(row.provisionDate ?? row.dueDate),
         amount: -Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.payable?.description ?? ''}`,
+        ...partyOf(null, row.payable?.supplier),
       })),
     ].filter((row) => !used.has(row.id));
   }
@@ -369,11 +415,29 @@ export class ConciliationService {
       days[0],
       days[days.length - 1],
     );
+    // O que a empresa já conciliou com cada texto do banco (AC-2)
+    const keys = [
+      ...new Set(
+        lines
+          .map((line) => usefulMemoKey(line.memo))
+          .filter((key): key is string => !!key),
+      ),
+    ];
+    const remembered = new Map(
+      keys.length
+        ? (
+            await this.prisma.conciliationMemory.findMany({
+              where: { companyId, memoKey: { in: keys } },
+              select: { memoKey: true, party: true },
+            })
+          ).map((row) => [row.memoKey, row.party])
+        : [],
+    );
     let matched = 0;
     let suggested = 0;
     for (const line of lines) {
       const day = lineDay(line.date);
-      const options = pool
+      const byDate = pool
         .filter((candidate) => candidate.amount === line.amount)
         .map((candidate) => ({
           candidate,
@@ -384,6 +448,13 @@ export class ConciliationService {
         }))
         .filter((option) => option.distance <= SUGGEST_DAYS)
         .sort((a, b) => a.distance - b.distance);
+      // Com mais de um título do mesmo valor, o nome do extrato desempata:
+      // primeiro a memória, depois o nome parecido (AC-1, AC-2)
+      const options = rankByName(
+        line.memo,
+        byDate,
+        remembered.get(usefulMemoKey(line.memo) ?? '') ?? null,
+      );
       const best = options[0]?.candidate;
       if (!best) continue;
       pool.splice(pool.indexOf(best), 1);
@@ -409,6 +480,7 @@ export class ConciliationService {
               : {}),
           },
         });
+        if (automatic) await this.remember(tx, companyId, line.memo, best);
       });
       if (automatic) matched++;
       else suggested++;
@@ -504,6 +576,65 @@ export class ConciliationService {
     return line;
   }
 
+  /**
+   * Guarda o texto do banco com o cliente ou fornecedor do lançamento
+   * conciliado (AC-2). O lançamento sem pessoa e o texto sem palavra de
+   * verdade não viram memória; conciliar com outra pessoa troca a lembrança.
+   */
+  private async remember(
+    tx: Tx,
+    companyId: string,
+    memo: string,
+    target: { party: string | null; partyName: string | null },
+  ) {
+    const key = usefulMemoKey(memo);
+    if (!key || !target.party) return;
+    await tx.conciliationMemory.upsert({
+      where: { companyId_memoKey: { companyId, memoKey: key } },
+      create: {
+        companyId,
+        memoKey: key,
+        party: target.party,
+        partyName: target.partyName,
+      },
+      update: {
+        party: target.party,
+        partyName: target.partyName,
+        hits: { increment: 1 },
+      },
+    });
+  }
+
+  /** De quem é o lançamento já realizado. */
+  private async partyOfTransaction(tx: Tx, transactionId: string | null) {
+    if (!transactionId) return { party: null, partyName: null };
+    const row = await tx.transaction.findUnique({
+      where: { id: transactionId },
+      select: {
+        receivableInstallment: {
+          take: 1,
+          select: {
+            receivable: {
+              select: { client: { select: { id: true, name: true } } },
+            },
+          },
+        },
+        payableInstallment: {
+          take: 1,
+          select: {
+            payable: {
+              select: { supplier: { select: { id: true, name: true } } },
+            },
+          },
+        },
+      },
+    });
+    return partyOf(
+      row?.receivableInstallment[0]?.receivable?.client,
+      row?.payableInstallment[0]?.payable?.supplier,
+    );
+  }
+
   /** Confirma a sugestão: casa e, sendo parcela prevista, a realiza. */
   async confirm(companyId: string, id: string, actor: CashActor) {
     const line = await this.line(companyId, id);
@@ -534,6 +665,12 @@ export class ConciliationService {
           matchedByName: actor.name,
         },
       });
+      await this.remember(
+        tx,
+        companyId,
+        line.memo,
+        await this.partyOfTransaction(tx, transactionId),
+      );
     });
     if (line.receivableInstallmentId) {
       await releaseHeldSales(this.moduleRef, this.prisma, [
@@ -588,6 +725,7 @@ export class ConciliationService {
           matchedByName: actor.name,
         },
       });
+      await this.remember(tx, companyId, line.memo, target);
     });
     if (target.kind === 'receivable') {
       await releaseHeldSales(this.moduleRef, this.prisma, [target.id]);

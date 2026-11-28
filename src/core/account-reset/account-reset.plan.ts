@@ -256,6 +256,12 @@ export const RESET_STEPS: ResetStep[] = [
     group: 'financial',
     where: (companyId) => ({ companyId }),
   },
+  // O que a conciliação aprendeu sai com os extratos (AC-2)
+  {
+    model: 'ConciliationMemory',
+    group: 'financial',
+    where: (companyId) => ({ companyId }),
+  },
   // A baixa em conta sem controle de caixa entra direto na conta, sem caixa.
   {
     model: 'Transaction',
