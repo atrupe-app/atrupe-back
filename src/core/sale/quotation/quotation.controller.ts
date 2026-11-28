@@ -1,5 +1,6 @@
 import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { cutPlan } from '../../assembly/cut-plan';
+import { explainPrice } from '../../assembly/price-explanation';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
@@ -1539,6 +1540,99 @@ export class QuotationController {
       }
     }
     return this.quotationService.remove(id);
+  }
+
+  /**
+   * Explicar o preço (IA-4): por que este item saiu por outro valor que na
+   * última venda aprovada do mesmo produto (do mesmo cliente, quando há).
+   * A conta é do sistema, pelos retratos das duas vendas. Sem venda
+   * anterior com composição, devolve nulo.
+   */
+  @Get('item/:itemId/price-explanation')
+  @MoneyFields(
+    'from',
+    'to',
+    'diff',
+    'delta',
+    'remainder',
+    'unitCostFrom',
+    'unitCostTo',
+  )
+  @HasAnyPermission(
+    { action: 'view', resource: 'sale:quotation' },
+    { action: 'view', resource: 'sale:order' },
+  )
+  @ApiOperation({ summary: 'Por que o preço mudou desde a última venda' })
+  async priceExplanation(@Param('itemId') itemId: string, @Req() req) {
+    if (!isUUID(itemId, '4')) {
+      throw new BadRequestException('Invalid id');
+    }
+    const item = await this.prisma.quotationProduct.findFirst({
+      where: { id: itemId, quotation: { companyId: req.user.companyId } },
+      select: {
+        id: true,
+        productId: true,
+        quotationId: true,
+        totalValue: true,
+        finalValue: true,
+        snapshot: { select: { data: true } },
+        quotation: { select: { clientId: true } },
+      },
+    });
+    if (!item) throw new NotFoundException('Item não encontrado.');
+    await this.validateOwnership(item.quotationId, req.user, 'view');
+    if (!item.productId || !item.snapshot?.data) return { explanation: null };
+    const previousOf = (clientId?: string | null) =>
+      this.prisma.quotationProduct.findFirst({
+        where: {
+          id: { not: item.id },
+          productId: item.productId,
+          quotationId: { not: item.quotationId },
+          snapshot: { isNot: null },
+          quotation: {
+            companyId: req.user.companyId,
+            status: 'APPROVED',
+            ...(clientId ? { clientId } : {}),
+          },
+        },
+        orderBy: { quotation: { approvedAt: 'desc' } },
+        select: {
+          totalValue: true,
+          finalValue: true,
+          snapshot: { select: { data: true } },
+          quotation: {
+            select: {
+              quotationNumber: true,
+              approvedAt: true,
+              client: { select: { name: true } },
+            },
+          },
+        },
+      });
+    const previous =
+      (item.quotation.clientId
+        ? await previousOf(item.quotation.clientId)
+        : null) ?? (await previousOf());
+    if (!previous?.snapshot?.data) return { explanation: null };
+    const stagesOf = (data: unknown) =>
+      ((data as { stages?: unknown[] } | null)?.stages ?? []) as never;
+    return {
+      previous: {
+        quotationNumber: previous.quotation.quotationNumber,
+        approvedAt: previous.quotation.approvedAt,
+        client: previous.quotation.client?.name ?? null,
+      },
+      explanation: explainPrice(
+        {
+          total: previous.finalValue ?? previous.totalValue ?? 0,
+          stages: stagesOf(previous.snapshot.data),
+        },
+        {
+          total: item.finalValue ?? item.totalValue ?? 0,
+          stages: stagesOf(item.snapshot.data),
+        },
+      ),
+    };
   }
 
   /**
