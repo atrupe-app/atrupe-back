@@ -588,6 +588,10 @@ export class ProductSaleService {
           lineId: line.id,
           name: line.name,
           kind: line.kind,
+          // A fórmula e o consumo por unidade: o plano de corte tira as
+          // peças daqui (CP-20)
+          formula: line.formula,
+          perUnit: line.effective.perUnit,
           resourceId: line.selected?.resourceId ?? null,
           resource: line.selected?.name ?? null,
           quantity: line.quantity,
@@ -611,6 +615,8 @@ export class ProductSaleService {
         blockId: block.id,
         name: stageOf(block),
         sector: block.sector,
+        // A medida da etapa, em milímetros, para o plano de corte (CP-20)
+        measure: measureMm(block.measure),
         // O que o projeto de produção lê (Fase 6): setor, tipo de tarefa,
         // o fluxo dentro do item, os campos vendidos e a observação
         sectorId: row ? (blockSector(row)?.id ?? null) : null,

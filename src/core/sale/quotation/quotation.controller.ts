@@ -1,4 +1,5 @@
 import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
+import { cutPlan } from '../../assembly/cut-plan';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
@@ -1538,6 +1539,46 @@ export class QuotationController {
       }
     }
     return this.quotationService.remove(id);
+  }
+
+  /**
+   * O plano de corte da venda (CP-20): as peças de cada item montado pela
+   * composição, sem custo nem preço. Quem vê o orçamento, a ordem ou a
+   * agenda de entrega.
+   */
+  @Get(':id/cut-plan')
+  @HasAnyPermission(
+    { action: 'view', resource: 'sale:quotation' },
+    { action: 'view', resource: 'sale:order' },
+    { action: 'view', resource: 'production:delivery_schedule' },
+  )
+  @ApiOperation({ summary: 'As peças a cortar de cada item da venda' })
+  async cutPlan(@Param('id') id: string, @Req() req) {
+    if (!isUUID(id, '4')) {
+      throw new BadRequestException('Invalid id');
+    }
+    await this.validateOwnership(id, req.user, 'view');
+    const items = await this.prisma.quotationProduct.findMany({
+      where: { quotationId: id, snapshot: { isNot: null } },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        description: true,
+        quantity: true,
+        product: { select: { name: true } },
+        snapshot: { select: { data: true } },
+      },
+    });
+    return {
+      items: items
+        .map((item) => ({
+          id: item.id,
+          name: item.description || item.product?.name || 'Item',
+          quantity: item.quantity,
+          pieces: cutPlan(item.snapshot?.data as never),
+        }))
+        .filter((item) => item.pieces.length),
+    };
   }
 
   @Get(':id/pdf-data')
