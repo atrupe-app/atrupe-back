@@ -16,6 +16,8 @@ import {
 } from './dto/update-payable.dto';
 import {
   installmentListWhere,
+  titleCompanyWhere,
+  accountCompaniesWhere,
   pageInstallmentDays,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
@@ -74,6 +76,13 @@ export class PayableService {
         (installment) => installment.paymentConditionId,
       ),
     });
+    // A empresa (CNPJ) do título precisa ser da conta (LL-1)
+    await assertBelongsToCompany(
+      this.prisma.company,
+      dto.subCompanyId,
+      accountCompaniesWhere(dto.companyId),
+      'Empresa não encontrada.',
+    );
     try {
       const payable = await this.prisma.$transaction(async (tx) => {
         const totalAmount = installments
@@ -299,6 +308,16 @@ export class PayableService {
         } as Prisma.PayableWhereInput,
       };
       Object.assign(filters, listFilter.where);
+      // Só os títulos da empresa (CNPJ) escolhida no filtro (LL-1)
+      const ofCompany = titleCompanyWhere(
+        paginationDto.subCompanyId,
+        paginationDto.companyId,
+      );
+      if (ofCompany) {
+        Object.assign(filters.payable as Prisma.PayableWhereInput, {
+          AND: [ofCompany],
+        });
+      }
 
       // Filtro de data baseado em dueDate
       if (dueDate) {

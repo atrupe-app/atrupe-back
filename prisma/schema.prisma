@@ -942,6 +942,8 @@ model Receivable {
   id                String                  @id @default(uuid())
   status            PaymentStatus           @default(PENDING)
   companyId         String
+  /// A empresa (CNPJ) da conta (LL-1); nulo = a principal
+  subCompanyId      String?
   createdAt         DateTime                @default(now())
   clientId          String?
   description       String?
@@ -974,6 +976,7 @@ model Receivable {
   subCategory       SubCategory?            @relation(fields: [subCategoryId], references: [id])
   supplier          Supplier?               @relation(fields: [supplierId], references: [id])
 
+  @@index([companyId, subCompanyId])
   @@map("receivables")
 }
 
@@ -1025,6 +1028,8 @@ model Payable {
   id                 String               @id @default(uuid())
   status             PaymentStatus        @default(PENDING)
   companyId          String
+  /// A empresa (CNPJ) da conta (LL-1); nulo = a principal
+  subCompanyId       String?
   createdAt          DateTime             @default(now())
   description        String?
   reference          String?
@@ -1061,6 +1066,7 @@ model Payable {
   subCategory        SubCategory?         @relation(fields: [subCategoryId], references: [id])
   supplier           Supplier?            @relation(fields: [supplierId], references: [id])
 
+  @@index([companyId, subCompanyId])
   @@map("payables")
 }
 
@@ -1356,6 +1362,8 @@ model BankAccount {
   description            String?
   isActive               Boolean                  @default(true)
   companyId              String
+  /// A empresa (CNPJ) da conta (LL-1); nulo = a principal
+  subCompanyId           String?
   bankId                 String
   cashControl            Boolean                  @default(false)
   /// CASH caixa físico, BANK banco, CARD operadora (CX-3): decide como o dia fecha

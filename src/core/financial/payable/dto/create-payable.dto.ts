@@ -68,6 +68,13 @@ export class CreatePayableInstallmentDto {
   bankAccountId?: string;
 }
 export class CreatePayableDto {
+  // A empresa (CNPJ) da conta a que o título pertence (LL-1); sem ela, a
+  // principal
+  @IsOptional()
+  @IsUUID('all', { message: 'Empresa não encontrada.' })
+  @ApiPropertyOptional({ nullable: true })
+  subCompanyId?: string | null;
+
   @ApiProperty({
     description: 'Data de referência da conta a receber',
     example: '2024-11-27',

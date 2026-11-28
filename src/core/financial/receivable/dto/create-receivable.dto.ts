@@ -66,6 +66,13 @@ export class CreateReceivableInstallmentDto {
   bankAccountId?: string;
 }
 export class CreateReceivableDto {
+  // A empresa (CNPJ) da conta a que o título pertence (LL-1); sem ela, a
+  // principal
+  @IsOptional()
+  @IsUUID('all', { message: 'Empresa não encontrada.' })
+  @ApiPropertyOptional({ nullable: true })
+  subCompanyId?: string | null;
+
   reference?: string;
 
   @ApiProperty({

@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsDate, IsIn, IsOptional, IsString } from 'class-validator';
+import { IsDate, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
 
 /**
@@ -36,7 +36,51 @@ export class InstallmentListFilterDto extends BaseFilterDTO {
   @IsOptional()
   @IsIn(['asc', 'desc'])
   sort?: 'asc' | 'desc';
+
+  // A empresa (CNPJ) da conta: só os títulos dela (LL-1)
+  @IsOptional()
+  @IsUUID('all')
+  subCompanyId?: string;
 }
+
+/**
+ * Os títulos de uma empresa (CNPJ) da conta (LL-1; Maicol, 20 e 28/11/2026):
+ * o título guarda a empresa; o que nasceu de uma venda herda a da venda; e
+ * o que não tem nenhuma das duas é da empresa padrão, a principal (o que
+ * vale para tudo o que existia antes da separação). Sem empresa pedida,
+ * nulo: a lista não filtra.
+ */
+export function titleCompanyWhere(
+  subCompanyId: string | undefined | null,
+  principalId: string,
+) {
+  if (!subCompanyId) return null;
+  if (subCompanyId !== principalId) {
+    return {
+      OR: [
+        { subCompanyId },
+        { subCompanyId: null, quotation: { subCompanyId } },
+      ],
+    };
+  }
+  return {
+    OR: [
+      { subCompanyId },
+      { subCompanyId: null, quotationId: null },
+      {
+        subCompanyId: null,
+        quotation: {
+          OR: [{ subCompanyId: null }, { subCompanyId: principalId }],
+        },
+      },
+    ],
+  };
+}
+
+/** As empresas da conta: a principal e as que estão sob ela. */
+export const accountCompaniesWhere = (principalId: string) => ({
+  OR: [{ id: principalId }, { principalCompanyId: principalId }],
+});
 
 /**
  * O campo de data da lista e o where do período e da conta. Na visão por

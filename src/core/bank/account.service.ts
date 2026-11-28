@@ -14,6 +14,7 @@ import { BankAccount, BankAccountKind, Prisma } from '@prisma/client';
 import { UpdateBankAccountDto } from './dto/update-bank.dto';
 import { endOfDay, startOfDay } from 'date-fns';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
+import { accountCompaniesWhere } from '../financial/utils/installment-list-filter';
 import { CashDayService } from '../financial/cash-control/cash-day.service';
 import { toCents, toReais } from '../financial/cash-control/cash-ledger';
 
@@ -147,6 +148,13 @@ export class AccountService {
       'Condição de pagamento não encontrada.',
     );
     if (!dto.name?.trim()) bad('Dê um nome para a conta');
+    // A conta bancária é de uma empresa (CNPJ) da conta (LL-1)
+    await assertBelongsToCompany(
+      this.prisma.company,
+      dto.subCompanyId,
+      accountCompaniesWhere(dto.companyId),
+      'Empresa não encontrada.',
+    );
     const rules = this.accountRules(dto);
     const opening = this.openingOf(dto);
     const bankId =
@@ -168,6 +176,7 @@ export class AccountService {
           operator: rules.kind === 'CARD' ? dto.operator?.trim() || null : null,
           settlementAccountId,
           companyId: dto.companyId,
+          subCompanyId: dto.subCompanyId || null,
           description: dto.description,
           ...rules,
           ...opening,
@@ -417,6 +426,13 @@ export class AccountService {
       },
     });
     if (!owner) throw new NotFoundException(ACCOUNT_NOT_FOUND);
+    // A empresa (CNPJ) da conta bancária precisa ser da conta (LL-1)
+    await assertBelongsToCompany(
+      this.prisma.company,
+      updateBankAccountDto.subCompanyId,
+      accountCompaniesWhere(owner.companyId),
+      'Empresa não encontrada.',
+    );
     await assertBelongsToCompany(
       this.prisma.paymentCondition,
       updateBankAccountDto.bankAccountCashControl?.map(
@@ -546,6 +562,9 @@ export class AccountService {
             data: {
               ...(updateBankAccountDto.name !== undefined
                 ? { name: updateBankAccountDto.name.trim() }
+                : {}),
+              ...(updateBankAccountDto.subCompanyId !== undefined
+                ? { subCompanyId: updateBankAccountDto.subCompanyId || null }
                 : {}),
               ...(updateBankAccountDto.bankId !== undefined
                 ? { bankId: updateBankAccountDto.bankId }

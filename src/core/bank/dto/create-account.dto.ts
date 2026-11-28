@@ -15,7 +15,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class BankAccountCashControlDto {
   @IsOptional()
@@ -84,6 +84,13 @@ export class BankAccountCashControlDto {
 }
 
 export class CreateBankAccountDto {
+  // A empresa (CNPJ) da conta a que o título pertence (LL-1); sem ela, a
+  // principal
+  @IsOptional()
+  @IsUUID('all', { message: 'Empresa não encontrada.' })
+  @ApiPropertyOptional({ nullable: true })
+  subCompanyId?: string | null;
+
   @IsNotEmpty({ message: 'Dê um nome para a conta' })
   @IsString()
   @ApiProperty({
