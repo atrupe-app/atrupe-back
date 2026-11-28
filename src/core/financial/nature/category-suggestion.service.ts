@@ -74,6 +74,133 @@ export class CategorySuggestionService {
     return suggestCategory(rows, { description, partyId: input.partyId });
   }
 
+  /**
+   * Os lançamentos sem natureza (AF-4), dos mais novos aos mais antigos, cada
+   * um com a sugestão do histórico: a tela mostra a lista para aceitar de
+   * uma vez. Cancelado fica de fora. Até 100 de cada lado.
+   */
+  async uncategorized(companyId: string) {
+    const where = {
+      companyId,
+      natureId: null,
+      status: { not: 'CANCELED' as const },
+    };
+    const options = { orderBy: { createdAt: 'desc' as const }, take: 100 };
+    const [payables, receivables, payableTotal, receivableTotal] =
+      await Promise.all([
+        this.prisma.payable.findMany({
+          where,
+          select: {
+            id: true,
+            description: true,
+            totalAmount: true,
+            referenceDate: true,
+            supplierId: true,
+            supplier: { select: { name: true } },
+          },
+          ...options,
+        }),
+        this.prisma.receivable.findMany({
+          where,
+          select: {
+            id: true,
+            description: true,
+            totalAmount: true,
+            referenceDate: true,
+            clientId: true,
+            client: { select: { name: true } },
+          },
+          ...options,
+        }),
+        this.prisma.payable.count({ where }),
+        this.prisma.receivable.count({ where }),
+      ]);
+    const rows = [
+      ...payables.map((row) => ({
+        type: 'payable' as const,
+        id: row.id,
+        description: row.description,
+        amount: row.totalAmount,
+        date: row.referenceDate,
+        partyId: row.supplierId,
+        party: row.supplier?.name ?? null,
+      })),
+      ...receivables.map((row) => ({
+        type: 'receivable' as const,
+        id: row.id,
+        description: row.description,
+        amount: row.totalAmount,
+        date: row.referenceDate,
+        partyId: row.clientId,
+        party: row.client?.name ?? null,
+      })),
+    ];
+    const data = [];
+    for (const { partyId, ...row } of rows) {
+      const result = await this.suggest(companyId, {
+        type: row.type,
+        description: row.description ?? undefined,
+        partyId: partyId ?? undefined,
+      });
+      data.push({
+        ...row,
+        suggestion: result.suggestion,
+        confidence: result.confidence,
+        similar: result.similar,
+      });
+    }
+    return { total: payableTotal + receivableTotal, data };
+  }
+
+  /**
+   * Grava a natureza e a categoria de vários lançamentos de uma vez (AF-4).
+   * Só o lançamento da empresa que ainda está sem natureza, e só natureza e
+   * categoria ativas da empresa: o resto é pulado.
+   */
+  async applyMany(
+    companyId: string,
+    items: {
+      type: 'payable' | 'receivable';
+      id: string;
+      natureId: string;
+      subCategoryId?: string | null;
+    }[],
+  ) {
+    const natures = await this.prisma.nature.findMany({
+      where: {
+        companyId,
+        isActive: true,
+        id: { in: [...new Set(items.map((item) => item.natureId))] },
+      },
+      select: { id: true, subCategory: { select: { id: true } } },
+    });
+    const known = new Map(
+      natures.map((nature) => [
+        nature.id,
+        new Set(nature.subCategory.map((sub) => sub.id)),
+      ]),
+    );
+    let applied = 0;
+    for (const item of items) {
+      const subs = known.get(item.natureId);
+      if (!subs) continue;
+      const data = {
+        natureId: item.natureId,
+        subCategoryId:
+          item.subCategoryId && subs.has(item.subCategoryId)
+            ? item.subCategoryId
+            : null,
+      };
+      const where = { id: item.id, companyId, natureId: null };
+      const result =
+        item.type === 'payable'
+          ? await this.prisma.payable.updateMany({ where, data })
+          : await this.prisma.receivable.updateMany({ where, data });
+      applied += result.count;
+    }
+    return { applied, requested: items.length };
+  }
+
   private toRow(
     row: {
       description: string | null;

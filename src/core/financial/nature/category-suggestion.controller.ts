@@ -1,11 +1,30 @@
-import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
 import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
@@ -25,6 +44,30 @@ export class CategorySuggestionDto {
   @IsOptional()
   @IsUUID('all')
   partyId?: string;
+}
+
+export class ApplyCategoryItemDto {
+  @IsIn(['payable', 'receivable'])
+  type: 'payable' | 'receivable';
+
+  @IsUUID('all')
+  id: string;
+
+  @IsUUID('all')
+  natureId: string;
+
+  @IsOptional()
+  @IsUUID('all')
+  subCategoryId?: string | null;
+}
+
+export class ApplyCategoriesDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ApplyCategoryItemDto)
+  items: ApplyCategoryItemDto[];
 }
 
 /**
@@ -52,5 +95,28 @@ export class CategorySuggestionController {
   })
   suggest(@Req() req, @Query() dto: CategorySuggestionDto) {
     return this.service.suggest(req.user.companyId, dto);
+  }
+
+  // Os lançamentos sem categoria, com a sugestão de cada um (AF-4)
+  @Get('uncategorized')
+  @HasAnyPermission(
+    { action: 'edit', resource: 'financial:payable' },
+    { action: 'edit', resource: 'financial:receivable' },
+    { action: 'edit', resource: 'financial:flow' },
+  )
+  @ApiOperation({ summary: 'Os lançamentos sem natureza, com a sugestão' })
+  uncategorized(@Req() req) {
+    return this.service.uncategorized(req.user.companyId);
+  }
+
+  @Post('apply')
+  @HasAnyPermission(
+    { action: 'edit', resource: 'financial:payable' },
+    { action: 'edit', resource: 'financial:receivable' },
+    { action: 'edit', resource: 'financial:flow' },
+  )
+  @ApiOperation({ summary: 'Grava a categoria de vários lançamentos' })
+  apply(@Req() req, @Body() dto: ApplyCategoriesDto) {
+    return this.service.applyMany(req.user.companyId, dto.items);
   }
 }
