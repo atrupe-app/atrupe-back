@@ -26,6 +26,9 @@ class LoginDto {
   @MinLength(4, { message: 'Senha deve ter no mínimo 4 caracteres' })
   @MaxLength(128)
   password: string;
+
+  @ApiProperty({ example: false, required: false })
+  remember?: boolean;
 }
 
 @Controller('auth')
@@ -99,7 +102,10 @@ export class AuthController {
   })
   @UseGuards(LocalAuthGuard)
   async login(@Req() req) {
-    const response = await this.authService.login(req.user);
+    // "Continuar conectado": a sessão vale 24 horas no lugar de 4
+    const response = await this.authService.login(req.user, {
+      remember: req.body?.remember === true,
+    });
     this.activityMonitorService
       .trackActivity({
         userId: response.id,

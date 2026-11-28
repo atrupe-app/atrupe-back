@@ -24,6 +24,9 @@ import {
   TokenResponse,
 } from './interfaces/auth.interfaces';
 
+/** Quanto dura a sessão com "Continuar conectado" marcado. */
+export const REMEMBER_EXPIRES_IN = '24h';
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -106,7 +109,20 @@ export class AuthService {
     return null;
   }
 
-  async login(user: AuthUser): Promise<LoginResponse> {
+  /**
+   * O token da sessão: 4 horas, ou 24 com "Continuar conectado" marcado no
+   * login (Maicol, 28/11/2026).
+   */
+  private signAccess(payload: object, remember?: boolean): string {
+    return remember
+      ? this.jwtService.sign(payload, { expiresIn: REMEMBER_EXPIRES_IN })
+      : this.jwtService.sign(payload);
+  }
+
+  async login(
+    user: AuthUser,
+    options: { remember?: boolean } = {},
+  ): Promise<LoginResponse> {
     try {
       // Gerar sessionId único para rastreamento de atividade
       const sessionId = uuidv4();
@@ -128,7 +144,7 @@ export class AuthService {
           pwd: this.sessionAccess.passwordStamp(user.password),
         };
 
-        const accessToken = this.jwtService.sign(payload);
+        const accessToken = this.signAccess(payload, options.remember);
         const refreshToken = this.generateRefreshToken(payload);
 
         return {
@@ -208,7 +224,7 @@ export class AuthService {
         pwd: this.sessionAccess.passwordStamp(user.password),
       };
 
-      const accessToken = this.jwtService.sign(payload);
+      const accessToken = this.signAccess(payload, options.remember);
       const refreshToken = this.generateRefreshToken(payload);
 
       return {

@@ -260,6 +260,13 @@ describe('AuthService', () => {
       expect(result.company.billing).toBeNull();
     });
 
+    it('assina o token por 24 horas com "Continuar conectado"', async () => {
+      await service.login(mockUser, { remember: true });
+      expect(jwtService.sign).toHaveBeenCalledWith(expect.any(Object), {
+        expiresIn: '24h',
+      });
+    });
+
     it('should return login response for system admin', async () => {
       const result = await service.login(mockSystemAdminUser);
 
