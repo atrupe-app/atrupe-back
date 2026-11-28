@@ -91,6 +91,10 @@ describe('ComplementsService', () => {
     company: { findUnique: jest.fn() },
     productionAttachmentVersion: { aggregate: jest.fn() },
     // Os arquivos da O.S. contam no espaço (GP-49)
+    // Os arquivos do financeiro contam no mesmo espaço (ARQ-1)
+    financialFile: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { size: 0 } }),
+    },
     orderFile: {
       aggregate: jest.fn().mockResolvedValue({ _sum: { size: 0 } }),
     },
