@@ -97,11 +97,39 @@ describe('Setor: unidade de venda, cor, natureza e rateio', () => {
           create: jest.fn(async ({ data }) => data),
           update: jest.fn(async ({ data }) => data),
           findMany: jest.fn().mockResolvedValue([]),
+          aggregate: jest.fn().mockResolvedValue({ _max: { position: 0 } }),
         },
+        $transaction: jest.fn(async (ops) => Promise.all(ops)),
         category: { updateMany: jest.fn() },
         product: { updateMany: jest.fn() },
       };
       service = new SectorService(prisma);
+    });
+
+    it('a ordem dos setores: grava a posição de cada um, só os da empresa', async () => {
+      prisma.companySector.findMany.mockResolvedValue([
+        { id: 's-2' },
+        { id: 's-1' },
+      ]);
+      expect(await service.saveOrder('c-1', ['s-2', 'outra', 's-1'])).toEqual({
+        ordered: 2,
+      });
+      expect(
+        prisma.companySector.update.mock.calls.map(([arg]) => arg),
+      ).toEqual([
+        { where: { id: 's-2' }, data: { position: 1 } },
+        { where: { id: 's-1' }, data: { position: 2 } },
+      ]);
+    });
+
+    it('o setor novo entra no fim da ordem que a empresa arrumou', async () => {
+      prisma.companySector.aggregate.mockResolvedValue({
+        _max: { position: 7 },
+      });
+      await service.create({ name: 'Flexografia', companyId: 'c-1' } as any);
+      expect(prisma.companySector.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ position: 8 }),
+      });
     });
 
     it('criar grava a unidade, a cor e a natureza do corpo', async () => {

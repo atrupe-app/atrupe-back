@@ -271,6 +271,9 @@ model CompanySector {
   /// Quando a lista de produtos de fábrica foi oferecida, na primeira
   /// ativação do setor. Nulo = ainda não foi; a lista aparece uma vez só
   baseProductsOfferedAt       DateTime?
+  /// A ordem do setor nas listas (Maicol, 28/11/2026): a empresa arruma na
+  /// tela de Setores. Zero = ainda não arrumado, vale a ordem do nome
+  position                    Int                        @default(0)
   asset                       Asset[]
   assetGroups                 AssetGroup[]
   materials                   Material[]

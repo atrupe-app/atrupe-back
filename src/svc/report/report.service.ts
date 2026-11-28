@@ -1556,7 +1556,7 @@ export class ReportService {
     const companySectors = await this.prisma.companySector.findMany({
       where: { companyId },
       select: { id: true, name: true, icon: true, color: true, isActive: true },
-      orderBy: { name: 'asc' },
+      orderBy: [{ position: 'asc' }, { name: 'asc' }],
     });
 
     const orderProducts = await this.prisma.quotationProduct.findMany({

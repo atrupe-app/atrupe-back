@@ -34,6 +34,7 @@ import { PrismaService } from 'src/config/prisma/prisma.service';
 import { SectorFilterDto } from './dto/filter.dto';
 import { ProductionSetupDto } from './dto/production-setup.dto';
 import { ActivateSectorDto } from './dto/activate-sector.dto';
+import { SectorOrderDto } from './dto/sector-order.dto';
 import {
   ApiTags,
   ApiOperation,
@@ -139,6 +140,17 @@ export class SectorController {
   @ApiOperation({ summary: 'Marca a etapa dos setores de produção como feita' })
   async finishProductionSetup(@Req() req) {
     return this.sectorService.finishProductionSetup(req.user.companyId);
+  }
+
+  // Rota nova: a permissão já recusa, fora do modo observar da classe
+  @Post('order')
+  @HasPermission('edit', 'company_settings:sectors')
+  @ObservePermissions(false)
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('sectors_configuration')
+  @ApiOperation({ summary: 'Grava a ordem dos setores' })
+  async saveOrder(@Req() req, @Body() dto: SectorOrderDto) {
+    return this.sectorService.saveOrder(req.user.companyId, dto.ids);
   }
 
   @Get('with-products')

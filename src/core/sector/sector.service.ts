@@ -56,11 +56,42 @@ export class SectorService {
       throw new NotFoundException('Company not found');
     }
 
+    // Na empresa que já arrumou a ordem, o setor novo entra no fim
+    const last = await this.prisma.companySector.aggregate({
+      where: { companyId: createSectorDto.companyId },
+      _max: { position: true },
+    });
+    const position = last._max.position ? last._max.position + 1 : 0;
+
     return this.prisma.companySector.create({
       data: {
         ...createSectorDto,
+        position,
       },
     });
+  }
+
+  /**
+   * A ordem dos setores (Maicol, 28/11/2026): a tela manda a lista inteira
+   * na ordem nova. Vale nas listas de setores, no fluxo do produto e no
+   * resultado por setor. O id de outra empresa é ignorado.
+   */
+  async saveOrder(companyId: string, ids: string[]) {
+    const own = await this.prisma.companySector.findMany({
+      where: { companyId, id: { in: ids } },
+      select: { id: true },
+    });
+    const known = new Set(own.map((sector) => sector.id));
+    const ordered = [...new Set(ids)].filter((id) => known.has(id));
+    await this.prisma.$transaction(
+      ordered.map((id, index) =>
+        this.prisma.companySector.update({
+          where: { id },
+          data: { position: index + 1 },
+        }),
+      ),
+    );
+    return { ordered: ordered.length };
   }
 
   /**
@@ -86,7 +117,7 @@ export class SectorService {
       this.prisma.companySector.findMany({
         where: this.productionWhere(companyId),
         select: { id: true, name: true, icon: true, isActive: true },
-        orderBy: { name: 'asc' },
+        orderBy: [{ position: 'asc' }, { name: 'asc' }],
       }),
     ]);
     return { done: !!company?.productionSectorsSetAt, sectors };
@@ -212,6 +243,7 @@ export class SectorService {
         icon: true,
         color: true,
       },
+      orderBy: [{ position: 'asc' }, { name: 'asc' }],
     });
   }
 
@@ -238,6 +270,9 @@ export class SectorService {
             },
             {
               isActive: 'desc', // true (1) vem antes de false (0)
+            },
+            {
+              position: 'asc',
             },
             {
               name: 'asc',
