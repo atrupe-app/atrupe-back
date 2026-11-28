@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -45,6 +46,23 @@ export class PrintSpecDto {
   @Min(0)
   @Max(MAX_BLEED_MM)
   bleedMm?: number | null;
+
+  // O trabalho offset (OF-1, OF-6): as cores de cada lado e o tira e retira
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(12)
+  frontColors?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(12)
+  backColors?: number | null;
+
+  @IsOptional()
+  @IsIn(['AUTO', 'NO'])
+  workAndTurn?: 'AUTO' | 'NO' | null;
 }
 
 /** POST /product/:id/print-count: a prévia da contagem no item. */
