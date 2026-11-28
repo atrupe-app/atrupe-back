@@ -77,6 +77,20 @@ export function titleCompanyWhere(
   };
 }
 
+/**
+ * As vendas (orçamentos e ordens) de uma empresa da conta (LL-1): a venda
+ * guarda a empresa que a emitiu; a que não tem é da principal.
+ */
+export function saleCompanyWhere(
+  subCompanyId: string | undefined | null,
+  principalId: string,
+) {
+  if (!subCompanyId) return null;
+  return subCompanyId === principalId
+    ? { OR: [{ subCompanyId: null }, { subCompanyId: principalId }] }
+    : { subCompanyId };
+}
+
 /** As empresas da conta: a principal e as que estão sob ela. */
 export const accountCompaniesWhere = (principalId: string) => ({
   OR: [{ id: principalId }, { principalCompanyId: principalId }],

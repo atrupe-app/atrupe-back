@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
+import { titleCompanyWhere } from '../utils/installment-list-filter';
 import { FinancialFlowFilterDTO } from './dto/filter.dto';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import { pendencyOf } from '../receivable/receivable.service';
@@ -83,6 +84,12 @@ export class FlowService {
     const filtersPayables: any = {
       payable: { companyId: filter.companyId },
     };
+    // Só os títulos da empresa (CNPJ) escolhida no filtro (LL-1)
+    const ofCompany = titleCompanyWhere(filter.subCompanyId, filter.companyId);
+    if (ofCompany) {
+      filtersReceivables.receivable.AND = [ofCompany];
+      filtersPayables.payable.AND = [ofCompany];
+    }
 
     // Filtro de cliente
     if (clientId) {

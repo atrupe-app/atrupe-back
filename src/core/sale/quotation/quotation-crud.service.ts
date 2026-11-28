@@ -28,6 +28,7 @@ import { reassignQuotationSeries } from './quotation-series.util';
 import { PENDING_PAYMENT_LOCKED } from './quotation-workflow.service';
 import { copyItemLines } from './quotation-lines.service';
 import { renewedRental } from '../../rental/rental-item';
+import { saleCompanyWhere } from '../../financial/utils/installment-list-filter';
 import { itemValue } from './quotation-totals';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
 import { followDeliveryInTx } from '../../production/production-follow';
@@ -435,6 +436,10 @@ export class QuotationCrudService {
           ],
         };
       }
+
+      // Só os orçamentos da empresa (CNPJ) escolhida no filtro (LL-1)
+      const ofCompany = saleCompanyWhere(dto.subCompanyId, dto.companyId);
+      if (ofCompany) where = { ...where, AND: [ofCompany] };
 
       if (dto.search) {
         const searchNumber = parseInt(dto.search, 10);

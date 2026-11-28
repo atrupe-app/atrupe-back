@@ -5,9 +5,17 @@ import {
   IsUUID,
   IsNumber,
   IsDateString,
+  ValidateIf,
 } from 'class-validator';
 
 export class UpdateReceivableDto {
+  // A empresa (CNPJ) do título (LL-1); nulo volta à principal
+  @IsOptional()
+  @ValidateIf((o) => o.subCompanyId !== null)
+  @IsUUID('all', { message: 'Empresa não encontrada.' })
+  @ApiPropertyOptional({ nullable: true })
+  subCompanyId?: string | null;
+
   @ApiPropertyOptional({
     description: 'ID do cliente associado',
     example: 'b1d5f894-4c4d-4b7c-828c-2fbd9f5f7bcb',

@@ -4,6 +4,11 @@ import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class FinancialFlowFilterDTO extends BaseFilterDTO {
+  // A empresa (CNPJ) da conta: só o que é dela (LL-1)
+  @IsOptional()
+  @IsUUID('all')
+  subCompanyId?: string;
+
   @IsOptional()
   @Transform(({ value }) => (value ? new Date(value) : undefined))
   @IsDate()

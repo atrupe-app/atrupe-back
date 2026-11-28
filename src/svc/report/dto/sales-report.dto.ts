@@ -22,6 +22,11 @@ export class SalesReportFilterDto {
   @IsString()
   serieId?: string;
 
+  // A empresa (CNPJ) da conta: só as vendas dela (LL-1)
+  @IsOptional()
+  @IsString()
+  subCompanyId?: string;
+
   @IsOptional()
   @IsDateString()
   startDate?: string;

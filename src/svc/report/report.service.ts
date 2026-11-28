@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { saleCompanyWhere } from '../../core/financial/utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
 import { Prisma } from '@prisma/client';
 import { ReportMenuDto } from './dto/menu.dto';
@@ -357,6 +358,10 @@ export class ReportService {
       ...(filters.originId && { contactSourceId: filters.originId }),
       ...(filters.clientId && { clientId: filters.clientId }),
       ...(filters.serieId && { seriesId: filters.serieId }),
+      // Só as vendas da empresa (CNPJ) escolhida no filtro (LL-1)
+      ...(saleCompanyWhere(filters.subCompanyId, companyId)
+        ? { AND: [saleCompanyWhere(filters.subCompanyId, companyId)!] }
+        : {}),
     };
   }
 

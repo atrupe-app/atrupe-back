@@ -579,6 +579,21 @@ export class PayableService {
     userId?: string,
     userName?: string,
   ) {
+    // A empresa (CNPJ) nova precisa ser da conta do título (LL-1)
+    if (dto.subCompanyId) {
+      const owner = await this.prisma.payable.findUnique({
+        where: { id },
+        select: { companyId: true },
+      });
+      if (owner) {
+        await assertBelongsToCompany(
+          this.prisma.company,
+          dto.subCompanyId,
+          accountCompaniesWhere(owner.companyId),
+          'Empresa não encontrada.',
+        );
+      }
+    }
     await this.assertRefsOfPayable(id, {
       supplierId: dto.supplierId,
       employeeId: dto.employeeId,

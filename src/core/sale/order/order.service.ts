@@ -8,6 +8,7 @@ import {
   HttpException,
 } from '@nestjs/common';
 import { CancelOrderDto } from './dto/create-order.dto';
+import { saleCompanyWhere } from '../../financial/utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
 import { cancelProjectOfQuotationInTx } from '../../production/production-follow';
 import { FilterOrderDto } from './dto/filter.dto';
@@ -99,6 +100,9 @@ export class OrderService {
       if (dto.companyId) {
         quotationFilters.companyId = dto.companyId;
       }
+      // Só as ordens da empresa (CNPJ) escolhida no filtro (LL-1)
+      const ofCompany = saleCompanyWhere(dto.subCompanyId, dto.companyId);
+      if (ofCompany) quotationFilters.AND = [ofCompany];
 
       if (dto.status) {
         where.status = dto.status;

@@ -4,6 +4,11 @@ import { BaseFilterDTO } from '../../../../shared/dto/filter.dto';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class FilterOrderDto extends BaseFilterDTO {
+  // A empresa (CNPJ) da conta: só o que é dela (LL-1)
+  @IsOptional()
+  @IsUUID('all')
+  subCompanyId?: string;
+
   @IsOptional()
   @IsString()
   @IsOptional()
