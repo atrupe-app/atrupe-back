@@ -18,6 +18,7 @@ import { ProductionModule } from './production/production.module';
 import { MaterialModule } from './material/material.module';
 import { ProductVariationModule } from './product-variation/product-variation.module';
 import { PrintModule } from './print/print.module';
+import { RentalModule } from './rental/rental.module';
 import { AssemblyModule } from './assembly/assembly.module';
 import { SaleModule } from './sale/sale.module';
 import { EmployeeModule } from './employee/employee.module';
@@ -72,6 +73,7 @@ import { AccountResetModule } from './account-reset/account-reset.module';
     ProductVariationModule,
     // A impressão da gráfica rápida no LITE (12/11/2026)
     PrintModule,
+    RentalModule,
     AssemblyModule,
     SaleModule,
     EmployeeModule,

@@ -53,6 +53,8 @@ const liteFeatures = [
   'credit_limit_enforcement',
   // Papéis e contagem de folhas, sem custo (PO, 13/10/2026)
   'paper_register',
+  // A locação com períodos, reserva e contrato (área 14, 28/11/2026)
+  'rental',
 ];
 
 // Cada plano tem tudo o que o anterior tem (regra cumulativa, 10/10/2026).

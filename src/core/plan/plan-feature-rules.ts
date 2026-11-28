@@ -67,6 +67,10 @@ export const PLAN_FEATURE_KEYS = [
   // 29/10/2026: a tela por setor da produção no PRO, sem controle de tempo
   // (GP-46, GP-47); o ELITE liga o tempo por production_manager.
   'sector_board',
+  // 28/11/2026: a locação do LITE em diante (área 14): os períodos como
+  // variações, a reserva do bem único, a cobrança mensal e o contrato. No
+  // START a locação é um produto comum, sem a chave.
+  'rental',
 ] as const;
 
 export type PlanFeatureKey = (typeof PLAN_FEATURE_KEYS)[number];
@@ -316,6 +320,11 @@ export const FEATURE_ENFORCEMENT: Record<
     level: 'api',
     detail:
       'A tela por setor da produção sem controle de tempo (PRO, GP-46): projetos e tarefas nascem da venda aprovada, cada setor vê a sua fila e conclui o que é seu; a configuração dos gerenciadores e tipos de tarefa. Agenda com hora, relógio, pessoas na tarefa e produtividade continuam pedindo production_manager.',
+  },
+  rental: {
+    level: 'api',
+    detail:
+      'Locação (área 14): o tipo Locação do produto com os dias do período, o bem único e os dados do ponto (/product/:id/rental-settings), as datas e a reserva no item do orçamento, a cobrança mensal e o contrato. Só aparece para a empresa que ligou a locação em O que a empresa faz.',
   },
   sales_follow_up: {
     level: 'api',

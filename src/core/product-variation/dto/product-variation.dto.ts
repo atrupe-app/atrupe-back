@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   ValidateNested,
@@ -18,6 +19,8 @@ export const MAX_VARIATIONS = 100;
 const CENTS = 'O preço vai em centavos, sem casas decimais.';
 /** O papel da variação (Papéis no LITE, 13/10/2026). */
 export const PAPER_OF_COMPANY = 'Escolha um papel da empresa';
+/** Os dias do período da locação (área 14). */
+export const RENTAL_DAYS = 'Informe os dias do período, de 1 em diante';
 
 export class ProductVariationRowDto {
   @IsOptional()
@@ -54,6 +57,18 @@ export class ProductVariationRowDto {
       'O papel da variação (material da empresa com a forma SHEET); nulo solta, ausente mantém o que estava',
   })
   paperId?: string | null;
+
+  @IsOptional()
+  @IsInt({ message: RENTAL_DAYS })
+  @Min(1, { message: RENTAL_DAYS })
+  @Max(3660, { message: RENTAL_DAYS })
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description:
+      'Locação: os dias do período desta variação (Bissemana = 14); ausente mantém o que estava',
+  })
+  rentalDays?: number | null;
 }
 
 /** A lista inteira das variações simples (PV-6): nome e preço. */
@@ -93,4 +108,16 @@ export class UpdateProductVariationDto {
       'O papel da variação (material da empresa com a forma SHEET); nulo solta',
   })
   paperId?: string | null;
+
+  @IsOptional()
+  @IsInt({ message: RENTAL_DAYS })
+  @Min(1, { message: RENTAL_DAYS })
+  @Max(3660, { message: RENTAL_DAYS })
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description:
+      'Locação: os dias do período desta variação (Bissemana = 14); ausente mantém o que estava',
+  })
+  rentalDays?: number | null;
 }

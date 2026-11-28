@@ -57,6 +57,7 @@ export interface FeatureAvailability {
 export type BusinessLines = {
   worksWithQuickPrint?: boolean | null;
   worksWithOffset?: boolean | null;
+  worksWithRental?: boolean | null;
 };
 
 export const BUSINESS_LINE_FEATURES: Record<
@@ -67,6 +68,9 @@ export const BUSINESS_LINE_FEATURES: Record<
   // folhas, a sangria e as folhas de acerto
   paper_register: (lines) =>
     !!lines.worksWithQuickPrint || !!lines.worksWithOffset,
+  // A locação: o tipo Locação do produto, a reserva, a cobrança mensal e o
+  // contrato
+  rental: (lines) => !!lines.worksWithRental,
 };
 
 export const applyBusinessLines = (
@@ -113,6 +117,7 @@ export class PlanControlService {
       select: {
         worksWithQuickPrint: true,
         worksWithOffset: true,
+        worksWithRental: true,
         flowsConvertedAt: true,
         Subscription: {
           where: {

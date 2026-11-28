@@ -388,6 +388,17 @@ export const BASE_FEATURES = [
     price: 0,
     isActive: true,
   },
+  // A locação do LITE em diante (área 14, 28/11/2026). A migration
+  // 20261128120000_locacao_no_produto grava o mesmo texto.
+  {
+    key: 'rental',
+    name: 'Locação',
+    description:
+      'Produto de locação com períodos, reserva do bem único, cobrança mensal e contrato.',
+    category: 'products',
+    price: 0,
+    isActive: true,
+  },
   // Módulos adicionais pagos (aparecem na página de assinatura)
   {
     key: 'nota_fiscal',

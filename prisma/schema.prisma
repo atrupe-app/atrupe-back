@@ -1930,6 +1930,13 @@ model Product {
   /// Gráfica rápida (12/11/2026): sangria por lado em mm e folhas de acerto; nulo = a do setor
   bleedMm              Float?
   setupSheets          Int?
+  /// Locação (área 14, 28/11/2026): os dias do período do produto sem
+  /// variação; com variações, cada uma tem os seus
+  rentalDays           Int?
+  /// Bem único: não aluga o mesmo período duas vezes (outdoor, painel inteiro)
+  rentalSingle         Boolean             @default(false)
+  /// Dados do ponto: { address, face, lit, artSize }; entram na proposta e no contrato
+  rentalSpot           Json?
   suppliers            Supplier[]          @relation("ProductSuppliers")
   items                ProductItem[]
   category             Category            @relation(fields: [categoryId], references: [id])
@@ -2098,6 +2105,8 @@ model ProductVariation {
   /// empresa com a forma SHEET. A contagem de folhas do item lê a folha e a
   /// área útil dele
   paperId        String?
+  /// Locação (área 14): os dias do período desta variação (Bissemana = 14)
+  rentalDays     Int?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   product        Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
