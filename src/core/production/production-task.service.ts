@@ -367,7 +367,13 @@ export class ProductionTaskService {
 
   /* ----------------------------------------------------------- estado */
 
-  async action(viewer: ProductionViewer, id: string, dto: TaskActionDto) {
+  async action(
+    viewer: ProductionViewer,
+    id: string,
+    dto: TaskActionDto,
+    /** Roda antes de a tarefa ser concluída; recusando, nada é gravado */
+    beforeComplete?: () => Promise<void>,
+  ) {
     const { ctx, row, project } = await this.load(viewer, id);
     this.assertOpenProject(project.status);
     const { step, nextStep } = this.view.stepOf(ctx, row);
@@ -386,6 +392,7 @@ export class ProductionTaskService {
       hasPendency: !!detail!.pendencyText,
     });
     if (!plan.ok) throw new BadRequestException(plan.message);
+    if (plan.complete && beforeComplete) await beforeComplete();
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
       if (plan.closeEntries) await this.closeEntries(tx, id, now);

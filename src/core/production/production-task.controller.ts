@@ -64,7 +64,9 @@ import { StockLotService } from '../stock/purchasing/stock-lot.service';
 import {
   BatchLotUseDto,
   TaskLotUseDto,
+  TaskMaterialUseDto,
 } from '../stock/purchasing/purchasing.dto';
+import { PlanControlService } from '../plan/plan-control.service';
 
 // O teto do multer fica acima dos 20 MB: o serviço recusa com a mensagem
 const attachmentUpload = FileInterceptor('file', {
@@ -90,6 +92,7 @@ export class ProductionTaskController {
     private readonly tasks: ProductionTaskService,
     private readonly cleanup: ProductionCleanupService,
     private readonly lots_: StockLotService,
+    private readonly planControl: PlanControlService,
   ) {}
 
   @Get('storage')
@@ -153,7 +156,25 @@ export class ProductionTaskController {
     @Param('id') id: string,
     @Body() dto: TaskActionDto,
   ) {
-    return this.tasks.action(await this.access.viewer(req.user), id, dto);
+    const viewer = await this.access.viewer(req.user);
+    // FULL: concluir pede o apontamento dos materiais da etapa que a empresa
+    // controla no estoque (Maicol, 28/11/2026)
+    const full = await this.planControl.hasFeature(
+      viewer.companyId,
+      'purchasing',
+    );
+    return this.tasks.action(
+      viewer,
+      id,
+      dto,
+      full
+        ? async () =>
+            this.lots_.assertMaterialsReported(
+              viewer.companyId,
+              await this.tasks.lotTask(viewer, id),
+            )
+        : undefined,
+    );
   }
 
   @Post(':id/pendency')
@@ -278,6 +299,43 @@ export class ProductionTaskController {
       id: viewer.userId,
       name: viewer.name,
     });
+    return this.tasks.lotUsed(viewer, id, text);
+  }
+
+  /**
+   * O apontamento do material na tarefa (FULL; Maicol, 28/11/2026): os
+   * materiais da etapa com controle de estoque, o previsto e o já apontado.
+   */
+  @Get(':id/materials')
+  @HasPermission('view', PRODUCTION)
+  @RequiresFeature('purchasing')
+  @ApiOperation({ summary: 'Os materiais da etapa e o que já foi apontado' })
+  async materials(@Req() req, @Param('id') id: string) {
+    const viewer = await this.access.viewer(req.user);
+    const task = await this.tasks.lotTask(viewer, id);
+    return this.lots_.materialsForTask(viewer.companyId, task);
+  }
+
+  @Post(':id/material-use')
+  @HasPermission('view', PRODUCTION)
+  @RequiresFeature('purchasing')
+  @ApiOperation({ summary: 'Aponta o material usado na tarefa' })
+  async materialUse(
+    @Req() req,
+    @Param('id') id: string,
+    @Body() dto: TaskMaterialUseDto,
+  ) {
+    const viewer = await this.access.viewer(req.user);
+    const task = await this.tasks.lotTask(viewer, id);
+    if (task.status === 'CANCELED') {
+      throw new BadRequestException('A tarefa foi cancelada');
+    }
+    const { text } = await this.lots_.useMaterialForTask(
+      viewer.companyId,
+      task,
+      dto,
+      { id: viewer.userId, name: viewer.name },
+    );
     return this.tasks.lotUsed(viewer, id, text);
   }
 

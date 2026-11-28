@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { PlanControlService } from '../plan/plan-control.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -131,16 +132,27 @@ export async function reservedByKey(prisma: PrismaClient, companyId: string) {
   const ids = sales.map((sale) => sale.id);
   const moves = await prisma.stockMovement.findMany({
     where: { companyId, quotationId: { in: ids } },
-    select: { quotationId: true, lotId: true, kind: true, replacesKey: true },
+    select: {
+      quotationId: true,
+      lotId: true,
+      taskId: true,
+      kind: true,
+      replacesKey: true,
+    },
   });
+  // A baixa da venda é a que não veio de lote nem de tarefa
   const consumed = new Set(
     moves
-      .filter((move) => move.kind === 'CONSUMPTION' && !move.lotId)
+      .filter(
+        (move) => move.kind === 'CONSUMPTION' && !move.lotId && !move.taskId,
+      )
       .map((move) => move.quotationId),
   );
+  // O que a produção já apontou, no rolo ou no material da tarefa
   const fromRolls = new Map<string, Set<string>>();
   for (const move of moves) {
-    if (!move.lotId || !move.replacesKey || !move.quotationId) continue;
+    if (!(move.lotId || move.taskId) || !move.replacesKey) continue;
+    if (!move.quotationId) continue;
     const keys = fromRolls.get(move.quotationId) ?? new Set<string>();
     keys.add(move.replacesKey);
     fromRolls.set(move.quotationId, keys);
@@ -172,6 +184,12 @@ export async function consumeSale(
   prisma: PrismaClient,
   quotationId: string,
   by: string,
+  /**
+   * FULL (Maicol, 28/11/2026): o material da produção só sai pelo
+   * apontamento do operador na tarefa. A venda dá baixa sozinha só no
+   * material de venda direta, que não passa por tarefa nenhuma.
+   */
+  options: { reportedOnly?: boolean } = {},
 ) {
   const quotation = await prisma.quotation.findUnique({
     where: { id: quotationId },
@@ -197,7 +215,19 @@ export async function consumeSale(
   const uses = await prisma.stockItem.count({ where: { companyId } });
   if (!uses) return { consumed: 0 };
 
-  const total = saleMaterials(quotation.quotationProduct);
+  // Sem o aviso de quem chama, vale o plano: o FULL tem a chave das compras
+  const reportedOnly =
+    options.reportedOnly ??
+    (await new PlanControlService(prisma as never)
+      .hasFeature(companyId, 'purchasing')
+      .catch(() => false));
+  const total = saleMaterials(
+    reportedOnly
+      ? quotation.quotationProduct
+          .filter((item) => item.origin === 'MATERIAL')
+          .map((item) => ({ ...item, snapshot: null, lines: [] }))
+      : quotation.quotationProduct,
+  );
   if (!total.size) return { consumed: 0 };
 
   // Só o material do cadastro da empresa
@@ -224,15 +254,23 @@ export async function consumeSale(
       // como a baixa da venda: só não tira de novo o material que ela
       // substituiu. As duas leituras vêm depois da trava.
       const done = await tx.stockMovement.count({
-        where: { companyId, quotationId, kind: 'CONSUMPTION', lotId: null },
+        where: {
+          companyId,
+          quotationId,
+          kind: 'CONSUMPTION',
+          lotId: null,
+          taskId: null,
+        },
       });
       if (done) return;
+      // O que a produção já apontou, no rolo ou no material da tarefa
       const fromLots = await tx.stockMovement.findMany({
-        where: { companyId, quotationId, lotId: { not: null } },
-        select: { replacesKey: true },
+        where: { companyId, quotationId, replacesKey: { not: null } },
+        select: { replacesKey: true, lotId: true, taskId: true },
       });
       const replaced = new Set(
         fromLots
+          .filter((row) => row.lotId || row.taskId)
           .map((row) => row.replacesKey)
           .filter((key): key is string => !!key),
       );
@@ -305,7 +343,8 @@ export async function reverseSaleConsumption(
   });
   if (reversed) return 0;
   const sale = await tx.stockMovement.findMany({
-    where: { ...where, kind: 'CONSUMPTION' },
+    // Só a baixa da venda: a apontada na tarefa não é estornada
+    where: { ...where, kind: 'CONSUMPTION', taskId: null },
     select: { quantity: true, unitCost: true },
   });
   const taken = -sale.reduce((sum, row) => sum + row.quantity, 0);

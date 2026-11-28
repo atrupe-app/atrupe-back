@@ -44,7 +44,9 @@ describe('baixa do impressor no rolo (ES-16)', () => {
         create: jest.fn(),
         // A baixa do rolo não conta como a baixa da venda
         count: jest.fn().mockResolvedValue(0),
-        findMany: jest.fn().mockResolvedValue([{ replacesKey: 'adesivo|' }]),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ replacesKey: 'adesivo|', lotId: 'L1' }]),
       },
     };
     const prisma: any = {
@@ -97,6 +99,7 @@ describe('baixa do impressor no rolo (ES-16)', () => {
         quotationId: 'q1',
         kind: 'CONSUMPTION',
         lotId: null,
+        taskId: null,
       },
     });
   });

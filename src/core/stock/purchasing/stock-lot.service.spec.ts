@@ -112,14 +112,16 @@ function memory() {
       count: jest.fn(
         async ({ where }) => items.filter((row) => matches(row, where)).length,
       ),
-      findUnique: jest.fn(
-        async ({ where }) =>
-          items.find(
-            (row) =>
-              row.companyId === where.companyId_key.companyId &&
-              row.key === where.companyId_key.key,
-          ) ?? null,
-      ),
+      findUnique: jest.fn(async ({ where }) => {
+        const found = items.find(
+          (row) =>
+            row.companyId === where.companyId_key.companyId &&
+            row.key === where.companyId_key.key,
+        );
+        return found
+          ? Object.assign(found, { material: MATERIALS[found.materialId] })
+          : null;
+      }),
       upsert: jest.fn(async ({ where, create, update }) => {
         const found = items.find(
           (row) =>
@@ -133,6 +135,11 @@ function memory() {
       }),
       update: jest.fn(async ({ where, data }) =>
         apply(items.find((row) => row.id === where.id)!, data),
+      ),
+      findMany: jest.fn(async ({ where }) =>
+        items
+          .filter((row) => matches(row, where))
+          .map((row) => ({ ...row, material: MATERIALS[row.materialId] })),
       ),
     },
     stockMovement: {
@@ -550,5 +557,128 @@ describe('StockLotService (baixa conjunta, VS-2)', () => {
     // Material diferente sem dizer o que substitui: a venda fica como está
     expect(balance('s1')).toBe(97);
     expect(balance('s2')).toBe(97);
+  });
+});
+
+describe('StockLotService (apontamento do material na tarefa, FULL)', () => {
+  it('lista só o material com controle de estoque, com o previsto e o saldo', async () => {
+    const { service } = memory();
+    const withPaint = {
+      ...task,
+      consumption: [
+        ...task.consumption,
+        // Tinta: a empresa não controla o estoque dela
+        { resource: 'Tinta', resourceId: 'material:tinta', quantity: 1 },
+      ],
+    };
+    const result = await service.materialsForTask('c1', withPaint);
+    expect(result.materials).toEqual([
+      {
+        key: 'adesivo|',
+        name: 'Adesivo',
+        unit: 'm²',
+        planned: 3,
+        balance: 100,
+        reported: false,
+        used: 0,
+      },
+    ]);
+    expect(result.pending).toEqual(['Adesivo']);
+  });
+
+  it('concluir sem apontar é recusado; apontando, passa', async () => {
+    const { service } = memory();
+    await expect(service.assertMaterialsReported('c1', task)).rejects.toThrow(
+      'Informe o material usado antes de concluir: Adesivo',
+    );
+    await service.useMaterialForTask(
+      'c1',
+      task,
+      { key: 'adesivo|', quantity: 3.5 },
+      actor,
+    );
+    await expect(
+      service.assertMaterialsReported('c1', task),
+    ).resolves.toBeUndefined();
+  });
+
+  it('o apontado sai do saldo e a venda não tira de novo', async () => {
+    const { db, service, balance } = memory();
+    await service.useMaterialForTask(
+      'c1',
+      task,
+      { key: 'adesivo|', quantity: 3.5 },
+      actor,
+    );
+    expect(balance()).toBe(96.5);
+    await consumeSale(db, 'q1', 'Sistema', { reportedOnly: false });
+    expect(balance()).toBe(96.5);
+  });
+
+  it('zero registra que a etapa não usou o material', async () => {
+    const { service, balance } = memory();
+    await service.useMaterialForTask(
+      'c1',
+      task,
+      { key: 'adesivo|', quantity: 0 },
+      actor,
+    );
+    expect(balance()).toBe(100);
+    const { materials, pending } = await service.materialsForTask('c1', task);
+    expect(materials[0].reported).toBe(true);
+    expect(pending).toEqual([]);
+  });
+
+  it('a baixa no rolo também vale como apontamento', async () => {
+    const { service, addLot } = memory();
+    addLot(ROLL);
+    await service.useForTask('c1', task, { lotId: 'L1', length: 4 }, actor);
+    const { materials, pending } = await service.materialsForTask('c1', task);
+    expect(materials[0].used).toBe(4);
+    expect(pending).toEqual([]);
+  });
+
+  it('o material fora da etapa e o sem controle de estoque são recusados', async () => {
+    const { service } = memory();
+    await expect(
+      service.useMaterialForTask(
+        'c1',
+        task,
+        { key: 'vinil|', quantity: 1 },
+        actor,
+      ),
+    ).rejects.toThrow('O material não é desta etapa');
+    const withPaint = {
+      ...task,
+      consumption: [{ resource: 'Tinta', resourceId: 'material:tinta' }],
+    };
+    await expect(
+      service.useMaterialForTask(
+        'c1',
+        withPaint,
+        { key: 'tinta|', quantity: 1 },
+        actor,
+      ),
+    ).rejects.toThrow('Tinta não tem controle de estoque');
+  });
+
+  it('no FULL a venda não dá baixa sozinha no material da produção', async () => {
+    const { db, balance, movements } = memory();
+    await consumeSale(db, 'q1', 'Sistema', { reportedOnly: true });
+    expect(balance()).toBe(100);
+    expect(movements).toEqual([]);
+  });
+
+  it('apontar depois da baixa da venda devolve o que a venda tirou', async () => {
+    const { db, service, balance } = memory();
+    await consumeSale(db, 'q1', 'Sistema', { reportedOnly: false });
+    expect(balance()).toBe(97);
+    await service.useMaterialForTask(
+      'c1',
+      task,
+      { key: 'adesivo|', quantity: 5 },
+      actor,
+    );
+    expect(balance()).toBe(95);
   });
 });

@@ -38,6 +38,7 @@ const controller = () => {
       tasks as never,
       {} as never,
       lots as never,
+      { hasFeature: jest.fn().mockResolvedValue(false) } as never,
     ),
   };
 };

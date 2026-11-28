@@ -606,3 +606,26 @@ export class BatchLotUseDto {
   @MaxLength(200)
   note?: string;
 }
+
+/**
+ * O apontamento do material na tarefa (FULL; Maicol, 28/11/2026): o que o
+ * operador usou de um material da etapa que não está em lote. Zero vale:
+ * a etapa não usou o material.
+ */
+export class TaskMaterialUseDto {
+  @ApiProperty({ description: 'material|variação, como o saldo do estoque' })
+  @IsString()
+  @MaxLength(80)
+  key: string;
+
+  @ApiProperty()
+  @IsNumber({}, { message: 'Informe a quantidade usada' })
+  @Min(0, { message: 'Informe a quantidade usada' })
+  quantity: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+}

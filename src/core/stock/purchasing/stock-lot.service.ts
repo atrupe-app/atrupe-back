@@ -708,6 +708,133 @@ export class StockLotService {
   }
 
   /**
+   * Os materiais da etapa que a empresa controla no estoque (FULL; Maicol,
+   * 28/11/2026: "no FULL é obrigado apontar, exceto material que não
+   * controlamos estoque"). Controlado é o material com saldo cadastrado. O
+   * apontado soma a baixa no rolo e a baixa direta, as duas pela tarefa.
+   */
+  async materialsForTask(companyId: string, task: LotTask) {
+    const sold = soldMaterials(task.consumption);
+    if (!sold.length) return { materials: [], pending: [] as string[] };
+    const [items, moves] = await Promise.all([
+      this.prisma.stockItem.findMany({
+        where: { companyId, key: { in: sold.map((item) => item.key) } },
+        select: {
+          key: true,
+          quantity: true,
+          material: { select: { unit: true } },
+        },
+      }),
+      this.prisma.stockMovement.findMany({
+        where: { companyId, taskId: task.id, kind: 'CONSUMPTION' },
+        select: { quantity: true, replacesKey: true },
+      }),
+    ]);
+    const stock = new Map(items.map((item) => [item.key, item]));
+    const materials = sold
+      .filter((item) => stock.has(item.key))
+      .map((item) => {
+        const uses = moves.filter((move) => move.replacesKey === item.key);
+        return {
+          key: item.key,
+          name: item.name,
+          unit: UNIT_SYMBOL[stock.get(item.key)!.material.unit] ?? item.unit,
+          planned: item.quantity,
+          balance: stock.get(item.key)!.quantity,
+          reported: uses.length > 0,
+          used: uses.reduce((sum, move) => sum - move.quantity, 0),
+        };
+      });
+    return {
+      materials,
+      pending: materials
+        .filter((item) => !item.reported)
+        .map((item) => item.name),
+    };
+  }
+
+  /** Concluir a tarefa do FULL pede o apontamento dos materiais da etapa. */
+  async assertMaterialsReported(companyId: string, task: LotTask) {
+    const { pending } = await this.materialsForTask(companyId, task);
+    if (pending.length) {
+      bad(
+        `Informe o material usado antes de concluir: ${pending.join(', ')}. Se a etapa não usou, informe zero.`,
+      );
+    }
+  }
+
+  /**
+   * O apontamento do material que não está em lote: a quantidade usada sai
+   * do saldo, pela tarefa. Usa o caminho da baixa do rolo: a venda não tira
+   * de novo o material apontado e, se já tinha tirado, o que ela tirou volta
+   * ao saldo. Zero registra que a etapa não usou o material.
+   */
+  async useMaterialForTask(
+    companyId: string,
+    task: LotTask,
+    dto: { key: string; quantity: number; note?: string },
+    actor: CashActor,
+  ) {
+    const sold = soldMaterials(task.consumption).find(
+      (item) => item.key === dto.key,
+    );
+    if (!sold) return bad('O material não é desta etapa');
+    const origin = `OS ${task.number} · ${task.stageName} — apontamento do material`;
+    const result = await this.prisma.$transaction(async (tx) => {
+      await lockSale(tx, task.quotationId);
+      const item = await tx.stockItem.findUnique({
+        where: { companyId_key: { companyId, key: dto.key } },
+        select: {
+          id: true,
+          averageCost: true,
+          material: { select: { unit: true } },
+        },
+      });
+      if (!item) {
+        return bad(
+          `${sold.name} não tem controle de estoque: não há o que apontar`,
+        );
+      }
+      await tx.stockItem.update({
+        where: { id: item.id },
+        data: { quantity: { decrement: dto.quantity } },
+      });
+      await tx.stockMovement.create({
+        data: {
+          companyId,
+          stockItemId: item.id,
+          kind: 'CONSUMPTION',
+          quantity: -dto.quantity,
+          unitCost: item.averageCost,
+          origin: dto.note?.trim() ? `${origin} — ${dto.note.trim()}` : origin,
+          quotationId: task.quotationId,
+          taskId: task.id,
+          replacesKey: dto.key,
+          date: new Date(),
+          createdById: actor.id,
+          createdByName: actor.name,
+        },
+      });
+      const reversed = await reverseSaleConsumption(tx, {
+        companyId,
+        quotationId: task.quotationId,
+        key: dto.key,
+        taskId: task.id,
+        origin: `OS ${task.number} — estorno da baixa da venda de ${sold.name}: o material foi apontado na tarefa ${task.code}`,
+        actor,
+      });
+      return { unit: UNIT_SYMBOL[item.material.unit] ?? sold.unit, reversed };
+    });
+    return {
+      text: `Apontou ${m(dto.quantity)} ${result.unit} de ${sold.name}${
+        result.reversed
+          ? `; a baixa da venda de ${m(result.reversed)} ${result.unit} voltou ao saldo`
+          : ''
+      }`,
+    };
+  }
+
+  /**
    * A baixa conjunta (VS-2): o rolo aberto, com largura, e o comprimento
    * cabendo nele. Sem caber, avisa e pede o segundo rolo para o resto.
    */
