@@ -282,7 +282,6 @@ export function transformQuotationItem(qp: any, base?: BasePriceContext) {
             start: qp.rentalStart ?? null,
             end: qp.rentalEnd ?? null,
             days: qp.rentalDays ?? null,
-            monthly: !!qp.rentalMonthly,
             single: !!qp.product.rentalSingle,
             spot: parseSpot(qp.product.rentalSpot),
           }

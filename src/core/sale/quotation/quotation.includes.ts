@@ -243,7 +243,6 @@ export const QUOTATION_PRODUCT_SELECT = {
   rentalStart: true,
   rentalEnd: true,
   rentalDays: true,
-  rentalMonthly: true,
   // O material de venda direta (ORG-1): o material, a variação e o preço
   materialId: true,
   unitPrice: true,

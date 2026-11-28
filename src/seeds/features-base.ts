@@ -394,7 +394,7 @@ export const BASE_FEATURES = [
     key: 'rental',
     name: 'Locação',
     description:
-      'Produto de locação com períodos, reserva do bem único, cobrança mensal e contrato.',
+      'Produto de locação com períodos, reserva do bem único e contrato.',
     category: 'products',
     price: 0,
     isActive: true,

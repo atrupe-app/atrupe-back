@@ -387,7 +387,6 @@ export class QuotationItemsService {
         product,
         variationId,
         data.rentalStart,
-        data.rentalMonthly,
       );
 
       // Usar o valor total calculado do frontend, ou calcular se não fornecido
@@ -542,13 +541,12 @@ export class QuotationItemsService {
           ? await this.variationFor(product.productId, data.variationId, false)
           : product.variationId;
 
-      // A locação é refeita quando muda o início, a cobrança mensal ou a
-      // variação, que é o período (área 14)
+      // A locação é refeita quando muda o início ou a variação, que é o
+      // período (área 14)
       const rental =
         product.product &&
         !frozen &&
         (data.rentalStart !== undefined ||
-          data.rentalMonthly !== undefined ||
           (data.variationId !== undefined && product.rentalStart))
           ? await rentalItemData(
               this.prisma,
@@ -557,7 +555,6 @@ export class QuotationItemsService {
               data.rentalStart !== undefined
                 ? data.rentalStart
                 : product.rentalStart,
-              data.rentalMonthly ?? product.rentalMonthly,
             )
           : null;
 

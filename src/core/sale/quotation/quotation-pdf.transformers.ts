@@ -424,7 +424,6 @@ export function transformPdfQuotationItem(
             start: qp.rentalStart ?? null,
             end: qp.rentalEnd ?? null,
             days: qp.rentalDays ?? null,
-            monthly: !!qp.rentalMonthly,
             spot: parseSpot(qp.product.rentalSpot),
           }
         : null,

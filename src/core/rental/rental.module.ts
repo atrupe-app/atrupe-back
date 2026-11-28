@@ -3,7 +3,6 @@ import { PrismaModule } from 'nestjs-prisma';
 import { AuthModule } from '../auth/auth.module';
 import { PlanControlModule } from '../plan/plan-control.module';
 import {
-  RentalBillingController,
   RentalContractModelController,
   RentalController,
 } from './rental.controller';
@@ -13,11 +12,7 @@ import { ContractModelService } from './contract-model.service';
 /** A locação do LITE em diante (área 14, 28/11/2026). */
 @Module({
   imports: [AuthModule, PrismaModule, PlanControlModule],
-  controllers: [
-    RentalController,
-    RentalBillingController,
-    RentalContractModelController,
-  ],
+  controllers: [RentalController, RentalContractModelController],
   providers: [RentalService, ContractModelService],
   exports: [RentalService],
 })

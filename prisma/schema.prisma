@@ -1619,11 +1619,10 @@ model QuotationProduct {
   /// do produto; nulo = o primeiro. A conta a pagar sai com ele
   supplierId           String?
   /// Locação (área 14, 28/11/2026): o início, o fim calculado pelos dias do
-  /// período, os dias como foram vendidos e a cobrança mensal (LC-12)
+  /// período e os dias como foram vendidos
   rentalStart          DateTime?
   rentalEnd            DateTime?
   rentalDays           Int?
-  rentalMonthly        Boolean                @default(false)
   supplier             Supplier?              @relation("QuotationProductSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
   lines                QuotationItemLine[]
   items                QuotationProductItem[]

@@ -80,42 +80,6 @@ export class RentalController {
   }
 }
 
-const QuotationId = new ParseUUIDPipe({
-  exceptionFactory: () => new NotFoundException('Orçamento não encontrado'),
-});
-
-const SELLERS = [
-  { action: 'create', resource: 'sale:quotation' },
-  { action: 'edit', resource: 'sale:quotation' },
-];
-
-/** A cobrança mensal da locação no orçamento (LC-12). */
-@ApiTags('Orçamento: cobrança mensal da locação')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
-@RequiresFeature('rental')
-@Controller('rental/quotation')
-export class RentalBillingController {
-  constructor(private readonly service: RentalService) {}
-
-  @Get(':id/plan')
-  @HasAnyPermission(...SELLERS)
-  @ApiOperation({ summary: 'A entrada e as parcelas mensais da locação' })
-  plan(@Req() req, @Param('id', QuotationId) id: string) {
-    return this.service.plan(req.user.companyId, id);
-  }
-
-  @Post(':id/plan')
-  @HttpCode(200)
-  @HasAnyPermission(...SELLERS)
-  @ApiOperation({
-    summary: 'Grava o plano na condição de pagamento do orçamento',
-  })
-  apply(@Req() req, @Param('id', QuotationId) id: string) {
-    return this.service.applyPlan(req.user.companyId, id);
-  }
-}
-
 const ModelId = new ParseUUIDPipe({
   exceptionFactory: () =>
     new NotFoundException('Modelo de contrato não encontrado'),

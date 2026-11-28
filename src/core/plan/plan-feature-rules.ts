@@ -68,7 +68,7 @@ export const PLAN_FEATURE_KEYS = [
   // (GP-46, GP-47); o ELITE liga o tempo por production_manager.
   'sector_board',
   // 28/11/2026: a locação do LITE em diante (área 14): os períodos como
-  // variações, a reserva do bem único, a cobrança mensal e o contrato. No
+  // variações, a reserva do bem único e o contrato. No
   // START a locação é um produto comum, sem a chave.
   'rental',
 ] as const;
@@ -324,7 +324,7 @@ export const FEATURE_ENFORCEMENT: Record<
   rental: {
     level: 'api',
     detail:
-      'Locação (área 14): o tipo Locação do produto com os dias do período, o bem único e os dados do ponto (/product/:id/rental-settings), as datas e a reserva no item do orçamento, a cobrança mensal e o contrato. Só aparece para a empresa que ligou a locação em O que a empresa faz.',
+      'Locação (área 14): o tipo Locação do produto com os dias do período, o bem único e os dados do ponto (/product/:id/rental-settings), as datas e a reserva no item do orçamento e o contrato. Só aparece para a empresa que ligou a locação em O que a empresa faz.',
   },
   sales_follow_up: {
     level: 'api',

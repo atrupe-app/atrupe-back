@@ -68,8 +68,7 @@ export const BUSINESS_LINE_FEATURES: Record<
   // folhas, a sangria e as folhas de acerto
   paper_register: (lines) =>
     !!lines.worksWithQuickPrint || !!lines.worksWithOffset,
-  // A locação: o tipo Locação do produto, a reserva, a cobrança mensal e o
-  // contrato
+  // A locação: o tipo Locação do produto, a reserva e o contrato
   rental: (lines) => !!lines.worksWithRental,
 };
 

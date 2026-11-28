@@ -15,12 +15,11 @@ describe('A locação no item do orçamento (área 14)', () => {
   const outdoor = { id: 'p1', structure: 'RENTAL', rentalDays: 14 };
 
   it('o fim sai do início e dos dias do período', async () => {
-    const data = await rentalItemData(db(), outdoor, null, '2026-12-01', false);
+    const data = await rentalItemData(db(), outdoor, null, '2026-12-01');
     expect(data).toEqual({
       rentalStart: day('2026-12-01'),
       rentalEnd: day('2026-12-14'),
       rentalDays: 14,
-      rentalMonthly: false,
     });
   });
 
@@ -30,22 +29,9 @@ describe('A locação no item do orçamento (área 14)', () => {
       outdoor,
       'tri',
       '2026-12-01',
-      true,
     );
     expect(data.rentalDays).toBe(90);
     expect(data.rentalEnd).toEqual(day('2027-02-28'));
-    expect(data.rentalMonthly).toBe(true);
-  });
-
-  it('a cobrança mensal só vale acima de 30 dias', async () => {
-    const month = await rentalItemData(
-      db([{ id: 'mes', rentalDays: 30 }]),
-      outdoor,
-      'mes',
-      '2026-12-01',
-      true,
-    );
-    expect(month.rentalMonthly).toBe(false);
   });
 
   it('o produto que não é de locação, ou sem início, limpa os campos', async () => {
@@ -53,7 +39,6 @@ describe('A locação no item do orçamento (área 14)', () => {
       rentalStart: null,
       rentalEnd: null,
       rentalDays: null,
-      rentalMonthly: false,
     };
     expect(
       await rentalItemData(
@@ -61,12 +46,9 @@ describe('A locação no item do orçamento (área 14)', () => {
         { ...outdoor, structure: 'STANDARD' },
         null,
         '2026-12-01',
-        true,
       ),
     ).toEqual(empty);
-    expect(await rentalItemData(db(), outdoor, null, null, true)).toEqual(
-      empty,
-    );
+    expect(await rentalItemData(db(), outdoor, null, null)).toEqual(empty);
   });
 });
 
@@ -92,7 +74,6 @@ describe('A reserva do bem único (LC-8)', () => {
     quantity: 1,
     rentalStart: day('2026-12-05'),
     rentalEnd: day('2026-12-18'),
-    rentalMonthly: false,
     variation: { name: 'Bissemana' },
     quotation: {
       id: 'q2',

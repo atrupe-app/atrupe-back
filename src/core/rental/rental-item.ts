@@ -4,9 +4,6 @@ import { dayOf, rentalDaysOf, rentalEnd } from './rental-product';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** Acima disso a locação pode ser cobrada todo mês (LC-12). */
-export const MONTHLY_FROM_DAYS = 30;
-
 export const RENTAL_TAKEN = 'O período já está reservado';
 
 type RentalProduct = {
@@ -17,8 +14,9 @@ type RentalProduct = {
 
 /**
  * O que o item do orçamento guarda da locação: o início, o fim calculado
- * pelos dias do período (da variação ou do produto), os dias como foram
- * vendidos e a cobrança mensal, que só vale acima de 30 dias. O produto que
+ * pelos dias do período (da variação ou do produto) e os dias como foram
+ * vendidos. O pagamento é o do orçamento, sem regra própria (Maicol,
+ * 28/11/2026): quem continua renova a locação por novo prazo. O produto que
  * não é de locação limpa os campos.
  */
 export async function rentalItemData(
@@ -26,14 +24,12 @@ export async function rentalItemData(
   product: RentalProduct,
   variationId: string | null | undefined,
   start: Date | string | null | undefined,
-  monthly: boolean | null | undefined,
 ) {
   if (product.structure !== 'RENTAL' || !start) {
     return {
       rentalStart: null,
       rentalEnd: null,
       rentalDays: null,
-      rentalMonthly: false,
     };
   }
   const variations = variationId
@@ -51,7 +47,6 @@ export async function rentalItemData(
     rentalStart,
     rentalEnd: rentalEnd(rentalStart, days),
     rentalDays: days,
-    rentalMonthly: !!monthly && days > MONTHLY_FROM_DAYS,
   };
 }
 
@@ -77,7 +72,6 @@ const RESERVATION_SELECT = {
   quantity: true,
   rentalStart: true,
   rentalEnd: true,
-  rentalMonthly: true,
   variation: { select: { name: true } },
   quotation: {
     select: {
@@ -103,7 +97,6 @@ const toReservation = (row: ReservationRow) => ({
   quantity: row.quantity,
   start: row.rentalStart,
   end: row.rentalEnd,
-  monthly: row.rentalMonthly,
   // Confirmada pelo aprovado; a do Aguardando vale até a proposta vencer
   confirmed: row.quotation.status !== 'DONE',
   validUntil: row.quotation.status === 'DONE' ? row.quotation.dueDate : null,

@@ -28,7 +28,7 @@ VALUES (
   gen_random_uuid()::text,
   'rental',
   'Locação',
-  'Produto de locação com períodos, reserva do bem único, cobrança mensal e contrato.',
+  'Produto de locação com períodos, reserva do bem único e contrato.',
   'products',
   0,
   true,

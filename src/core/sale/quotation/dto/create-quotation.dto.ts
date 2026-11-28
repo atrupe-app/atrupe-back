@@ -604,10 +604,4 @@ export class AddItemDto {
   @IsDateString({}, { message: 'Informe a data de início da locação' })
   @ApiProperty({ required: false, nullable: true, example: '2026-12-01' })
   rentalStart?: string | null;
-
-  // Cobrar todo mês enquanto a locação durar (LC-12): só acima de 30 dias
-  @IsOptional()
-  @IsBoolean()
-  @ApiProperty({ required: false })
-  rentalMonthly?: boolean;
 }
