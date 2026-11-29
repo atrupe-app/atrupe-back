@@ -1,5 +1,9 @@
 import { ProductRow } from './assembly-graph';
-import { chargeBreakdown } from './charge-breakdown';
+import {
+  chargeBreakdown,
+  followCharges,
+  soldAmounts,
+} from './charge-breakdown';
 
 type Item = ProductRow['items'][number];
 const item = (data: Partial<Item> & { id: string; name: string }): Item =>
@@ -118,5 +122,85 @@ describe('custo por cobrança', () => {
     // 1 m² e 1 h
     expect(result.charges.map((charge) => charge.amount)).toEqual([1, 1]);
     expect(result.charges[1].suggestedUnitPrice).toBe(12000);
+  });
+});
+
+describe('a etapa segue a cobrança que a paga', () => {
+  const rules = {
+    quantityMode: 'HIDDEN_ONE',
+    followsBase: false,
+    dimension: 'NONE',
+    timeField: true,
+    timeFieldDefault: 60,
+    extraField: 'NONE',
+    extraFieldName: '',
+    extraFieldDefault: 0,
+    descriptionEditable: false,
+  };
+  const ilhos = item({ id: 'ilhos', name: 'Ilhós', position: 2 });
+  const engine = () =>
+    ({
+      blocks: [
+        { id: 'impressao', originalRules: { ...rules }, localRules: null },
+        { id: 'aplicar', originalRules: { ...rules }, localRules: null },
+        { id: 'ilhoses', originalRules: { ...rules }, localRules: null },
+      ],
+    }) as never as Parameters<typeof followCharges>[0];
+  const links = new Map<string, string | null>([
+    ['impressao', 'adesivo'],
+    ['aplicar', 'instalacao'],
+    ['ilhoses', 'ilhos'],
+  ]);
+
+  it('por hora, o tempo da etapa é o vendido; por unidade, a quantidade', () => {
+    const result = followCharges(
+      engine(),
+      [adesivo, instalacao, ilhos],
+      links,
+      { instalacao: 4, ilhos: 20, adesivo: 10 },
+    );
+    const [impressao, aplicar, ilhoses] = result.blocks;
+    // A principal não muda: a medida dela já é a da composição
+    expect(impressao.originalRules.timeFieldDefault).toBe(60);
+    expect(impressao.chargeQuantity).toBeUndefined();
+    expect(aplicar.originalRules.timeFieldDefault).toBe(240);
+    expect(ilhoses.chargeQuantity).toBe(20);
+  });
+
+  it('sem quantidade vendida ou com uma cobrança só, fica o cadastro', () => {
+    const none = followCharges(engine(), [adesivo, instalacao], links, {});
+    expect(none.blocks[1].originalRules.timeFieldDefault).toBe(60);
+    const single = followCharges(engine(), [instalacao], links, {
+      instalacao: 4,
+    });
+    expect(single.blocks[1].originalRules.timeFieldDefault).toBe(60);
+  });
+
+  it('soma o que o item vendeu de cada cobrança, em unidade comercial', () => {
+    expect(
+      soldAmounts(2, [
+        {
+          productItemId: 'adesivo',
+          unitKind: 'AREA',
+          quantity: 1,
+          width: 2000,
+          height: 2500,
+        },
+        {
+          productItemId: 'instalacao',
+          unitKind: 'DURATION',
+          quantity: 1,
+          duration: 4 * 3600,
+        },
+        { productItemId: 'ilhos', unitKind: 'UNITY', quantity: 10 },
+      ]),
+      // Por unidade do produto, vezes as 2 unidades
+    ).toEqual({ adesivo: 10, instalacao: 8, ilhos: 20 });
+    // No item de uma linha só, a quantidade da linha já é o total
+    expect(
+      soldAmounts(3, [
+        { productItemId: 'ilhos', unitKind: 'UNITY', quantity: 12 },
+      ]),
+    ).toEqual({ ilhos: 12 });
   });
 });

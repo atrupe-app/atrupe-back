@@ -18,6 +18,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  Matches,
 } from 'class-validator';
 import { SaleRulesDto } from '../sale-rules';
 import {
@@ -66,6 +67,17 @@ export class AssemblyQueryDto extends VariationRefDto {
   @Min(0)
   @ApiProperty({ required: false, description: 'mm' })
   height?: number;
+
+  // A quantidade simulada das outras cobranças, em unidade comercial:
+  // "<id da cobrança>:4,<id>:20" (4 h de instalação, 20 ilhoses)
+  @IsOptional()
+  @IsString()
+  @MaxLength(600)
+  @Matches(/^[0-9a-fA-F-]{36}:\d+(\.\d+)?(,[0-9a-fA-F-]{36}:\d+(\.\d+)?)*$/, {
+    message: 'Quantidade da cobrança inválida',
+  })
+  @ApiProperty({ required: false })
+  charges?: string;
 }
 
 export class UpdateAssemblyDto extends VariationRefDto {

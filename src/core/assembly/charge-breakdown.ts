@@ -1,5 +1,5 @@
 import { COMMERCIAL_FACTOR, ProductRow, rawAmountOf } from './assembly-graph';
-import { UnitKind } from './engine/types';
+import { EngineAssembly, UnitKind } from './engine/types';
 
 /**
  * O custo por cobrança (decisões C1, C3 e C6 de 27/11/2026; Maicol,
@@ -124,4 +124,88 @@ export function chargeBreakdown(
       sale: loose.reduce((sum, block) => sum + block.sale, 0),
     },
   };
+}
+
+/* --------------------------------------------------------------------------
+ * A quantidade vendida de cada cobrança
+ * ------------------------------------------------------------------------ */
+
+/** A linha de cobrança como o item do orçamento a guarda. */
+export type SoldCharge = {
+  productItemId: string;
+  quantity?: number | null;
+  unitKind?: string | null;
+  width?: number | null;
+  height?: number | null;
+  length?: number | null;
+  volume?: number | null;
+  weight?: number | null;
+  distance?: number | null;
+  duration?: number | null;
+};
+
+/**
+ * Quanto de cada cobrança o item vendeu, em unidade comercial (10 m², 4 h,
+ * 20 un). No item de várias linhas a quantidade da linha é por unidade do
+ * produto, como na medida da composição.
+ */
+export function soldAmounts(productQuantity: number, rows: SoldCharge[]) {
+  const amounts: Record<string, number> = {};
+  for (const row of rows) {
+    if (!row.productItemId) continue;
+    const kind = (row.unitKind ?? 'UNITY') as UnitKind;
+    const pieces =
+      (row.quantity || 1) * (rows.length > 1 ? productQuantity || 1 : 1);
+    const each =
+      kind === 'UNITY' || kind === 'SHEET'
+        ? 1
+        : rawAmountOf(kind, row as unknown as Item) / COMMERCIAL_FACTOR[kind];
+    if (!(each > 0)) continue;
+    amounts[row.productItemId] =
+      (amounts[row.productItemId] ?? 0) + each * pieces;
+  }
+  return amounts;
+}
+
+/**
+ * A etapa segue a cobrança que a paga (Maicol, 29/11/2026): com a quantidade
+ * vendida de uma cobrança que não é a principal, a etapa ligada a ela usa
+ * essa quantidade. Por hora, é o tempo da etapa (o mesmo campo do "tempo
+ * informado"; a escolha do vendedor, aplicada depois, vale mais). Por
+ * unidade, é a quantidade da etapa. As outras formas (metro, peso, volume,
+ * distância e a área de uma segunda cobrança) não têm medida própria no
+ * cálculo: a etapa fica com o consumo do cadastro.
+ *
+ * A principal não entra: a medida dela já é a da composição.
+ */
+export function followCharges(
+  engine: EngineAssembly,
+  items: Item[],
+  links: Map<string, string | null>,
+  amounts: Record<string, number>,
+) {
+  if (items.length < 2) return engine;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const mainId = items[0].id;
+  for (const block of engine.blocks) {
+    const chargeId = links.get(block.id);
+    if (!chargeId || chargeId === mainId) continue;
+    const item = byId.get(chargeId);
+    const amount = amounts[chargeId];
+    if (!item || !(amount > 0)) continue;
+    const kind = kindOf(item);
+    if (kind === 'DURATION') {
+      const minutes = Math.round(amount * 60 * 100) / 100;
+      block.originalRules = {
+        ...block.originalRules,
+        timeFieldDefault: minutes,
+      };
+      if (block.localRules) {
+        block.localRules = { ...block.localRules, timeFieldDefault: minutes };
+      }
+    } else if (kind === 'UNITY' || kind === 'SHEET') {
+      block.chargeQuantity = amount;
+    }
+  }
+  return engine;
 }

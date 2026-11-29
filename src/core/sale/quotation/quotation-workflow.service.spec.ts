@@ -1089,6 +1089,8 @@ describe('QuotationWorkflowService', () => {
         null,
         { quantity: 2, width: 900, height: 1200 },
         { choices: [] },
+        // Quanto o item vendeu de cada cobrança
+        {},
       );
       expect(prisma.quotationItemSnapshot.create).toHaveBeenCalledWith({
         data: {

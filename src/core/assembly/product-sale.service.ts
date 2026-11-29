@@ -17,6 +17,7 @@ import {
   engineVariation,
   productPricing,
 } from './assembly-graph';
+import { followCharges } from './charge-breakdown';
 import { measureMm } from './assembly-view';
 import {
   FIELD_NOT_FOUND,
@@ -488,6 +489,9 @@ export class ProductSaleService {
     // A medida do item em mm; a que faltar vem do padrão do produto
     itemMeasure: { quantity: number; width?: number; height?: number },
     choices: SaleChoicesDto,
+    // Quanto o item vendeu de cada cobrança (10 m², 4 h): a etapa paga por
+    // uma cobrança por hora ou por unidade segue o vendido
+    chargeAmounts: Record<string, number> = {},
   ) {
     const { product, variation, assembly, builder, graph } = await this.load(
       companyId,
@@ -507,7 +511,12 @@ export class ProductSaleService {
       width: itemMeasure.width || standard.width,
       height: itemMeasure.height || standard.height,
     };
-    const engine = builder.build(product, assembly, measure);
+    const engine = followCharges(
+      builder.build(product, assembly, measure),
+      product.items,
+      new Map(assembly!.blocks.map((row) => [row.id, row.chargeItemId])),
+      chargeAmounts,
+    );
     // Os nomes antes de a cópia perder a opcional desmarcada
     const lines = new Map(
       engine.blocks.flatMap((block) =>

@@ -1,4 +1,5 @@
 import { assertRentalFree, lockRentalProducts } from '../../rental/rental-item';
+import { soldAmounts } from '../../assembly/charge-breakdown';
 import {
   Injectable,
   NotFoundException,
@@ -1121,7 +1122,23 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         variationId: true,
         quantity: true,
         composition: true,
-        items: { select: { width: true, height: true }, take: 1 },
+        // Todas as linhas: a primeira dá a medida, e cada uma diz quanto
+        // vendeu da cobrança dela
+        items: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            productItemId: true,
+            quantity: true,
+            unitKind: true,
+            width: true,
+            height: true,
+            length: true,
+            volume: true,
+            weight: true,
+            distance: true,
+            duration: true,
+          },
+        },
         product: { select: { companyId: true } },
         quotation: { select: { companyId: true } },
       },
@@ -1139,6 +1156,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
             height: item.items[0]?.height || undefined,
           },
           (item.composition as SaleChoicesDto | null) ?? {},
+          soldAmounts(item.quantity, item.items),
         );
         await this.prisma.quotationItemSnapshot.create({
           data: {

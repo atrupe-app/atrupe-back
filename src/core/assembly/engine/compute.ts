@@ -336,17 +336,19 @@ export const computeAssembly = (
 
     const baseQuantity = rules.followsBase ? reference.quantity : 1;
     const quantity =
-      rules.quantityMode === 'FREE'
-        ? measure.quantity
-        : rules.quantityMode === 'AREA_RATIO'
-          ? Math.max(
-              1,
-              Math.floor(
-                (reference.width * reference.height) /
-                  Math.max(size.width * size.height, 0.0001),
-              ),
-            ) * baseQuantity
-          : baseQuantity;
+      block.chargeQuantity && block.chargeQuantity > 0
+        ? block.chargeQuantity
+        : rules.quantityMode === 'FREE'
+          ? measure.quantity
+          : rules.quantityMode === 'AREA_RATIO'
+            ? Math.max(
+                1,
+                Math.floor(
+                  (reference.width * reference.height) /
+                    Math.max(size.width * size.height, 0.0001),
+                ),
+              ) * baseQuantity
+            : baseQuantity;
 
     // A etapa de medida fixa (a base simulada do processo, §9.1) ignora as
     // regras: a medida é a dela

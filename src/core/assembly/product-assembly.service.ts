@@ -29,7 +29,7 @@ import {
   productPricing,
   rawAmountOf,
 } from './assembly-graph';
-import { chargeBreakdown } from './charge-breakdown';
+import { chargeBreakdown, followCharges } from './charge-breakdown';
 import { AssemblyResourceService } from './assembly-resource.service';
 import {
   ASSEMBLY_MONEY_FIELDS,
@@ -240,11 +240,30 @@ export class ProductAssemblyService {
     const graph = await this.loadGraph(ctx.companyId, all);
     const markup = await this.pricing.referenceMarkupOf(ctx.companyId);
     const builder = new EngineBuilder(graph);
+    // A quantidade simulada das outras cobranças (4 h, 20 un)
+    const amounts = Object.fromEntries(
+      (query.charges ?? '')
+        .split(',')
+        .filter(Boolean)
+        .map((pair) => pair.split(':'))
+        .map(([id, amount]) => [id, Number(amount)] as const)
+        .filter(([, amount]) => amount > 0),
+    );
     const run = (
       target: AssemblyRow | null,
       engineVar: EngineVariation | null,
       at: Measure,
-    ) => this.compute(builder, graph, markup, product, target, engineVar, at);
+    ) =>
+      this.compute(
+        builder,
+        graph,
+        markup,
+        product,
+        target,
+        engineVar,
+        at,
+        amounts,
+      );
 
     const computed = run(assembly, engineVariation(variation), measure);
 
@@ -286,7 +305,14 @@ export class ProductAssemblyService {
     });
 
     const view = {
-      ...this.assemblyView(product, assembly, computed, builder, markup),
+      ...this.assemblyView(
+        product,
+        assembly,
+        computed,
+        builder,
+        markup,
+        amounts,
+      ),
       variationId: variation?.id ?? null,
       hasOwnAssembly: !!ownKey,
       tierSummary,
@@ -1936,9 +1962,16 @@ export class ProductAssemblyService {
     assembly: AssemblyRow | null,
     variation: EngineVariation | null,
     measure: Measure,
+    // Quanto a medida tem de cada cobrança que não é a principal
+    chargeAmounts: Record<string, number> = {},
   ): ComputedAssembly {
     return computeAssembly(
-      builder.build(product, assembly, measure),
+      followCharges(
+        builder.build(product, assembly, measure),
+        product.items,
+        new Map(assembly?.blocks.map((row) => [row.id, row.chargeItemId])),
+        chargeAmounts,
+      ),
       {
         referenceMarkup: markup,
         partOf: builder.partOf,
@@ -1960,6 +1993,7 @@ export class ProductAssemblyService {
     product: ProductRow,
     assembly: AssemblyRow | null,
     computed: ComputedAssembly,
+    amounts: Record<string, number> = {},
   ) {
     const links = new Map(
       assembly?.blocks.map((block) => [block.id, block.chargeItemId]),
@@ -1974,7 +2008,7 @@ export class ProductAssemblyService {
         chargeItemId: links.get(block.id) ?? null,
       })),
       // A principal segue a medida da composição
-      main ? { [main.id]: computed.saleAmount } : {},
+      main ? { ...amounts, [main.id]: computed.saleAmount } : amounts,
     );
   }
 
@@ -1984,6 +2018,7 @@ export class ProductAssemblyService {
     computed: ComputedAssembly,
     builder: EngineBuilder,
     markup: number,
+    chargeAmounts: Record<string, number> = {},
   ) {
     const rows = new Map(assembly?.blocks.map((block) => [block.id, block]));
     const formulaNames = new Map(
@@ -2108,7 +2143,7 @@ export class ProductAssemblyService {
       effectiveTiers: computed.effectiveTiers,
       tiersFromVariation: computed.tiersFromVariation,
       // O custo e o sugerido de cada linha de cobrança (C1, C3, C6)
-      ...this.chargesOf(product, assembly, computed),
+      ...this.chargesOf(product, assembly, computed, chargeAmounts),
       warnings,
     };
   }

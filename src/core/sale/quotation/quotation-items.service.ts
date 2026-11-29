@@ -1,5 +1,5 @@
 import { assertPeriodFree, rentalItemData } from '../../rental/rental-item';
-
+import { SoldCharge, soldAmounts } from '../../assembly/charge-breakdown';
 import {
   Injectable,
   NotFoundException,
@@ -52,7 +52,7 @@ type ItemMeasureSource = {
   width?: number | null;
   height?: number | null;
   quantity?: number | null;
-};
+} & Partial<SoldCharge>;
 
 /**
  * A medida da composição do item, a mesma que a janela do orçamento simula:
@@ -140,6 +140,11 @@ export class QuotationItemsService {
     choices: SaleChoicesDto | undefined,
   ) {
     const measure = compositionMeasure(quantity, items);
+    // Quanto o item vendeu de cada linha de cobrança (10 m², 4 h)
+    const sold = soldAmounts(
+      quantity,
+      items.filter((line): line is SoldCharge => !!line.productItemId),
+    );
     if (choices) {
       return this.productSale.itemComposition(
         companyId,
@@ -147,6 +152,7 @@ export class QuotationItemsService {
         variationId,
         measure,
         choices,
+        sold,
       );
     }
     const released = await this.prisma.productAssembly.findFirst({
@@ -161,6 +167,7 @@ export class QuotationItemsService {
         variationId,
         measure,
         {},
+        sold,
       );
     } catch (error) {
       this.logger.warn(
@@ -649,6 +656,7 @@ export class QuotationItemsService {
               (line: ItemMeasureSource, index) =>
                 index === 0
                   ? {
+                      ...line,
                       width: incoming?.width ?? line.width,
                       height: incoming?.height ?? line.height,
                       quantity: incoming?.quantity ?? line.quantity,

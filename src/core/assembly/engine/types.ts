@@ -145,6 +145,11 @@ export type EngineBlock = {
   fixedMeasure?: Measure;
   /** O processo de origem foi inativado (PAD-7) */
   processInactive?: boolean;
+  /**
+   * A etapa paga por uma cobrança por unidade que não é a principal (Ilhós
+   * por unidade): a quantidade da etapa é a vendida nessa cobrança
+   */
+  chargeQuantity?: number;
 };
 
 export type QuoteField = {

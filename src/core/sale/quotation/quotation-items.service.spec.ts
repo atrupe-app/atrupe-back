@@ -219,6 +219,8 @@ describe('QuotationItemsService', () => {
         null,
         { quantity: 2, width: 900, height: 1200 },
         composition,
+        // Quanto o item vendeu de cada cobrança
+        expect.any(Object),
       );
       expect(prisma.quotationProduct.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -254,6 +256,7 @@ describe('QuotationItemsService', () => {
         null,
         { quantity: 4, width: 1000, height: 500 },
         composition,
+        expect.any(Object),
       );
     });
 
