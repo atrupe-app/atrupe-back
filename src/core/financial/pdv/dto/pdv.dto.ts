@@ -191,6 +191,15 @@ export class CashFrontDto {
   @IsUUID()
   cardAccountId?: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'A empresa (CNPJ) da conta pela qual a frente vende e emite a NFC-e; vazia, a principal',
+  })
+  @IsOptional()
+  @IsUUID()
+  subCompanyId?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()

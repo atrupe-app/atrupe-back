@@ -220,7 +220,7 @@ export class PdvController {
   @HasPermission('view', 'financial:pdv')
   @ApiOperation({ summary: 'Se a NFC-e está ativa para a frente de caixa' })
   async nfceStatus(@Req() req) {
-    return this.pdv.nfceStatus(req.user.companyId);
+    return this.pdv.nfceStatus(req.user);
   }
 
   @Post('sale/:id/nfce')

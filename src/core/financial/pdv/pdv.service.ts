@@ -33,6 +33,8 @@ import { QuickSaleService } from '../../sale/quick-sale/quick-sale.service';
 import { PlanControlService } from '../../plan/plan-control.service';
 import { CashDayService } from '../cash-control/cash-day.service';
 import { NfceService } from '../../fiscal/nfce/nfce.service';
+import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
+import { accountCompaniesWhere } from '../utils/installment-list-filter';
 import { buildSaleNfce, SaleNfceError } from './pdv-nfce';
 import { QuotationFinancialService } from '../../sale/quotation/quotation-financial.service';
 import { CreditCheckService } from '../../sale/quotation/credit-check.service';
@@ -144,7 +146,8 @@ export class PdvService {
    * Se a NFC-e está ativa para a frente de caixa: o plano com nota fiscal e
    * o emissor pronto. Sem ela, o ícone fica apagado e diz o motivo.
    */
-  async nfceStatus(companyId: string) {
+  async nfceStatus(user: User) {
+    const { companyId } = user;
     const hasPlan = await this.planControl.hasFeature(companyId, 'nota_fiscal');
     if (!hasPlan || !this.nfce) {
       return {
@@ -153,7 +156,11 @@ export class PdvService {
       };
     }
     try {
-      await this.nfce.prepareStandalone(companyId);
+      // Pelo CNPJ da frente em que o operador está (LL-7)
+      const session = await this.mySession(companyId, user.userId);
+      await this.nfce.prepareStandalone(
+        session?.cashFront.subCompanyId ?? companyId,
+      );
       return { enabled: true, reason: null };
     } catch (error) {
       return {
@@ -166,8 +173,8 @@ export class PdvService {
   }
 
   /**
-   * Emite a NFC-e da venda recebida inteira (sempre à mão, pelo CNPJ
-   * cadastrado, CPF opcional). Os itens levam o cadastro fiscal dos
+   * Emite a NFC-e da venda recebida inteira (sempre à mão, pelo CNPJ da
+   * frente que recebeu a venda, LL-7; CPF opcional). Os itens levam o cadastro fiscal dos
    * produtos; os pagamentos, as formas recebidas no caixa.
    */
   async emitNfce(user: User, id: string, dto: { cpf?: string }) {
@@ -183,9 +190,10 @@ export class PdvService {
       },
     });
     if (!sale) throw new NotFoundException(SALE_NOT_FOUND);
+    const emitter = await this.saleEmitter(user.companyId, sale.id);
     const existing = await this.prisma.nfce.findFirst({
       where: {
-        companyId: user.companyId,
+        companyId: { in: [...new Set([user.companyId, emitter])] },
         quotationId: sale.quotationId,
         status: {
           in: ['AUTHORIZED', 'PROCESSING', 'PENDING', 'CONTINGENCY', 'UNKNOWN'],
@@ -194,7 +202,7 @@ export class PdvService {
       select: { id: true },
     });
     if (existing) bad('Esta venda já tem NFC-e');
-    const defaults = await this.nfce.prepareStandalone(user.companyId);
+    const defaults = await this.nfce.prepareStandalone(emitter);
     const products = await this.prisma.quotationProduct.findMany({
       where: { quotationId: sale.quotationId },
       orderBy: { createdAt: 'asc' },
@@ -253,12 +261,37 @@ export class PdvService {
       if (error instanceof SaleNfceError) bad(error.message);
       throw error;
     }
-    const nfce = await this.nfce.emit(user.companyId, body);
+    const nfce = await this.nfce.emit(emitter, body);
     return {
       id: nfce?.id,
       status: nfce?.status,
       numero: nfce?.numero ?? null,
     };
+  }
+
+  /**
+   * A empresa (CNPJ) que emite a NFC-e da venda (LL-7): a da frente de caixa
+   * que recebeu por último. Frente sem empresa, ou venda sem recebimento no
+   * caixa: a principal.
+   */
+  private async saleEmitter(companyId: string, saleId: string) {
+    const receipt = await this.prisma.cashSessionMovement.findFirst({
+      where: { pendingSaleId: saleId, kind: 'SALE', session: { companyId } },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        session: { select: { cashFront: { select: { subCompanyId: true } } } },
+      },
+    });
+    return receipt?.session.cashFront.subCompanyId ?? companyId;
+  }
+
+  /** As empresas (CNPJ) da conta: a NFC-e pode ter saído por qualquer uma. */
+  private async accountCompanyIds(companyId: string) {
+    const rows = await this.prisma.company.findMany({
+      where: accountCompaniesWhere(companyId),
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
   }
 
   actorOf(user: { userId?: string; companyId: string }) {
@@ -502,7 +535,7 @@ export class PdvService {
     const nfces = saleRows.length
       ? await this.prisma.nfce.findMany({
           where: {
-            companyId: user.companyId,
+            companyId: { in: await this.accountCompanyIds(user.companyId) },
             quotationId: { in: saleRows.map((row) => row.quotationId) },
           },
           orderBy: { createdAt: 'desc' },
@@ -1243,6 +1276,14 @@ export class PdvService {
             ...categories,
           });
         }
+        // A venda rápida é da empresa (CNPJ) da frente que a recebe (LL-7):
+        // os títulos dela seguem a venda (LL-1)
+        if (sale.kind === 'QUICK' && session.cashFront.subCompanyId) {
+          await tx.quotation.update({
+            where: { id: sale.quotationId },
+            data: { subCompanyId: session.cashFront.subCompanyId },
+          });
+        }
         await tx.pendingSale.update({
           where: { id: sale.id },
           data: {
@@ -1821,6 +1862,7 @@ export class PdvService {
         : null,
       open: open.has(front.id),
       userIds: front.userIds ?? [],
+      subCompanyId: front.subCompanyId ?? null,
     };
   }
 
@@ -1904,6 +1946,20 @@ export class PdvService {
         }
       }
       data[field] = value || null;
+    }
+    // A empresa (CNPJ) da frente (LL-7): uma das empresas da conta; a
+    // principal fica vazia, como no título e na conta bancária (LL-1)
+    if (dto.subCompanyId !== undefined) {
+      await assertBelongsToCompany(
+        this.prisma.company,
+        dto.subCompanyId,
+        accountCompaniesWhere(companyId),
+        'Empresa não encontrada.',
+      );
+      data.subCompanyId =
+        dto.subCompanyId && dto.subCompanyId !== companyId
+          ? dto.subCompanyId
+          : null;
     }
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
     if (dto.isDefault !== undefined) data.isDefault = dto.isDefault;
