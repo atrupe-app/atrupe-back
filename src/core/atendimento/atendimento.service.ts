@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import {
   AtendimentoEscolhas,
   AtendimentoKit,
@@ -818,6 +818,9 @@ export class AtendimentoService {
           qrCode: null,
           level: current.level,
           findings: current.findings,
+          // O retorno a cadastrar no app da Meta, sempre à mão (antes só
+          // aparecia uma vez, logo depois de conectar)
+          metaWebhook: await this.metaWebhookOf(kit, state, inbox.id),
         });
       } else {
         const status = await kit.provision.whatsappStatus({
@@ -838,6 +841,8 @@ export class AtendimentoService {
     const latest = { ...channels[channels.length - 1] };
     delete latest.inbox_id;
     delete latest.phone;
+    // O retorno da Meta é de cada caixa: fica só no bloco dela
+    delete latest.metaWebhook;
     return {
       status: 200,
       body: { ...latest, channels, cliente: contact.cliente },
@@ -929,6 +934,114 @@ export class AtendimentoService {
     await this.store.saveCustomerContact({ inbox_id: id });
     this.contactCache = null;
     return { status: 200, body: { ok: true } };
+  }
+
+  /** A caixa do número oficial, pela conta de serviço do atendimento. */
+  private officialAccount(kit: AtendimentoKit, state: SupportState) {
+    if (!state.account_id || !state.service_token) return null;
+    return kit.chatwoot.chatwootAccount({
+      url: env.chatwootUrl(),
+      token: state.service_token,
+      accountId: state.account_id,
+    });
+  }
+
+  /**
+   * A URL de retorno e o token de verificação da caixa oficial. Sem resposta
+   * do Chatwoot, nulo: a tela do número continua abrindo.
+   */
+  private async metaWebhookOf(
+    kit: AtendimentoKit,
+    state: SupportState,
+    inboxId: number,
+  ) {
+    try {
+      const inbox = await this.officialAccount(kit, state)?.inbox(inboxId);
+      if (!inbox) return null;
+      const token = inbox.provider_config?.webhook_verify_token;
+      return {
+        callbackUrl: inbox.callback_webhook_url ?? null,
+        verifyToken: typeof token === 'string' && token ? token : null,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Atendimento: retorno da Meta não lido (caixa ${inboxId}): ${(error as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Gera um token de verificação novo para a caixa oficial (Maicol,
+   * 29/11/2026). O resto da configuração da caixa é lido antes e gravado
+   * igual. O token só é conferido quando o retorno é cadastrado no app da
+   * Meta: o cadastro que já existe continua valendo.
+   */
+  async renewVerifyToken(
+    person: AtendimentoPerson | null,
+    inboxId: unknown,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode gerar o token.');
+    }
+    const kit = await this.kit();
+    const id = Number(inboxId);
+    const state = (await this.store.loadState(PLATFORM_TENANT)) ?? {};
+    const official = kit.health
+      .currentInboxes(state)
+      .some((inbox) => inbox.id === id && inbox.route === 'oficial');
+    const account = official ? this.officialAccount(kit, state) : null;
+    if (!account) {
+      return {
+        status: 409,
+        body: {
+          code: 'inbox_not_connected',
+          message:
+            'Este número não está mais ligado ao atendimento. Atualize a tela.',
+        },
+      };
+    }
+    const unavailable: Answer = {
+      status: 502,
+      body: {
+        code: 'verify_token_not_saved',
+        message:
+          'O painel de atendimento não gravou o token novo. O anterior continua valendo. Tente de novo.',
+      },
+    };
+    try {
+      const current = await account.inbox(id);
+      if (!current?.provider_config) return unavailable;
+      const verifyToken = randomBytes(16).toString('hex');
+      const updated = await account.updateInbox(id, {
+        channel: {
+          provider_config: {
+            ...current.provider_config,
+            webhook_verify_token: verifyToken,
+          },
+        },
+      });
+      const saved = updated?.provider_config?.webhook_verify_token;
+      // Só mostra como novo o token que o Chatwoot confirmou ter gravado
+      if (saved !== verifyToken) return unavailable;
+      return {
+        status: 200,
+        body: {
+          metaWebhook: {
+            callbackUrl:
+              updated?.callback_webhook_url ??
+              current.callback_webhook_url ??
+              null,
+            verifyToken,
+          },
+        },
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Atendimento: token de verificação não gravado (caixa ${id}): ${(error as Error).message}`,
+      );
+      return unavailable;
+    }
   }
 
   /** Guarda o número que a conferência viu em cada caixa (o do WhatsApp Web só vem dela). */

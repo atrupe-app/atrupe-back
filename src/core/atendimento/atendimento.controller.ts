@@ -247,7 +247,7 @@ export class AtendimentoController {
   @Post('whatsapp')
   @ApiOperation({
     summary:
-      'Conecta o número (API oficial ou OpenWA); com acao "reconectar" retoma a sessão que a caixa já tem, com acao "deixar" tira uma das duas rotas e com acao "cliente" (inbox_id) escolhe o número que os clientes chamam',
+      'Conecta o número (API oficial ou OpenWA); com acao "reconectar" retoma a sessão que a caixa já tem, com acao "deixar" tira uma das duas rotas, com acao "cliente" (inbox_id) escolhe o número que os clientes chamam e com acao "novo_token" (inbox_id) gera outro token de verificação para a caixa oficial',
   })
   async connect(
     @Req() req,
@@ -264,6 +264,9 @@ export class AtendimentoController {
       }
       if (body?.acao === 'cliente') {
         return this.atendimento.chooseCustomerChannel(person, body.inbox_id);
+      }
+      if (body?.acao === 'novo_token') {
+        return this.atendimento.renewVerifyToken(person, body.inbox_id);
       }
       return this.atendimento.connectWhatsapp(person, body);
     });

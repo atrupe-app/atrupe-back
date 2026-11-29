@@ -926,7 +926,14 @@ describe('AtendimentoService', () => {
       };
       expect((await service.whatsapp(superadmin)).body).toEqual({
         ...channel,
-        channels: [{ ...channel, inbox_id: 5, phone: '+5548999990000' }],
+        channels: [
+          {
+            ...channel,
+            inbox_id: 5,
+            phone: '+5548999990000',
+            metaWebhook: null,
+          },
+        ],
         cliente: { inbox_id: 5, escolhido: false, numero: '5548999990000' },
       });
       kit.health.healthAlerts.mockReturnValue({ alerts: [], health: {} });
@@ -1028,6 +1035,7 @@ describe('AtendimentoService', () => {
           qrCode: null,
           level: 'ok',
           findings: [],
+          metaWebhook: null,
         },
       ]);
       expect(body).toMatchObject({ route: 'oficial', connected: true });
@@ -1685,6 +1693,84 @@ describe('AtendimentoService', () => {
     expect(store.saveState).toHaveBeenCalledWith('plataforma', {
       account_id: 7,
       staff: {},
+    });
+  });
+  describe('token de verificação da caixa oficial', () => {
+    const official = { id: 2, route: 'oficial', phone: '+5547992621081' };
+    const state = { account_id: 7, service_token: 'svc', inboxes: [official] };
+    const withChatwoot = (
+      inbox: unknown,
+      updated?: (fields: any) => unknown,
+    ) => {
+      const made = makeService({ store: makeStore({ state }) });
+      const account = {
+        inbox: jest.fn(async () => inbox),
+        updateInbox: jest.fn(async (_id: number, fields: any) =>
+          updated ? updated(fields) : { ...fields.channel },
+        ),
+      };
+      (made.kit as any).chatwoot = { chatwootAccount: jest.fn(() => account) };
+      return { ...made, account };
+    };
+
+    it('a tela do número traz a URL de retorno e o token, lidos da caixa', async () => {
+      const { service, kit } = withChatwoot({
+        callback_webhook_url: 'https://a/webhooks/whatsapp/+55',
+        provider_config: { api_key: 'k', webhook_verify_token: 'abc' },
+      });
+      kit.health.checkWhatsappHealth.mockResolvedValue({
+        inboxes: [{ level: 'ok', findings: [] }],
+      });
+      const answer = await service.whatsapp(superadmin);
+      expect((answer.body as any).channels[0].metaWebhook).toEqual({
+        callbackUrl: 'https://a/webhooks/whatsapp/+55',
+        verifyToken: 'abc',
+      });
+    });
+
+    it('sem resposta do Chatwoot, a tela abre sem o token', async () => {
+      const { service, kit, account } = withChatwoot(null);
+      account.inbox.mockRejectedValue(new Error('fora'));
+      kit.health.checkWhatsappHealth.mockResolvedValue({
+        inboxes: [{ level: 'ok', findings: [] }],
+      });
+      const answer = await service.whatsapp(superadmin);
+      expect(answer.status).toBe(200);
+      expect((answer.body as any).channels[0].metaWebhook).toBeNull();
+    });
+
+    it('gera um token novo mantendo o resto da configuração da caixa', async () => {
+      const { service, account } = withChatwoot({
+        callback_webhook_url: 'https://a/cb',
+        provider_config: { api_key: 'k', webhook_verify_token: 'velho' },
+      });
+      const answer = await service.renewVerifyToken(superadmin, 2);
+      expect(answer.status).toBe(200);
+      const sent = account.updateInbox.mock.calls[0][1].channel.provider_config;
+      expect(sent.api_key).toBe('k');
+      expect(sent.webhook_verify_token).toMatch(/^[0-9a-f]{32}$/);
+      expect(sent.webhook_verify_token).not.toBe('velho');
+      expect((answer.body as any).metaWebhook).toEqual({
+        callbackUrl: 'https://a/cb',
+        verifyToken: sent.webhook_verify_token,
+      });
+    });
+
+    it('só o superadmin gera, e só na caixa oficial ligada', async () => {
+      const { service, account } = withChatwoot({ provider_config: {} });
+      expect((await service.renewVerifyToken(outsider, 2)).status).toBe(403);
+      expect((await service.renewVerifyToken(superadmin, 99)).status).toBe(409);
+      expect(account.updateInbox).not.toHaveBeenCalled();
+    });
+
+    it('se o Chatwoot não confirma o token gravado, avisa e não mostra o novo', async () => {
+      const { service } = withChatwoot(
+        { provider_config: { webhook_verify_token: 'velho' } },
+        () => ({ provider_config: { webhook_verify_token: 'velho' } }),
+      );
+      const answer = await service.renewVerifyToken(superadmin, 2);
+      expect(answer.status).toBe(502);
+      expect((answer.body as any).metaWebhook).toBeUndefined();
     });
   });
 });
