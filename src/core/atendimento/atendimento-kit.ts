@@ -23,6 +23,26 @@ const nativeImport = new Function('specifier', 'return import(specifier)') as <
   specifier: string,
 ) => Promise<T>;
 
+/**
+ * O cliente do Chatwoot que a base usa (`server/chatwoot.mjs`), só com o que
+ * este projeto chama direto: ler e alterar a caixa. A base não traz tipos
+ * para este arquivo.
+ */
+export type ChatwootClients = {
+  chatwootAccount(options: { url: string; token: string; accountId: number }): {
+    inbox(id: number): Promise<ChatwootInbox | null>;
+    updateInbox(
+      id: number,
+      fields: Record<string, unknown>,
+    ): Promise<ChatwootInbox | null>;
+  };
+};
+
+export type ChatwootInbox = {
+  callback_webhook_url?: string | null;
+  provider_config?: Record<string, unknown> | null;
+};
+
 export type AtendimentoKit = {
   settings: typeof Settings;
   report: typeof Report;
@@ -30,6 +50,7 @@ export type AtendimentoKit = {
   provision: typeof Provision;
   health: typeof Health;
   phone: typeof Phone;
+  chatwoot: ChatwootClients;
 };
 
 export interface AtendimentoEscolhas {
@@ -78,15 +99,19 @@ export function loadAtendimentoKit(): Promise<AtendimentoKit> {
       load<typeof Provision>('server/provision.mjs'),
       load<typeof Health>('server/health.mjs'),
       load<typeof Phone>('shared/phone.mjs'),
+      load<ChatwootClients>('server/chatwoot.mjs'),
     ])
-      .then(([settings, report, contract, provision, health, phone]) => ({
-        settings,
-        report,
-        contract,
-        provision,
-        health,
-        phone,
-      }))
+      .then(
+        ([settings, report, contract, provision, health, phone, chatwoot]) => ({
+          settings,
+          report,
+          contract,
+          provision,
+          health,
+          phone,
+          chatwoot,
+        }),
+      )
       .catch((error) => {
         loaded = null;
         throw error;
