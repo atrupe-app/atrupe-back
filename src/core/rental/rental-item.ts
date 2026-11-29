@@ -87,9 +87,22 @@ export const holdingQuotations = (
   isActive: true,
   OR: [
     { status: { in: ['APPROVED', 'PENDING_PAYMENT'] } },
-    { status: 'DONE', OR: [{ dueDate: null }, { dueDate: { gte: today } }] },
+    {
+      status: 'DONE',
+      OR: [{ dueDate: null }, { dueDate: { gte: endOfBrazilDay(today) } }],
+    },
   ],
+  // A O.S. cancelada deixa o orçamento aprovado: ela não segura o bem
+  NOT: [{ order: { is: { status: 'CANCELED' } } }],
 });
+
+/**
+ * O instante em que o dia `today` (meia-noite UTC do dia do Brasil) começa
+ * em Brasília. A proposta concluída à noite vence no dia do Brasil, não no
+ * dia em UTC: `dueDate` guarda a hora.
+ */
+const endOfBrazilDay = (today: Date) =>
+  new Date(today.getTime() + 3 * 60 * 60 * 1000);
 
 const RESERVATION_SELECT = {
   id: true,
@@ -167,10 +180,93 @@ const formatDay = (date: Date | null) =>
     : '';
 
 /**
+ * O bem único não aluga o mesmo período duas vezes (LITE): o item `itemId`
+ * do orçamento `quotationId`, com o período `start`..`end`, recusa quando
+ * outro item do mesmo orçamento ou outra venda que segura o bem cruza o
+ * período. Vale antes de gravar a edição do item já concluído ou aprovado.
+ */
+export async function assertPeriodFree(
+  db: Db,
+  input: {
+    companyId: string;
+    quotationId: string;
+    itemId?: string | null;
+    productId: string;
+    productName?: string | null;
+    start: Date;
+    end: Date;
+    now?: Date;
+  },
+) {
+  const twin = await db.quotationProduct.findFirst({
+    where: {
+      quotationId: input.quotationId,
+      productId: input.productId,
+      ...(input.itemId && { id: { not: input.itemId } }),
+      rentalStart: { not: null, lte: input.end },
+      rentalEnd: { gte: input.start },
+    },
+    select: { id: true },
+  });
+  if (twin) {
+    throw new BadRequestException(
+      `${RENTAL_TAKEN}: ${input.productName ?? ''} aparece duas vezes neste orçamento no mesmo período.`,
+    );
+  }
+  const taken = (
+    await rentalReservations(db, {
+      companyId: input.companyId,
+      productId: input.productId,
+      start: input.start,
+      end: input.end,
+      exceptItemId: input.itemId,
+      now: input.now,
+    })
+  ).filter((reservation) => reservation.quotationId !== input.quotationId);
+  if (taken.length) {
+    const first = taken[0];
+    throw new BadRequestException(
+      `${RENTAL_TAKEN}: ${input.productName ?? ''} está ${
+        first.confirmed ? 'locado' : 'reservado'
+      } de ${formatDay(first.start)} a ${formatDay(first.end)}, no orçamento ${
+        first.quotationNumber ?? ''
+      }${first.client ? ` (${first.client})` : ''}.`,
+    );
+  }
+}
+
+const SINGLE_RENTAL_WHERE = {
+  product: { structure: 'RENTAL', rentalSingle: true },
+} satisfies Prisma.QuotationProductWhereInput;
+
+/**
+ * Trava, até o fim da transação, os bens únicos do orçamento: duas
+ * aprovações (ou conclusões) ao mesmo tempo com o mesmo bem esperam uma a
+ * outra, e a segunda já vê a primeira gravada. Em ordem, para não travar em
+ * círculo.
+ */
+export async function lockRentalProducts(
+  tx: Prisma.TransactionClient,
+  quotationId: string,
+) {
+  const rows = await tx.quotationProduct.findMany({
+    where: { quotationId, ...SINGLE_RENTAL_WHERE },
+    select: { productId: true },
+  });
+  const ids = [
+    ...new Set(rows.map((row) => row.productId).filter(Boolean)),
+  ].sort() as string[];
+  for (const id of ids) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rental:${id}`}))`;
+  }
+}
+
+/**
  * O bem único não aluga o mesmo período duas vezes (LITE): confere os itens
  * de locação do orçamento antes de ele ir para o cliente e antes de ser
  * aprovado. Dois itens do mesmo orçamento com o mesmo bem no mesmo período
- * também recusam.
+ * também recusam. O bem único sem o início não reserva nada: recusa, para
+ * não ser alugado duas vezes.
  */
 export async function assertRentalFree(
   db: Db,
@@ -178,11 +274,7 @@ export async function assertRentalFree(
   now = new Date(),
 ) {
   const items = await db.quotationProduct.findMany({
-    where: {
-      quotationId,
-      rentalStart: { not: null },
-      product: { structure: 'RENTAL', rentalSingle: true },
-    },
+    where: { quotationId, ...SINGLE_RENTAL_WHERE },
     select: {
       id: true,
       productId: true,
@@ -193,39 +285,22 @@ export async function assertRentalFree(
     },
   });
   for (const item of items) {
-    if (!item.productId || !item.rentalStart || !item.rentalEnd) continue;
-    const twin = items.find(
-      (other) =>
-        other.id !== item.id &&
-        other.productId === item.productId &&
-        other.rentalStart! <= item.rentalEnd! &&
-        other.rentalEnd! >= item.rentalStart!,
-    );
-    if (twin) {
+    if (!item.productId) continue;
+    if (!item.rentalStart || !item.rentalEnd) {
       throw new BadRequestException(
-        `${RENTAL_TAKEN}: ${item.product?.name} aparece duas vezes neste orçamento no mesmo período.`,
+        `Informe o início da locação de ${item.product?.name ?? 'o item'}: o bem único só é reservado com o período.`,
       );
     }
-    const taken = (
-      await rentalReservations(db, {
-        companyId: item.quotation.companyId,
-        productId: item.productId,
-        start: item.rentalStart,
-        end: item.rentalEnd,
-        exceptItemId: item.id,
-        now,
-      })
-    ).filter((reservation) => reservation.quotationId !== quotationId);
-    if (taken.length) {
-      const first = taken[0];
-      throw new BadRequestException(
-        `${RENTAL_TAKEN}: ${item.product?.name} está ${
-          first.confirmed ? 'locado' : 'reservado'
-        } de ${formatDay(first.start)} a ${formatDay(first.end)}, no orçamento ${
-          first.quotationNumber ?? ''
-        }${first.client ? ` (${first.client})` : ''}.`,
-      );
-    }
+    await assertPeriodFree(db, {
+      companyId: item.quotation.companyId,
+      quotationId,
+      itemId: item.id,
+      productId: item.productId,
+      productName: item.product?.name,
+      start: item.rentalStart,
+      end: item.rentalEnd,
+      now,
+    });
   }
 }
 
@@ -256,6 +331,8 @@ export async function ongoingRentals(
         isActive: true,
         status: 'APPROVED',
         ...(input.sellerId && { sellerId: input.sellerId }),
+        // A O.S. cancelada não está em andamento
+        NOT: [{ order: { is: { status: 'CANCELED' } } }],
       },
     },
     select: {

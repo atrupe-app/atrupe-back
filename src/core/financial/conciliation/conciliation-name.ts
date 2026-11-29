@@ -16,12 +16,59 @@ export const memoKey = (memo: string) =>
     .trim()
     .slice(0, 160);
 
-/** A chave só serve com alguma palavra de verdade ("pix" sozinho não diz nada). */
+// As palavras do banco, que aparecem em qualquer extrato: "Pix - Recebido"
+// não diz quem pagou e não pode virar memória
+const BANK_WORDS = new Set([
+  'pix',
+  'ted',
+  'doc',
+  'tef',
+  'recebido',
+  'recebida',
+  'enviado',
+  'enviada',
+  'transf',
+  'transferencia',
+  'pagamento',
+  'pagto',
+  'pgto',
+  'boleto',
+  'deposito',
+  'tarifa',
+  'credito',
+  'debito',
+  'outra',
+  'outros',
+  'conta',
+  'banco',
+  'cobranca',
+  'liquidacao',
+  'titulo',
+  'compra',
+  'cartao',
+  'saque',
+  'estorno',
+  'qrcode',
+  'qr',
+  'code',
+  'via',
+  'para',
+  'from',
+  'dest',
+  'rem',
+  'cpf',
+  'cnpj',
+]);
+
+/**
+ * A chave só serve com alguma palavra de verdade: "pix" sozinho, ou só as
+ * palavras do banco, não diz nada.
+ */
 export const usefulMemoKey = (memo: string) => {
   const key = memoKey(memo);
-  return key.split(' ').filter((word) => word.length >= 3).length >= 2
-    ? key
-    : null;
+  const words = key.split(' ').filter((word) => word.length >= 3);
+  const ownWords = words.filter((word) => !BANK_WORDS.has(word));
+  return words.length >= 2 && ownWords.length >= 1 ? key : null;
 };
 
 export type NamedCandidate = {

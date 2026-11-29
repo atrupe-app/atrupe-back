@@ -28,6 +28,7 @@ import {
 import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
+import { AbacService } from 'src/core/auth/abac/abac.service';
 import { CategorySuggestionService } from './category-suggestion.service';
 
 export class CategorySuggestionDto {
@@ -79,7 +80,10 @@ export class ApplyCategoriesDto {
 @ApiBearerAuth()
 @Controller('financial/nature/suggestion')
 export class CategorySuggestionController {
-  constructor(private readonly service: CategorySuggestionService) {}
+  constructor(
+    private readonly service: CategorySuggestionService,
+    private readonly abac: AbacService,
+  ) {}
 
   @Get()
   @HasAnyPermission(
@@ -116,7 +120,29 @@ export class CategorySuggestionController {
     { action: 'edit', resource: 'financial:flow' },
   )
   @ApiOperation({ summary: 'Grava a categoria de vários lançamentos' })
-  apply(@Req() req, @Body() dto: ApplyCategoriesDto) {
-    return this.service.applyMany(req.user.companyId, dto.items);
+  async apply(@Req() req, @Body() dto: ApplyCategoriesDto) {
+    // Cada lançamento pela permissão do tipo dele: quem só edita as contas a
+    // pagar não grava a categoria de uma conta a receber
+    const canFlow = await this.abac.hasPermission(
+      req.user,
+      'edit',
+      'financial:flow',
+    );
+    const can = {
+      payable:
+        canFlow ||
+        (await this.abac.hasPermission(req.user, 'edit', 'financial:payable')),
+      receivable:
+        canFlow ||
+        (await this.abac.hasPermission(
+          req.user,
+          'edit',
+          'financial:receivable',
+        )),
+    };
+    return this.service.applyMany(
+      req.user.companyId,
+      dto.items.filter((item) => can[item.type]),
+    );
   }
 }

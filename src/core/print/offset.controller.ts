@@ -15,7 +15,15 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { HasAnyPermission } from '../auth/abac/has-any-permission.decorator';
 import { HasPermission } from '../auth/abac/has-permission.decorator';
-import { PermissionsGuard } from '../auth/abac/permissions.guard';
+import {
+  PermissionsGuard,
+  permissionDenied,
+} from '../auth/abac/permissions.guard';
+import { AbacService } from '../auth/abac/abac.service';
+import {
+  VALUES_PERMISSION,
+  canViewValues,
+} from '../auth/abac/values-visibility.interceptor';
 import { MoneyFields } from '../auth/abac/money-fields.decorator';
 import { FeatureGuard } from '../plan/guards/feature.guard';
 import { RequiresFeature } from '../plan/decorators/requires-feature.decorator';
@@ -47,7 +55,19 @@ const MONEY = [
 @RequiresFeature('cost_base')
 @Controller()
 export class OffsetController {
-  constructor(private readonly service: OffsetService) {}
+  constructor(
+    private readonly service: OffsetService,
+    private readonly abac: AbacService,
+  ) {}
+
+  // A chapa, a gravação e o custo-hora são custo: gravar pede ver valores,
+  // como no patrimônio (SEG-4). Sem isso, quem não vê os valores gravaria
+  // zero por cima deles
+  private async assertWritesValues(req) {
+    if (!(await canViewValues(req, this.abac))) {
+      throw permissionDenied([VALUES_PERMISSION]);
+    }
+  }
 
   @Get('offset/machines')
   @MoneyFields(...MONEY)
@@ -64,11 +84,12 @@ export class OffsetController {
   @MoneyFields(...MONEY)
   @HasPermission('edit', ASSETS)
   @ApiOperation({ summary: 'Grava a máquina offset do patrimônio (OF-7)' })
-  save(
+  async save(
     @Req() req,
     @Param('assetId', Id) assetId: string,
     @Body() dto: OffsetMachineDto,
   ) {
+    await this.assertWritesValues(req);
     return this.service.saveMachine(req.user.companyId, assetId, dto);
   }
 
@@ -76,7 +97,8 @@ export class OffsetController {
   @MoneyFields(...MONEY)
   @HasPermission('edit', ASSETS)
   @ApiOperation({ summary: 'O patrimônio deixa de ser máquina offset' })
-  clear(@Req() req, @Param('assetId', Id) assetId: string) {
+  async clear(@Req() req, @Param('assetId', Id) assetId: string) {
+    await this.assertWritesValues(req);
     return this.service.saveMachine(req.user.companyId, assetId, null);
   }
 

@@ -77,12 +77,21 @@ export class SectorService {
    * resultado por setor. O id de outra empresa é ignorado.
    */
   async saveOrder(companyId: string, ids: string[]) {
-    const own = await this.prisma.companySector.findMany({
-      where: { companyId, id: { in: ids } },
+    // Todos os setores da empresa ganham posição: os da lista na ordem nova
+    // e, depois deles, os que a tela não mandou (Entrega, Cliente Retira, os
+    // filtrados), na ordem de antes. Com posição zero, iriam para o topo
+    const all = await this.prisma.companySector.findMany({
+      where: { companyId },
       select: { id: true },
+      orderBy: [{ position: 'asc' }, { name: 'asc' }],
     });
-    const known = new Set(own.map((sector) => sector.id));
-    const ordered = [...new Set(ids)].filter((id) => known.has(id));
+    const known = new Set(all.map((sector) => sector.id));
+    const listed = [...new Set(ids)].filter((id) => known.has(id));
+    const chosen = new Set(listed);
+    const ordered = [
+      ...listed,
+      ...all.map((sector) => sector.id).filter((id) => !chosen.has(id)),
+    ];
     await this.prisma.$transaction(
       ordered.map((id, index) =>
         this.prisma.companySector.update({
@@ -91,7 +100,7 @@ export class SectorService {
         }),
       ),
     );
-    return { ordered: ordered.length };
+    return { ordered: listed.length };
   }
 
   /**
@@ -301,7 +310,7 @@ export class SectorService {
    * não os traz de volta: quem quiser reativa à mão (Maicol, 27/11/2026).
    */
   private async inactivateContents(
-    db: Pick<Prisma.TransactionClient, 'category' | 'product' | 'productItem'>,
+    db: Pick<Prisma.TransactionClient, 'category' | 'product'>,
     id: string,
   ) {
     await db.category.updateMany({
@@ -314,8 +323,9 @@ export class SectorService {
       data: { isActive: false },
     });
     // O produto de outro setor que passa por este perde a etapa, sem mais
-    // nenhuma mudança (Maicol, 27/11/2026); a cobrança ligada a este setor
-    // fica sem setor
+    // nenhuma mudança (Maicol, 27/11/2026). A cobrança ligada a este setor
+    // continua nele: o resultado por setor lê o setor da cobrança, e a venda
+    // do passado não muda de setor quando ele é inativado
     const passing = await db.product.findMany({
       where: this.passingProducts(id),
       select: { id: true, productionStages: true },
@@ -334,10 +344,6 @@ export class SectorService {
         },
       });
     }
-    await db.productItem.updateMany({
-      where: { sectorId: id, product: { NOT: this.ownProducts(id) } },
-      data: { sectorId: null },
-    });
   }
 
   /** Os produtos do setor e os dos grupos do setor. */

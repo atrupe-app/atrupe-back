@@ -108,17 +108,20 @@ describe('Setor: unidade de venda, cor, natureza e rateio', () => {
 
     it('a ordem dos setores: grava a posição de cada um, só os da empresa', async () => {
       prisma.companySector.findMany.mockResolvedValue([
-        { id: 's-2' },
         { id: 's-1' },
+        { id: 'entrega' },
+        { id: 's-2' },
       ]);
       expect(await service.saveOrder('c-1', ['s-2', 'outra', 's-1'])).toEqual({
         ordered: 2,
       });
+      // O que a tela não mandou (Entrega) vem depois, sem ir para o topo
       expect(
         prisma.companySector.update.mock.calls.map(([arg]) => arg),
       ).toEqual([
         { where: { id: 's-2' }, data: { position: 1 } },
         { where: { id: 's-1' }, data: { position: 2 } },
+        { where: { id: 'entrega' }, data: { position: 3 } },
       ]);
     });
 
@@ -497,9 +500,8 @@ describe('SectorService: ativar e inativar o setor (27/11/2026)', () => {
       where: { id: 'p-2' },
       data: { productionStages: Prisma.DbNull },
     });
-    expect(prisma.productItem.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { sectorId: null } }),
-    );
+    // A cobrança continua no setor: o resultado por setor do passado não muda
+    expect(prisma.productItem.updateMany).not.toHaveBeenCalled();
   });
 
   it('o aviso conta os produtos do setor e os que passam por ele', async () => {

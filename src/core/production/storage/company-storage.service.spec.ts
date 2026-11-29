@@ -17,6 +17,9 @@ describe('CompanyStorageService (armazenamento, GP-49)', () => {
           .fn()
           .mockResolvedValue([{ size: 900, order: { quotationId: 'q2' } }]),
       },
+      financialFile: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { size: 0 } }),
+      },
       quotation: {
         findMany: jest.fn().mockResolvedValue([
           {
@@ -50,7 +53,11 @@ describe('CompanyStorageService (armazenamento, GP-49)', () => {
       cleanup as never,
     );
     const result = await service.overview('c1');
-    expect(result.byKind).toEqual({ production: 800, orders: 900 });
+    expect(result.byKind).toEqual({
+      production: 800,
+      orders: 900,
+      financial: 0,
+    });
     expect(result.cleanableBytes).toBe(900);
     expect(result.largest.map((row) => [row.number, row.bytes])).toEqual([
       ['12-A', 1200],

@@ -94,19 +94,23 @@ export async function createFlowBlocks(
  * a produção não mudam: em montagem, o produto vende pelo cadastro e produz
  * pelas etapas do LITE, até a pessoa aprovar a composição.
  *
- * Roda uma vez por empresa: `flowsConvertedAt` é a marca, tomada antes de
- * converter para duas chamadas juntas não repetirem o trabalho. O produto
- * que já tem etapas na composição fica como está.
+ * Roda uma vez por empresa: `flowsConvertedAt` é a marca, gravada só no
+ * fim. Se a API cair no meio, a próxima chamada continua de onde parou: o
+ * produto que já tem etapas na composição é pulado. Duas chamadas juntas na
+ * mesma API não rodam juntas, e cada produto é convertido com trava, então
+ * duas APIs (ou o "Criar pelo fluxo" ao mesmo tempo) não gravam as etapas
+ * duas vezes. Depois de uma falha, espera uma hora antes de tentar de novo,
+ * para não refazer a busca a cada requisição.
  */
 export async function convertCompanyFlows(
   prisma: PrismaClient,
   companyId: string,
+  now = Date.now(),
 ): Promise<{ converted: number } | null> {
-  const claim = await prisma.company.updateMany({
-    where: { id: companyId, flowsConvertedAt: null },
-    data: { flowsConvertedAt: new Date() },
-  });
-  if (!claim.count) return null;
+  if (running.has(companyId)) return null;
+  const failed = failedAt.get(companyId);
+  if (failed !== undefined && now - failed < RETRY_AFTER_MS) return null;
+  running.add(companyId);
 
   try {
     const [sectors, products] = await Promise.all([
@@ -137,6 +141,7 @@ export async function convertCompanyFlows(
       const steps = flowSteps(product.productionStages, product.items, sectors);
       if (!steps.length) continue;
       await prisma.$transaction(async (tx) => {
+        await lockProductAssembly(tx, product.id);
         const assembly = await tx.productAssembly.upsert({
           where: {
             productId_variationKey: { productId: product.id, variationKey: '' },
@@ -150,14 +155,35 @@ export async function convertCompanyFlows(
         converted += 1;
       });
     }
+    await prisma.company.updateMany({
+      where: { id: companyId, flowsConvertedAt: null },
+      data: { flowsConvertedAt: new Date() },
+    });
+    failedAt.delete(companyId);
     return { converted };
   } catch (error) {
-    // A marca volta: a próxima chamada tenta de novo, e o que já foi
-    // convertido é pulado
-    await prisma.company.updateMany({
-      where: { id: companyId },
-      data: { flowsConvertedAt: null },
-    });
+    // Sem a marca: a próxima tentativa, depois da espera, continua de onde
+    // parou
+    failedAt.set(companyId, now);
     throw error;
+  } finally {
+    running.delete(companyId);
   }
+}
+
+// As conversões em andamento nesta API e a hora da última falha de cada
+// empresa
+const running = new Set<string>();
+const failedAt = new Map<string, number>();
+const RETRY_AFTER_MS = 60 * 60 * 1000;
+
+/**
+ * A trava da composição do produto, até o fim da transação: a conversão e o
+ * "Criar pelo fluxo" não gravam as etapas do mesmo produto duas vezes.
+ */
+export async function lockProductAssembly(
+  tx: Prisma.TransactionClient,
+  productId: string,
+) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`assembly:${productId}`}))`;
 }

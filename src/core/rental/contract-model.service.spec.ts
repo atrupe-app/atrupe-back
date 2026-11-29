@@ -19,7 +19,11 @@ describe('Os modelos do contrato de locação (LC-15)', () => {
         delete: jest.fn(),
         update: jest.fn(),
       },
-    };
+      $executeRaw: jest.fn(async () => 1),
+      $transaction: jest.fn(
+        async (fn: (tx: unknown) => unknown): Promise<unknown> => fn(prisma),
+      ),
+    } as any;
     return { prisma, service: new ContractModelService(prisma as any) };
   };
 

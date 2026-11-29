@@ -13,6 +13,7 @@ describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
         })),
       },
       assemblyBlock: { createMany: jest.fn() },
+      $executeRaw: jest.fn(),
     };
     prisma = {
       company: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -52,18 +53,37 @@ describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
     });
   });
 
-  it('roda uma vez por empresa', async () => {
-    prisma.company.updateMany.mockResolvedValue({ count: 0 });
-    expect(await convertCompanyFlows(prisma, 'c-1')).toBeNull();
-    expect(prisma.product.findMany).not.toHaveBeenCalled();
+  it('a marca é gravada no fim, só se ainda não havia', async () => {
+    await convertCompanyFlows(prisma, 'c-2');
+    expect(prisma.company.updateMany).toHaveBeenCalledWith({
+      where: { id: 'c-2', flowsConvertedAt: null },
+      data: { flowsConvertedAt: expect.any(Date) },
+    });
+    // Cada produto é convertido com a trava dele
+    expect(tx.$executeRaw).toHaveBeenCalled();
   });
 
-  it('se falhar, a marca volta para tentar de novo', async () => {
+  it('duas chamadas juntas na mesma API: a segunda não roda', async () => {
+    const [first, second] = await Promise.all([
+      convertCompanyFlows(prisma, 'c-3'),
+      convertCompanyFlows(prisma, 'c-3'),
+    ]);
+    expect([first, second]).toContainEqual(null);
+    expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('se falhar, fica sem a marca e espera uma hora para tentar de novo', async () => {
     prisma.product.findMany.mockRejectedValue(new Error('banco'));
-    await expect(convertCompanyFlows(prisma, 'c-1')).rejects.toThrow('banco');
-    expect(prisma.company.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'c-1' },
-      data: { flowsConvertedAt: null },
+    const at = 1_000_000;
+    await expect(convertCompanyFlows(prisma, 'c-4', at)).rejects.toThrow(
+      'banco',
+    );
+    expect(prisma.company.updateMany).not.toHaveBeenCalled();
+    expect(await convertCompanyFlows(prisma, 'c-4', at + 60_000)).toBeNull();
+    expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+    prisma.product.findMany.mockResolvedValue([]);
+    expect(await convertCompanyFlows(prisma, 'c-4', at + 61 * 60_000)).toEqual({
+      converted: 0,
     });
   });
 });

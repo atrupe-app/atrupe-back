@@ -33,6 +33,7 @@ import { ConciliationService } from './conciliation.service';
 import {
   ConciliationCreateDto,
   ConciliationFilterDto,
+  ConciliationConfirmAllDto,
   ConciliationImportDto,
   ConciliationLiquidateDto,
   ConciliationMatchDto,
@@ -112,10 +113,11 @@ export class ConciliationController {
   @Post('confirm-all')
   @HasPermission('edit', 'financial:cash_control')
   @ApiOperation({ summary: 'Confirma todas as sugestões da conta (AC-3)' })
-  async confirmAll(@Req() req, @Body() dto: ConciliationImportDto) {
+  async confirmAll(@Req() req, @Body() dto: ConciliationConfirmAllDto) {
     return this.conciliation.confirmAll(
       req.user.companyId,
       dto.bankAccountId,
+      dto.lineIds,
       await this.actor(req),
     );
   }

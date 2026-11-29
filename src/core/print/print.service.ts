@@ -49,6 +49,12 @@ export class PrintService {
         bleedMm: product.company?.printBleedMm ?? null,
         setupSheets: product.company?.printSetupSheets ?? null,
       },
+      // O padrão saiu do setor para a empresa: o front de antes ainda lê
+      // `sector` na janela do deploy (o back sobe primeiro)
+      sector: {
+        bleedMm: product.company?.printBleedMm ?? null,
+        setupSheets: product.company?.printSetupSheets ?? null,
+      },
       effective: {
         bleedMm: bleed.mm,
         bleedSource: bleed.source,

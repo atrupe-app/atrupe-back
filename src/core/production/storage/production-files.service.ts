@@ -128,6 +128,18 @@ export async function usedBytesOf(db: Db, companyId: string) {
   );
 }
 
+/**
+ * Os bytes dos arquivos do financeiro (ARQ-1): contam no espaço, mas a
+ * limpeza não os apaga. A conta da limpeza fica só com os arquivos da O.S.
+ */
+export async function financialBytesOf(db: Db, companyId: string) {
+  const financial = await db.financialFile.aggregate({
+    _sum: { size: true },
+    where: { companyId },
+  });
+  return Number(financial._sum.size ?? 0);
+}
+
 /** A maior faixa entre os recursos que a empresa tem. */
 export async function tierOf(
   db: Db,

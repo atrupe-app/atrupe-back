@@ -85,7 +85,11 @@ import {
   SaleRules,
 } from './engine/types';
 import { BASE_RULES, FINISHING_RULES, mergeRules, rulesOf } from './sale-rules';
-import { createFlowBlocks, flowSteps } from './flow-conversion';
+import {
+  createFlowBlocks,
+  flowSteps,
+  lockProductAssembly,
+} from './flow-conversion';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
 export const VARIATION_NOT_FOUND = 'Variação não encontrada';
@@ -685,9 +689,16 @@ export class ProductAssemblyService {
       sectors,
     );
     if (!steps.length) bad('O fluxo não tem setor de produção ativo');
-    await this.prisma.$transaction((tx) =>
-      createFlowBlocks(tx, assembly.id, steps),
-    );
+    // A conversão da troca de plano pode estar no mesmo produto: com a trava,
+    // quem chega depois vê as etapas e não as grava de novo
+    await this.prisma.$transaction(async (tx) => {
+      await lockProductAssembly(tx, ctx.productId);
+      const blocks = await tx.assemblyBlock.count({
+        where: { assemblyId: assembly.id },
+      });
+      if (blocks) bad('A composição já tem etapas');
+      await createFlowBlocks(tx, assembly.id, steps);
+    });
     return { created: steps.length };
   }
 

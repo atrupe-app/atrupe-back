@@ -162,8 +162,10 @@ export class OffsetService {
     dto: OffsetMachineDto | null,
   ) {
     await this.assertOn(companyId);
+    // Só a máquina do patrimônio vira máquina offset: a lista e o plano
+    // olham o mesmo tipo
     const asset = await this.prisma.asset.findFirst({
-      where: { id: assetId, companyId },
+      where: { id: assetId, companyId, kind: 'MACHINES' },
       select: { id: true },
     });
     if (!asset) throw new NotFoundException(ASSET_NOT_FOUND);
@@ -223,7 +225,12 @@ export class OffsetService {
     }
 
     const assets = await this.prisma.asset.findMany({
-      where: { companyId, active: true, offset: { not: Prisma.DbNull } },
+      where: {
+        companyId,
+        active: true,
+        kind: 'MACHINES',
+        offset: { not: Prisma.DbNull },
+      },
       select: { id: true, name: true, offset: true, setups: SETUP_SELECT },
     });
     const hourCosts = await this.hourCostsOf(companyId, assets);
@@ -253,6 +260,14 @@ export class OffsetService {
       where: { id: paper.id },
       select: { cost: true },
     });
+    // Sem o custo da folha, o preço sugerido sairia sem o papel: avisa, e a
+    // tela não aplica o preço sozinha
+    const paperCostMissing = !((material?.cost ?? 0) > 0);
+    if (paperCostMissing) {
+      warnings.push(
+        'O papel não tem custo no cadastro: o preço sugerido não inclui o papel.',
+      );
+    }
     const ranked = rankMachines(
       {
         width,
@@ -282,6 +297,7 @@ export class OffsetService {
     return {
       bleedMm,
       paper: paper.name,
+      paperCostMissing,
       viable: ranked.viable.map((result) => ({
         ...result,
         suggestedCents: Math.round(result.costs.totalCents * markup),

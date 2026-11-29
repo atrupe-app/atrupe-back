@@ -55,6 +55,9 @@ export function classifyImportRow(
   row: ImportRowDto,
   line: number,
   registry: Registry,
+  // A sugestão do nome parecido só na prévia: na aplicação, dentro da
+  // transação, ela não serve e custa uma volta no cadastro inteiro por linha
+  withSuggestion = false,
 ): ImportPreviewRow & { sectorId: string | null } {
   const name = (row.name ?? '').trim();
   const sectorName = (row.sector ?? '').trim();
@@ -107,7 +110,7 @@ export function classifyImportRow(
     ...base,
     sectorId,
     status: 'NEW',
-    suggestion: similarMaterial(name, registry),
+    ...(withSuggestion ? { suggestion: similarMaterial(name, registry) } : {}),
     ...(sectorId ? {} : { problem: NEW_WITHOUT_SECTOR }),
   };
 }
@@ -162,6 +165,7 @@ export class MaterialImportService {
           row,
           index + 1,
           registry,
+          true,
         );
         return preview;
       }),

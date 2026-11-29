@@ -103,9 +103,46 @@ describe('SessionAccessService', () => {
         select: {
           userId: true,
           companyId: true,
-          user: { select: { isActive: true } },
+          roleId: true,
+          user: { select: { isActive: true, password: true } },
         },
       });
+    });
+  });
+
+  describe('cargo ou senha trocados (token de até 24 horas)', () => {
+    const linked = (over: Record<string, unknown> = {}) => ({
+      userId: 'user-1',
+      companyId: 'company-1',
+      roleId: 'role-1',
+      user: { isActive: true, password: 'hash-1' },
+      ...over,
+    });
+
+    it('o cargo trocado encerra a sessão: as permissões vêm do cargo do token', async () => {
+      prisma.employee.findUnique.mockResolvedValue(
+        linked({ roleId: 'role-2' }),
+      );
+      await expect(
+        service.assertLinked({ ...claims, role: 'role-1' }),
+      ).rejects.toMatchObject({ response: { code: 'SESSION_REVOKED' } });
+    });
+
+    it('a senha trocada encerra a sessão', async () => {
+      process.env.JWT_REFRESH_SECRET ??= 'segredo-de-teste';
+      prisma.employee.findUnique.mockResolvedValue(linked());
+      await expect(
+        service.assertLinked({ ...claims, role: 'role-1', pwd: 'outra' }),
+      ).rejects.toMatchObject({ response: { code: 'SESSION_REVOKED' } });
+    });
+
+    it('o mesmo cargo e a mesma senha passam', async () => {
+      process.env.JWT_REFRESH_SECRET ??= 'segredo-de-teste';
+      prisma.employee.findUnique.mockResolvedValue(linked());
+      const pwd = service.passwordStamp('hash-1');
+      await expect(
+        service.assertLinked({ ...claims, role: 'role-1', pwd }),
+      ).resolves.toBeUndefined();
     });
   });
 
@@ -120,7 +157,9 @@ describe('SessionAccessService', () => {
         service.passwordStamp(first),
       );
       expect(service.passwordStamp(first)).not.toContain(first);
-    });
+      // Dois argon2 de verdade: sob carga (o hook do commit, a suíte inteira)
+      // passam dos 5 s padrão
+    }, 30000);
   });
 
   describe('assertRefreshable', () => {

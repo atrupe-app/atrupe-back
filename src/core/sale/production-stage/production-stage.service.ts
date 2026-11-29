@@ -652,6 +652,9 @@ export class ProductionStageService {
               status: other.status,
               current: other.id === row.id,
             })),
+          // A lista não espera mais o setor anterior; o campo fica vazio para
+          // o front de antes (o back sobe primeiro) não cair no .length
+          waitingFor: [] as string[],
         };
       }),
     };

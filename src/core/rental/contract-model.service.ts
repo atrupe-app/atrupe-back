@@ -45,13 +45,22 @@ export class ContractModelService {
   async list(companyId: string) {
     let rows = await this.rows(companyId);
     if (!rows.length) {
-      await this.prisma.rentalContractModel.createMany({
-        data: DEFAULT_CONTRACT_MODELS.map((model, position) => ({
-          companyId,
-          name: model.name,
-          clauses: asJson(model.clauses),
-          position,
-        })),
+      // Duas primeiras leituras ao mesmo tempo (o contrato em duas abas) não
+      // criam os padrões duas vezes: a segunda espera e conta de novo
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rental-models:${companyId}`}))`;
+        const count = await tx.rentalContractModel.count({
+          where: { companyId },
+        });
+        if (count) return;
+        await tx.rentalContractModel.createMany({
+          data: DEFAULT_CONTRACT_MODELS.map((model, position) => ({
+            companyId,
+            name: model.name,
+            clauses: asJson(model.clauses),
+            position,
+          })),
+        });
       });
       rows = await this.rows(companyId);
     }

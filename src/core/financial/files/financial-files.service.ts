@@ -147,10 +147,9 @@ export class FinancialFilesService {
     const name = nameOf(upload.originalname);
     const summary = await this.files.summary(user.companyId, false);
     this.files.assertFits(summary, upload.size);
-    const mime =
-      upload.mimetype && upload.mimetype !== 'application/octet-stream'
-        ? upload.mimetype
-        : name.mime;
+    // O tipo sai da extensão, como no envio direto: o que o navegador manda
+    // (text/html num .pdf) abriria como página no link assinado
+    const mime = name.mime;
     const key = newStorageKey(this.folderOf(user, kind, id), name.safeName);
     await this.storage.put(key, upload.buffer, mime);
     return this.create(user, kind, id, {

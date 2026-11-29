@@ -48,6 +48,11 @@ export const BASE_PRODUCT_WHERE: Prisma.ProductWhereInput = {
   name: { startsWith: 'Produto base – ' },
 };
 
+// A locação que já entrou em orçamento não muda de tipo: o bem único deixaria
+// de travar o período e a O.S. e o contrato perderiam as datas
+export const RENTAL_STRUCTURE_LOCKED =
+  'Esta locação já foi vendida e o tipo dela não muda. Para outro tipo, duplique o produto ou inative este e cadastre um novo';
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -636,11 +641,14 @@ export class ProductService {
     companyId: string,
     dto: { productIds: string[]; structure: 'STANDARD' | 'SHEET' },
   ) {
+    // Só entre Padrão e Gráfica: a locação, o offset e o terceirizado
+    // carregam o que o tipo em lote não preenche (a locação vendida, o
+    // fornecedor e o custo)
     const result = await this.prisma.product.updateMany({
       where: {
         id: { in: dto.productIds },
         companyId,
-        structure: { notIn: ['OUTSOURCED', dto.structure] },
+        structure: { in: ['STANDARD', 'SHEET'], not: dto.structure },
       },
       data: { structure: dto.structure },
     });
@@ -737,7 +745,20 @@ export class ProductService {
       );
       // O tipo troca a qualquer momento, mesmo depois de vendido (Maicol,
       // 27/11/2026): o orçamento antigo guarda o retrato da venda, e o que o
-      // tipo antigo tinha fica guardado
+      // tipo antigo tinha fica guardado. A locação vendida é a exceção: a
+      // reserva do bem, a O.S. e o contrato leem o tipo atual
+      const nextStructure = (outsourced as { structure?: ProductStructure })
+        .structure;
+      if (
+        product.structure === 'RENTAL' &&
+        nextStructure &&
+        nextStructure !== 'RENTAL' &&
+        (await this.prisma.quotationProduct.count({
+          where: { productId: id, rentalStart: { not: null } },
+        })) > 0
+      ) {
+        throw new BadRequestException(RENTAL_STRUCTURE_LOCKED);
+      }
       const items = updateProductDto.items?.map((item, index) => ({
         id: item.id,
         // A ordem em que vêm na tela é a ordem do cadastro (item 3, 24/11)

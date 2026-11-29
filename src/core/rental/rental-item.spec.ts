@@ -65,9 +65,15 @@ describe('A reserva do bem único (LC-8)', () => {
         { status: { in: ['APPROVED', 'PENDING_PAYMENT'] } },
         {
           status: 'DONE',
-          OR: [{ dueDate: null }, { dueDate: { gte: today } }],
+          // A proposta vence no dia do Brasil: meia-noite de Brasília
+          OR: [
+            { dueDate: null },
+            { dueDate: { gte: new Date('2026-11-28T03:00:00Z') } },
+          ],
         },
       ],
+      // A O.S. cancelada não segura o bem
+      NOT: [{ order: { is: { status: 'CANCELED' } } }],
     });
   });
 
@@ -124,13 +130,19 @@ describe('A reserva do bem único (LC-8)', () => {
     ...over,
   });
 
+  const findFirst = jest.fn().mockResolvedValue(null);
+
   it('recusa o período que outro orçamento já segura', async () => {
     const findMany = jest
       .fn()
       .mockResolvedValueOnce([item()])
       .mockResolvedValueOnce([row()]);
     await expect(
-      assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
+      assertRentalFree(
+        { quotationProduct: { findMany, findFirst } } as any,
+        'q1',
+        today,
+      ),
     ).rejects.toThrow(
       'O período já está reservado: Outdoor Av. Brasil, 1200 está reservado de 05/12/2026 a 18/12/2026, no orçamento 38 (Supermercado Bom Preço).',
     );
@@ -143,9 +155,19 @@ describe('A reserva do bem único (LC-8)', () => {
         item(),
         item({ id: 'item-9', rentalStart: day('2026-12-10') }),
       ]);
+    const twin = jest.fn().mockResolvedValue({ id: 'item-9' });
     await expect(
-      assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
+      assertRentalFree(
+        { quotationProduct: { findMany, findFirst: twin } } as any,
+        'q1',
+        today,
+      ),
     ).rejects.toThrow('aparece duas vezes neste orçamento');
+    expect(twin.mock.calls[0][0].where).toMatchObject({
+      quotationId: 'q1',
+      productId: 'p1',
+      id: { not: 'item-1' },
+    });
   });
 
   it('passa quando o período está livre', async () => {
@@ -154,8 +176,27 @@ describe('A reserva do bem único (LC-8)', () => {
       .mockResolvedValueOnce([item()])
       .mockResolvedValueOnce([]);
     await expect(
-      assertRentalFree({ quotationProduct: { findMany } } as any, 'q1', today),
+      assertRentalFree(
+        { quotationProduct: { findMany, findFirst } } as any,
+        'q1',
+        today,
+      ),
     ).resolves.toBeUndefined();
+  });
+
+  it('o bem único sem o início não reserva nada: recusa', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValueOnce([item({ rentalStart: null, rentalEnd: null })]);
+    await expect(
+      assertRentalFree(
+        { quotationProduct: { findMany, findFirst } } as any,
+        'q1',
+        today,
+      ),
+    ).rejects.toThrow(
+      'Informe o início da locação de Outdoor Av. Brasil, 1200',
+    );
   });
 });
 

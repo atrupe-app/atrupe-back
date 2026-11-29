@@ -142,10 +142,13 @@ describe('ProductAssemblyService', () => {
 
   beforeEach(() => {
     tx = {
+      // A trava da composição do produto (o "Criar pelo fluxo" e a conversão)
+      $executeRaw: jest.fn(),
       assemblyBlock: {
         create: jest.fn(),
         createMany: jest.fn(),
         update: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       assemblyLine: { create: jest.fn(), update: jest.fn(), delete: jest.fn() },
     };

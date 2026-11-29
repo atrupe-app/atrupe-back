@@ -255,9 +255,42 @@ export class ConciliationService {
     installmentId: string,
     bankAccountId: string,
     day: string,
+    // O valor do extrato, na confirmação da sugestão: a parcela editada
+    // depois da importação não é realizada com outro valor
+    expectedCents?: number,
   ) {
     const date = new Date(`${day}T12:00:00Z`);
     const target = await baixaTarget(tx, bankAccountId, date);
+    // Só a parcela ainda prevista: a baixada à mão ou cancelada depois da
+    // importação não ganha um segundo lançamento
+    const pending =
+      kind === 'receivable'
+        ? await tx.receivableInstallment.findFirst({
+            where: { id: installmentId, status: 'PROVISIONED' },
+            select: { amount: true, paidAmount: true },
+          })
+        : await tx.payableInstallment.findFirst({
+            where: { id: installmentId, status: 'PROVISIONED' },
+            select: { amount: true, paidAmount: true },
+          });
+    if (!pending) bad('A parcela já foi baixada ou cancelada');
+    if (
+      expectedCents !== undefined &&
+      Math.round(pending!.paidAmount ?? pending!.amount) !== expectedCents
+    ) {
+      bad('O valor da parcela mudou desde a importação: case à mão');
+    }
+    const claimed =
+      kind === 'receivable'
+        ? await tx.receivableInstallment.updateMany({
+            where: { id: installmentId, status: 'PROVISIONED' },
+            data: { status: 'PAID', paidDate: date },
+          })
+        : await tx.payableInstallment.updateMany({
+            where: { id: installmentId, status: 'PROVISIONED' },
+            data: { status: 'PAID', paidDate: date },
+          });
+    if (!claimed.count) bad('A parcela já foi baixada ou cancelada');
     if (kind === 'receivable') {
       const installment = await tx.receivableInstallment.findUniqueOrThrow({
         where: { id: installmentId },
@@ -458,7 +491,12 @@ export class ConciliationService {
       const best = options[0]?.candidate;
       if (!best) continue;
       pool.splice(pool.indexOf(best), 1);
-      const automatic = businessDaysBetween(best.day, day) <= AUTO_DAYS;
+      // O nome ou a memória que passou por cima da data mais perto fica como
+      // sugestão: quem confere é a pessoa, não a baixa automática
+      const overrodeDate =
+        options[0].reason !== null && best !== byDate[0]?.candidate;
+      const automatic =
+        !overrodeDate && businessDaysBetween(best.day, day) <= AUTO_DAYS;
       await this.prisma.$transaction(async (tx) => {
         const transactionId =
           automatic && best.kind !== 'transaction'
@@ -481,7 +519,11 @@ export class ConciliationService {
               : {}),
           },
         });
-        if (automatic) await this.remember(tx, companyId, line.memo, best);
+        // A baixa automática só ensina a memória quando não havia dúvida (um
+        // título só): com dois do mesmo valor, quem ensina é a pessoa
+        if (automatic && options.length === 1) {
+          await this.remember(tx, companyId, line.memo, best);
+        }
       });
       if (automatic) matched++;
       else suggested++;
@@ -643,6 +685,13 @@ export class ConciliationService {
     const line = await this.line(companyId, id);
     if (line.status !== 'SUGGESTED') bad('Esta linha não tem sugestão');
     await this.prisma.$transaction(async (tx) => {
+      // Só uma confirmação passa: com duas abas, a segunda encontra a linha
+      // já conferida e não realiza a parcela de novo
+      const claimed = await tx.bankStatementLine.updateMany({
+        where: { id: line.id, companyId, status: 'SUGGESTED' },
+        data: { status: 'MATCHED' },
+      });
+      if (!claimed.count) bad('Esta linha já foi conferida');
       const kind = line.receivableInstallmentId
         ? 'receivable'
         : line.payableInstallmentId
@@ -655,6 +704,7 @@ export class ConciliationService {
             (line.receivableInstallmentId ?? line.payableInstallmentId)!,
             line.bankAccountId,
             lineDay(line.date),
+            Math.abs(Math.round(line.amount)),
           )
         : line.transactionId;
       await tx.bankStatementLine.update({
@@ -688,10 +738,22 @@ export class ConciliationService {
    * caminho da confirmação da linha. A que não der certo fica como estava e
    * volta na lista com o motivo.
    */
-  async confirmAll(companyId: string, bankAccountId: string, actor: CashActor) {
+  async confirmAll(
+    companyId: string,
+    bankAccountId: string,
+    lineIds: string[],
+    actor: CashActor,
+  ) {
     const account = await this.account(companyId, bankAccountId);
+    // Só as linhas que a tela mostrou: as sugestões de outros períodos da
+    // conta ficam para quem as conferir
     const lines = await this.prisma.bankStatementLine.findMany({
-      where: { companyId, bankAccountId: account.id, status: 'SUGGESTED' },
+      where: {
+        companyId,
+        bankAccountId: account.id,
+        status: 'SUGGESTED',
+        id: { in: lineIds },
+      },
       select: { id: true, memo: true },
       orderBy: { date: 'asc' },
     });
@@ -750,6 +812,8 @@ export class ConciliationService {
         where: { id: line.id },
         data: {
           status: 'MATCHED',
+          // Casada à mão: o motivo da sugestão antiga não vale mais
+          matchReason: null,
           transactionId,
           receivableInstallmentId: null,
           payableInstallmentId: null,

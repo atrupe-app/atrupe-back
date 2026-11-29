@@ -14,6 +14,8 @@ export interface SessionClaims {
   employeeId?: string | null;
   /** Impressão da senha gravada quando o token foi emitido (passwordStamp). */
   pwd?: string;
+  /** O cargo (Role.id) quando o token foi emitido: as permissões vêm dele. */
+  role?: string | null;
 }
 
 const linkRevoked = () =>
@@ -83,7 +85,8 @@ export class SessionAccessService {
       select: {
         userId: true,
         companyId: true,
-        user: { select: { isActive: true } },
+        roleId: true,
+        user: { select: { isActive: true, password: true } },
       },
     });
     if (
@@ -95,6 +98,20 @@ export class SessionAccessService {
       throw linkRevoked();
     }
     if (!employee.user?.isActive) {
+      this.linkedAt.delete(key);
+      throw sessionEnded();
+    }
+    // O token vale até 24 horas com "Continuar conectado": a troca do cargo
+    // (as permissões vêm do cargo do token) e a troca da senha encerram a
+    // sessão em vez de esperar o token vencer
+    const roleChanged =
+      claims.role !== undefined &&
+      (employee.roleId ?? null) !== (claims.role ?? null);
+    const passwordChanged =
+      !!claims.pwd &&
+      !!employee.user.password &&
+      this.passwordStamp(employee.user.password) !== claims.pwd;
+    if (roleChanged || passwordChanged) {
       this.linkedAt.delete(key);
       throw sessionEnded();
     }

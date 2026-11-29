@@ -795,16 +795,36 @@ export class StockLotService {
           `${sold.name} não tem controle de estoque: não há o que apontar`,
         );
       }
+      // O valor é o total que a tarefa usou: corrigir 5 para 4 grava só a
+      // diferença (devolve 1), e duas abas não somam o mesmo apontamento
+      const previous = await tx.stockMovement.findMany({
+        where: {
+          companyId,
+          taskId: task.id,
+          kind: 'CONSUMPTION',
+          lotId: null,
+          replacesKey: dto.key,
+        },
+        select: { quantity: true },
+      });
+      const already = -previous.reduce((sum, move) => sum + move.quantity, 0);
+      const diff = dto.quantity - already;
+      if (previous.length && Math.abs(diff) < 1e-9) {
+        return {
+          unit: UNIT_SYMBOL[item.material.unit] ?? sold.unit,
+          reversed: 0,
+        };
+      }
       await tx.stockItem.update({
         where: { id: item.id },
-        data: { quantity: { decrement: dto.quantity } },
+        data: { quantity: { decrement: diff } },
       });
       await tx.stockMovement.create({
         data: {
           companyId,
           stockItemId: item.id,
           kind: 'CONSUMPTION',
-          quantity: -dto.quantity,
+          quantity: -diff,
           unitCost: item.averageCost,
           origin: dto.note?.trim() ? `${origin} — ${dto.note.trim()}` : origin,
           quotationId: task.quotationId,

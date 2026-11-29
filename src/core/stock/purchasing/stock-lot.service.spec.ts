@@ -611,7 +611,7 @@ describe('StockLotService (apontamento do material na tarefa, FULL)', () => {
       actor,
     );
     expect(balance()).toBe(96.5);
-    await consumeSale(db, 'q1', 'Sistema', { reportedOnly: false });
+    await consumeSale(db, 'q1', 'Sistema');
     expect(balance()).toBe(96.5);
   });
 
@@ -662,16 +662,34 @@ describe('StockLotService (apontamento do material na tarefa, FULL)', () => {
     ).rejects.toThrow('Tinta não tem controle de estoque');
   });
 
-  it('no FULL a venda não dá baixa sozinha no material da produção', async () => {
-    const { db, balance, movements } = memory();
-    await consumeSale(db, 'q1', 'Sistema', { reportedOnly: true });
-    expect(balance()).toBe(100);
-    expect(movements).toEqual([]);
+  it('sem apontamento (venda sem tarefa, etapa de antes), a venda tira a previsão', async () => {
+    const { db, balance } = memory();
+    await consumeSale(db, 'q1', 'Sistema');
+    expect(balance()).toBe(97);
+  });
+
+  it('o apontamento é o total da tarefa: corrigir não soma de novo', async () => {
+    const { service, balance } = memory();
+    await service.useMaterialForTask(
+      'c1',
+      task,
+      { key: 'adesivo|', quantity: 5 },
+      actor,
+    );
+    await service.useMaterialForTask(
+      'c1',
+      task,
+      { key: 'adesivo|', quantity: 4 },
+      actor,
+    );
+    expect(balance()).toBe(96);
+    const { materials } = await service.materialsForTask('c1', task);
+    expect(materials[0].used).toBe(4);
   });
 
   it('apontar depois da baixa da venda devolve o que a venda tirou', async () => {
     const { db, service, balance } = memory();
-    await consumeSale(db, 'q1', 'Sistema', { reportedOnly: false });
+    await consumeSale(db, 'q1', 'Sistema');
     expect(balance()).toBe(97);
     await service.useMaterialForTask(
       'c1',

@@ -26,9 +26,11 @@ describe('ProductionCleanupService (limpeza do espaço, GP-49)', () => {
     orderFile: { findMany: jest.fn(), updateMany: jest.fn() },
     productionTaskHistory: { createMany: jest.fn() },
     productionStorageCleanup: { create: jest.fn() },
+    financialFile: { aggregate: jest.fn() },
   };
   const prisma = {
     $transaction: jest.fn(),
+    financialFile: { aggregate: jest.fn() },
     productionAttachmentVersion: { findMany: jest.fn() },
     orderFile: { findMany: jest.fn() },
     productionStorageAuto: {
@@ -51,6 +53,9 @@ describe('ProductionCleanupService (limpeza do espaço, GP-49)', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     prisma.$transaction.mockImplementation((cb) => cb(tx));
+    // Sem arquivos do financeiro: a conta da limpeza é a de antes
+    tx.financialFile.aggregate.mockResolvedValue({ _sum: { size: 0 } });
+    prisma.financialFile.aggregate.mockResolvedValue({ _sum: { size: 0 } });
     files.summary.mockResolvedValue({
       usedBytes: 100 * MB,
       quotaBytes: 1024 * MB,

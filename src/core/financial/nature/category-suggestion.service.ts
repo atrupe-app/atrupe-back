@@ -172,18 +172,29 @@ export class CategorySuggestionService {
         isActive: true,
         id: { in: [...new Set(items.map((item) => item.natureId))] },
       },
-      select: { id: true, subCategory: { select: { id: true } } },
+      select: {
+        id: true,
+        level1: true,
+        subCategory: { where: { isActive: true }, select: { id: true } },
+      },
     });
     const known = new Map(
       natures.map((nature) => [
         nature.id,
-        new Set(nature.subCategory.map((sub) => sub.id)),
+        {
+          level1: nature.level1,
+          subs: new Set(nature.subCategory.map((sub) => sub.id)),
+        },
       ]),
     );
     let applied = 0;
     for (const item of items) {
-      const subs = known.get(item.natureId);
-      if (!subs) continue;
+      const nature = known.get(item.natureId);
+      if (!nature) continue;
+      // Receita (01) só na conta a receber, despesa só na conta a pagar
+      const income = nature.level1 === '01';
+      if (nature.level1 && income !== (item.type === 'receivable')) continue;
+      const subs = nature.subs;
       const data = {
         natureId: item.natureId,
         subCategoryId:

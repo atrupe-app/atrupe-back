@@ -27,6 +27,14 @@ import {
 } from '@nestjs/common';
 import { QuotationStatus, OrderStatus } from '@prisma/client';
 
+// A reserva do bem único tem os testes dela (rental-item.spec): aqui a
+// trava e a conferência não fazem nada
+jest.mock('../../rental/rental-item', () => ({
+  ...jest.requireActual('../../rental/rental-item'),
+  assertRentalFree: jest.fn().mockResolvedValue(undefined),
+  lockRentalProducts: jest.fn().mockResolvedValue(undefined),
+}));
+
 const mockCompanyId = 'company-uuid-123';
 const mockQuotationId = 'quotation-uuid-456';
 const mockOrderId = 'order-uuid-789';
@@ -1691,6 +1699,11 @@ describe('QuotationWorkflowService', () => {
   });
 
   describe('finish', () => {
+    // Concluir grava numa transação (a trava do bem único da locação)
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation(async (fn) => fn(prisma));
+    });
+
     it('should finish quotation successfully', async () => {
       prisma.quotation.findUnique.mockResolvedValue({
         ...mockQuotation,

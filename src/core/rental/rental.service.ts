@@ -107,10 +107,18 @@ export class RentalService {
       productId: id,
       exceptItemId: dto.itemId,
     });
-    const overlapping = (item: { start: Date | null; end: Date | null }) =>
-      !!start && !!end && !!item.start && !!item.end
-        ? item.start <= end && item.end >= start
-        : false;
+    // O conflito é procurado no período pedido, também no início que já
+    // passou: a lista de cima só tem o que ainda não terminou
+    const conflicts =
+      product.rentalSingle && start && end
+        ? await rentalReservations(this.prisma, {
+            companyId,
+            productId: id,
+            start,
+            end,
+            exceptItemId: dto.itemId,
+          })
+        : [];
     return {
       isRental: product.structure === 'RENTAL',
       days,
@@ -119,7 +127,7 @@ export class RentalService {
       single: product.rentalSingle,
       spot: parseSpot(product.rentalSpot),
       // Só o bem único trava: o que cruza o período pedido
-      conflicts: product.rentalSingle ? reservations.filter(overlapping) : [],
+      conflicts,
       reservations,
     };
   }

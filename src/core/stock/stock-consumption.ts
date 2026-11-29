@@ -1,5 +1,4 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { PlanControlService } from '../plan/plan-control.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -77,6 +76,12 @@ export type SaleItem = {
  * as linhas do retrato de cada item e as das linhas acrescentadas. A mesma
  * conta serve à baixa da venda (ES-7) e à reserva (FULL).
  */
+/**
+ * A marca da baixa do material de venda direta (`replacesKey`): ela não é a
+ * previsão da produção e não volta ao saldo quando a tarefa aponta.
+ */
+export const DIRECT_SALE = 'venda-direta';
+
 export function saleMaterials(items: SaleItem[]) {
   const total = new Map<
     string,
@@ -184,12 +189,6 @@ export async function consumeSale(
   prisma: PrismaClient,
   quotationId: string,
   by: string,
-  /**
-   * FULL (Maicol, 28/11/2026): o material da produção só sai pelo
-   * apontamento do operador na tarefa. A venda dá baixa sozinha só no
-   * material de venda direta, que não passa por tarefa nenhuma.
-   */
-  options: { reportedOnly?: boolean } = {},
 ) {
   const quotation = await prisma.quotation.findUnique({
     where: { id: quotationId },
@@ -215,18 +214,18 @@ export async function consumeSale(
   const uses = await prisma.stockItem.count({ where: { companyId } });
   if (!uses) return { consumed: 0 };
 
-  // Sem o aviso de quem chama, vale o plano: o FULL tem a chave das compras
-  const reportedOnly =
-    options.reportedOnly ??
-    (await new PlanControlService(prisma as never)
-      .hasFeature(companyId, 'purchasing')
-      .catch(() => false));
-  const total = saleMaterials(
-    reportedOnly
-      ? quotation.quotationProduct
-          .filter((item) => item.origin === 'MATERIAL')
-          .map((item) => ({ ...item, snapshot: null, lines: [] }))
-      : quotation.quotationProduct,
+  // FULL (Maicol, 28/11/2026): o material da produção sai pelo apontamento
+  // do operador na tarefa. O de venda direta não passa por tarefa: sai
+  // sempre pela venda.
+  // O da produção sai pela previsão só onde a tarefa (o apontamento) ou o
+  // rolo não o tiraram. Assim a venda sem tarefa (FULL sem gerenciador, a
+  // tarefa que nasce concluída) e a etapa concluída antes do apontamento
+  // continuam dando baixa, e o apontado não sai duas vezes
+  const total = saleMaterials(quotation.quotationProduct);
+  const direct = saleMaterials(
+    quotation.quotationProduct
+      .filter((item) => item.origin === 'MATERIAL')
+      .map((item) => ({ ...item, snapshot: null, lines: [] })),
   );
   if (!total.size) return { consumed: 0 };
 
@@ -277,33 +276,46 @@ export async function consumeSale(
       for (const row of total.values()) {
         if (!known.has(row.materialId)) continue;
         const key = stockKey(row.materialId, row.variationId);
-        // O impressor já deu a baixa deste material no rolo
-        if (replaced.has(key)) continue;
-        const stock = await tx.stockItem.upsert({
-          where: { companyId_key: { companyId, key } },
-          create: {
-            companyId,
-            key,
-            materialId: row.materialId,
-            variationId: row.variationId,
-            quantity: -row.quantity,
-          },
-          update: { quantity: { decrement: row.quantity } },
-        });
-        await tx.stockMovement.create({
-          data: {
-            companyId,
-            stockItemId: stock.id,
-            kind: 'CONSUMPTION',
-            quantity: -row.quantity,
-            unitCost: stock.averageCost,
-            origin,
-            quotationId,
-            date,
-            createdByName: by,
-          },
-        });
-        consumed++;
+        const directQuantity = direct.get(key)?.quantity ?? 0;
+        // O impressor já deu a baixa deste material no rolo, ou a tarefa o
+        // apontou: a previsão da produção não sai de novo
+        const productionQuantity = replaced.has(key)
+          ? 0
+          : Math.max(row.quantity - directQuantity, 0);
+        // A venda direta numa baixa à parte, marcada: o apontamento da
+        // tarefa estorna só a previsão da produção, nunca a venda direta
+        const parts = [
+          { quantity: directQuantity, replacesKey: DIRECT_SALE },
+          { quantity: productionQuantity, replacesKey: null },
+        ].filter((part) => part.quantity > 1e-9);
+        for (const part of parts) {
+          const stock = await tx.stockItem.upsert({
+            where: { companyId_key: { companyId, key } },
+            create: {
+              companyId,
+              key,
+              materialId: row.materialId,
+              variationId: row.variationId,
+              quantity: -part.quantity,
+            },
+            update: { quantity: { decrement: part.quantity } },
+          });
+          await tx.stockMovement.create({
+            data: {
+              companyId,
+              stockItemId: stock.id,
+              kind: 'CONSUMPTION',
+              quantity: -part.quantity,
+              unitCost: stock.averageCost,
+              origin,
+              quotationId,
+              replacesKey: part.replacesKey,
+              date,
+              createdByName: by,
+            },
+          });
+        }
+        if (parts.length) consumed++;
       }
     },
     { timeout: 20000 },
@@ -343,8 +355,9 @@ export async function reverseSaleConsumption(
   });
   if (reversed) return 0;
   const sale = await tx.stockMovement.findMany({
-    // Só a baixa da venda: a apontada na tarefa não é estornada
-    where: { ...where, kind: 'CONSUMPTION', taskId: null },
+    // Só a previsão da produção na baixa da venda: a apontada na tarefa e a
+    // venda direta (marcada) não são estornadas
+    where: { ...where, kind: 'CONSUMPTION', taskId: null, replacesKey: null },
     select: { quantity: true, unitCost: true },
   });
   const taken = -sale.reduce((sum, row) => sum + row.quantity, 0);

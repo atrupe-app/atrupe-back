@@ -1,4 +1,11 @@
-import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  ForbiddenException,
+  Get,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../../core/auth/guards/jwt.guard';
 import { PermissionsGuard } from '../../core/auth/abac/permissions.guard';
@@ -7,6 +14,7 @@ import { HasAnyPermission } from '../../core/auth/abac/has-any-permission.decora
 import { ValuesOnly } from '../../core/auth/abac/money-fields.decorator';
 import { FeatureGuard } from '../../core/plan/guards/feature.guard';
 import { RequiresFeature } from '../../core/plan/decorators/requires-feature.decorator';
+import { AbacService } from '../../core/auth/abac/abac.service';
 import { BreakEvenService } from './break-even.service';
 import { SalesReportFilterDto } from './dto/sales-report.dto';
 
@@ -19,11 +27,27 @@ import { SalesReportFilterDto } from './dto/sales-report.dto';
 @RequiresFeature('cost_base')
 @Controller('report/sales/break-even')
 export class BreakEvenController {
-  constructor(private readonly breakEven: BreakEvenService) {}
+  constructor(
+    private readonly breakEven: BreakEvenService,
+    private readonly abac: AbacService,
+  ) {}
 
   @Get()
   @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
-  ofCompany(@Query() filters: SalesReportFilterDto, @Req() req: Request) {
-    return this.breakEven.ofCompany((req as any).user?.companyId, filters);
+  async ofCompany(@Query() filters: SalesReportFilterDto, @Req() req: Request) {
+    const user = (req as any).user;
+    // O ponto é da empresa inteira e mostra o custo da Base de custos: o
+    // vendedor que só vê as próprias vendas, ou quem não vê a Base de
+    // custos, não o recebe
+    const allowed =
+      user?.isAdmin ||
+      ((await this.abac.canAccessOtherSellers(user)) &&
+        (await this.abac.hasPermission(user, 'view', 'cost:base')));
+    if (!allowed) {
+      throw new ForbiddenException(
+        'O ponto de equilíbrio é de quem vê as vendas de todos e a Base de custos',
+      );
+    }
+    return this.breakEven.ofCompany(user?.companyId, filters);
   }
 }

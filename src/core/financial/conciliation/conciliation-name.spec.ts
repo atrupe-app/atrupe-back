@@ -17,6 +17,9 @@ describe('o nome do extrato na conciliação', () => {
 
   it('texto sem palavra de verdade não vira memória', () => {
     expect(usefulMemoKey('PIX 123456')).toBeNull();
+    // Só as palavras do banco não dizem quem pagou
+    expect(usefulMemoKey('Pix - Recebido')).toBeNull();
+    expect(usefulMemoKey('TED Transferencia Recebida 0001')).toBeNull();
     expect(usefulMemoKey('TED 0001 MARIA SOUZA')).toBe('ted maria souza');
   });
 

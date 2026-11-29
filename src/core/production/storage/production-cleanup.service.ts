@@ -9,7 +9,10 @@ import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { PlanControlService } from '../../plan/plan-control.service';
-import { ProductionFilesService } from './production-files.service';
+import {
+  financialBytesOf,
+  ProductionFilesService,
+} from './production-files.service';
 import { ProductionStorageService } from './production-storage.service';
 import {
   CLEANUP_DEFAULT_PERCENT,
@@ -130,13 +133,20 @@ export class ProductionCleanupService {
   }
 
   private async plan(companyId: string, percent: number, db: Db) {
-    const [summary, candidates] = await Promise.all([
+    const [summary, candidates, financialBytes] = await Promise.all([
       this.files.summary(companyId, false),
       this.candidates(companyId, db),
+      financialBytesOf(db, companyId),
     ]);
+    // O percentual vale sobre os arquivos que a limpeza pode apagar: os do
+    // financeiro ficam de fora da conta, senão a O.S. perde mais do que o pedido
     return {
       summary,
-      pick: pickOldest(candidates, summary.usedBytes, percent),
+      pick: pickOldest(
+        candidates,
+        Math.max(summary.usedBytes - financialBytes, 0),
+        percent,
+      ),
     };
   }
 
@@ -349,7 +359,23 @@ export class ProductionCleanupService {
           continue;
         }
         const summary = await this.files.summary(row.companyId, false);
-        if (!autoCleanupDue(summary, row.threshold)) continue;
+        // Só os arquivos da O.S. disparam a automática: o espaço cheio pelo
+        // financeiro apagaria a arte das O.S. toda noite sem liberar o bastante
+        const financialBytes = await financialBytesOf(
+          this.prisma,
+          row.companyId,
+        );
+        if (
+          !autoCleanupDue(
+            {
+              ...summary,
+              usedBytes: Math.max(summary.usedBytes - financialBytes, 0),
+            },
+            row.threshold,
+          )
+        ) {
+          continue;
+        }
         await this.run(
           {
             companyId: row.companyId,

@@ -206,7 +206,7 @@ describe('ProductService.update: a estrutura do produto', () => {
   });
 
   // O tipo de vários produtos de uma vez (27/11/2026)
-  it('em lote: só os da empresa, e o terceirizado fica como está', async () => {
+  it('em lote: só os da empresa, e só entre Padrão e Gráfica (locação, offset e terceirizado ficam)', async () => {
     prisma.product.updateMany = jest.fn().mockResolvedValue({ count: 2 });
     const result = await service.bulkStructure('c-1', {
       productIds: ['pr-1', 'pr-2', 'pr-3'],
@@ -217,7 +217,7 @@ describe('ProductService.update: a estrutura do produto', () => {
       where: {
         id: { in: ['pr-1', 'pr-2', 'pr-3'] },
         companyId: 'c-1',
-        structure: { notIn: ['OUTSOURCED', 'SHEET'] },
+        structure: { in: ['STANDARD', 'SHEET'], not: 'SHEET' },
       },
       data: { structure: 'SHEET' },
     });

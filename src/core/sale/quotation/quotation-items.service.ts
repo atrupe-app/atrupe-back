@@ -1,4 +1,5 @@
-import { rentalItemData } from '../../rental/rental-item';
+import { assertPeriodFree, rentalItemData } from '../../rental/rental-item';
+
 import {
   Injectable,
   NotFoundException,
@@ -27,6 +28,13 @@ import {
 import { materialItemName } from './item-origin';
 import { QUOTATION_PRODUCT_SELECT } from './quotation.includes';
 import { transformQuotationItem } from './quotation.transformers';
+
+// Os status em que o orçamento segura o bem único da locação
+const RENTAL_HOLDING_STATUSES: string[] = [
+  'DONE',
+  'APPROVED',
+  'PENDING_PAYMENT',
+];
 
 /**
  * O valor do item: o desconto sobre o total e, por fora, o acréscimo
@@ -388,6 +396,10 @@ export class QuotationItemsService {
         variationId,
         data.rentalStart,
       );
+      // O orçamento que já segura o bem (concluído ou aprovado) não ganha o
+      // bem único num período já reservado: a conferência do concluir e do
+      // aprovar não roda de novo
+      await this.assertRentalPeriod(quotation, product, null, rental);
 
       // Usar o valor total calculado do frontend, ou calcular se não fornecido
       const totalValue =
@@ -490,6 +502,42 @@ export class QuotationItemsService {
   }
 
   /**
+   * O bem único num orçamento que já segura o bem (Aguardando, aprovado ou
+   * aguardando pagamento) confere o período antes de gravar (área 14). No
+   * Digitação, a conferência é a do concluir e do aprovar.
+   */
+  private async assertRentalPeriod(
+    quotation: { id: string; companyId: string; status: string },
+    product: {
+      id: string;
+      name: string;
+      structure: string;
+      rentalSingle: boolean;
+    },
+    itemId: string | null,
+    rental: { rentalStart: Date | null; rentalEnd: Date | null },
+  ) {
+    if (
+      product.structure !== 'RENTAL' ||
+      !product.rentalSingle ||
+      !rental.rentalStart ||
+      !rental.rentalEnd ||
+      !RENTAL_HOLDING_STATUSES.includes(quotation.status)
+    ) {
+      return;
+    }
+    await assertPeriodFree(this.prisma, {
+      companyId: quotation.companyId,
+      quotationId: quotation.id,
+      itemId,
+      productId: product.id,
+      productName: product.name,
+      start: rental.rentalStart,
+      end: rental.rentalEnd,
+    });
+  }
+
+  /**
    * Atualiza um produto dentro do orçamento
    */
   async updateProductInQuotation(productId: string, data: UpdateItemDto) {
@@ -557,6 +605,14 @@ export class QuotationItemsService {
                 : product.rentalStart,
             )
           : null;
+      if (rental && product.product) {
+        await this.assertRentalPeriod(
+          product.quotation,
+          product.product,
+          product.id,
+          rental,
+        );
+      }
 
       // A composição escolhida é refeita com a medida nova: a venda ainda
       // não aconteceu (AB-4 vale depois)

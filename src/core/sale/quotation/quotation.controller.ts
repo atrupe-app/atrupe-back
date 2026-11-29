@@ -1562,11 +1562,18 @@ export class QuotationController {
     { action: 'view', resource: 'sale:quotation' },
     { action: 'view', resource: 'sale:order' },
   )
+  @ObservePermissions(false)
   @ApiOperation({ summary: 'Por que o preço mudou desde a última venda' })
   async priceExplanation(@Param('itemId') itemId: string, @Req() req) {
     if (!isUUID(itemId, '4')) {
       throw new BadRequestException('Invalid id');
     }
+    // O custo de cada recurso é da Base de custos: a tela só mostra o link
+    // com ela, e a rota confere o mesmo
+    await this.planControlService.enforceFeature(
+      req.user.companyId,
+      'cost_base',
+    );
     const item = await this.prisma.quotationProduct.findFirst({
       where: { id: itemId, quotation: { companyId: req.user.companyId } },
       select: {
@@ -1582,6 +1589,8 @@ export class QuotationController {
     if (!item) throw new NotFoundException('Item não encontrado.');
     await this.validateOwnership(item.quotationId, req.user, 'view');
     if (!item.productId || !item.snapshot?.data) return { explanation: null };
+    // O vendedor que só vê as próprias vendas compara só com elas
+    const seller = await this.resolveSellerFilter(req.user, 'view');
     const previousOf = (clientId?: string | null) =>
       this.prisma.quotationProduct.findFirst({
         where: {
@@ -1592,7 +1601,10 @@ export class QuotationController {
           quotation: {
             companyId: req.user.companyId,
             status: 'APPROVED',
+            // Sem a data de aprovação, o nulo viria antes no "a última"
+            approvedAt: { not: null },
             ...(clientId ? { clientId } : {}),
+            ...(seller ? { sellerId: seller } : {}),
           },
         },
         orderBy: { quotation: { approvedAt: 'desc' } },
@@ -1609,10 +1621,10 @@ export class QuotationController {
           },
         },
       });
-    const previous =
-      (item.quotation.clientId
-        ? await previousOf(item.quotation.clientId)
-        : null) ?? (await previousOf());
+    const sameClient = item.quotation.clientId
+      ? await previousOf(item.quotation.clientId)
+      : null;
+    const previous = sameClient ?? (await previousOf());
     if (!previous?.snapshot?.data) return { explanation: null };
     const stagesOf = (data: unknown) =>
       ((data as { stages?: unknown[] } | null)?.stages ?? []) as never;
@@ -1620,7 +1632,9 @@ export class QuotationController {
       previous: {
         quotationNumber: previous.quotation.quotationNumber,
         approvedAt: previous.quotation.approvedAt,
-        client: previous.quotation.client?.name ?? null,
+        // O nome só do mesmo cliente: a venda de outro cliente não mostra
+        // quem comprou
+        client: sameClient ? (previous.quotation.client?.name ?? null) : null,
       },
       explanation: explainPrice(
         {
@@ -1646,11 +1660,17 @@ export class QuotationController {
     { action: 'view', resource: 'sale:order' },
     { action: 'view', resource: 'production:delivery_schedule' },
   )
+  @ObservePermissions(false)
   @ApiOperation({ summary: 'As peças a cortar de cada item da venda' })
   async cutPlan(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
       throw new BadRequestException('Invalid id');
     }
+    // O plano de corte sai da composição, que é do plano
+    await this.planControlService.enforceFeature(
+      req.user.companyId,
+      'product_composition',
+    );
     await this.validateOwnership(id, req.user, 'view');
     const items = await this.prisma.quotationProduct.findMany({
       where: { quotationId: id, snapshot: { isNot: null } },

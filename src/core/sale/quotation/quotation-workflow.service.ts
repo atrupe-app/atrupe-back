@@ -1,4 +1,4 @@
-import { assertRentalFree } from '../../rental/rental-item';
+import { assertRentalFree, lockRentalProducts } from '../../rental/rental-item';
 import {
   Injectable,
   NotFoundException,
@@ -832,6 +832,10 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         if (claimed.count === 0) {
           throw new ConflictException(ALREADY_APPROVED_MESSAGE);
         }
+        // Duas aprovações ao mesmo tempo com o mesmo bem único: a segunda
+        // espera a primeira e vê a reserva dela (área 14)
+        await lockRentalProducts(prisma, quotationId);
+        await assertRentalFree(prisma, quotationId);
 
         const quotation = await prisma.quotation.findUniqueOrThrow({
           where: { id: quotationId },
@@ -1986,13 +1990,19 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         : quotation.dueDate;
 
     try {
-      const updatedQuotation = await this.prisma.quotation.update({
-        where: { id: quotationId },
-        data: {
-          status: QuotationStatus.DONE,
-          finishedAt,
-          dueDate: newDueDate,
-        },
+      // Concluir reserva o bem único: com a trava, dois orçamentos com o
+      // mesmo bem não são concluídos juntos no mesmo período (área 14)
+      const updatedQuotation = await this.prisma.$transaction(async (tx) => {
+        await lockRentalProducts(tx, quotationId);
+        await assertRentalFree(tx, quotationId);
+        return tx.quotation.update({
+          where: { id: quotationId },
+          data: {
+            status: QuotationStatus.DONE,
+            finishedAt,
+            dueDate: newDueDate,
+          },
+        });
       });
 
       // History: register finish
@@ -2013,6 +2023,8 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
 
       return updatedQuotation;
     } catch (error) {
+      // A recusa da reserva (o bem já reservado) volta com a mensagem dela
+      if (error instanceof HttpException) throw error;
       this.logger.error('Error finishing quotation:', error.stack);
       throw new BadRequestException('Erro ao atualizar o status do orçamento.');
     }
@@ -2126,6 +2138,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         if (claimed.count === 0) {
           throw new ConflictException(ALREADY_PENDING_PAYMENT);
         }
+        // A venda aguardando pagamento também segura o bem único (área 14)
+        await lockRentalProducts(prisma, quotationId);
+        await assertRentalFree(prisma, quotationId);
         const quotation = await prisma.quotation.findUniqueOrThrow({
           where: { id: quotationId },
           include: APPROVAL_INCLUDE,

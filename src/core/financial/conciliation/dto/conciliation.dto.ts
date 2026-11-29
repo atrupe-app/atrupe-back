@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsInt,
   IsOptional,
   IsString,
@@ -33,6 +36,19 @@ export class ConciliationImportDto {
   @ApiProperty()
   @IsUUID()
   bankAccountId: string;
+}
+
+/**
+ * Confirmar as sugestões de uma vez (AC-3): só as linhas que a pessoa está
+ * vendo na tela, não as de outros períodos da conta.
+ */
+export class ConciliationConfirmAllDto extends ConciliationImportDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  lineIds: string[];
 }
 
 export class ConciliationMatchDto {

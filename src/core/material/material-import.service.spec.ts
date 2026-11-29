@@ -405,6 +405,7 @@ describe('o material parecido na lista importada (IA-2)', () => {
       },
       1,
       registry(),
+      true,
     );
     expect(row.status).toBe('NEW');
     expect(row.materialId).toBeNull();
@@ -424,6 +425,7 @@ describe('o material parecido na lista importada (IA-2)', () => {
       },
       1,
       registry(),
+      true,
     );
     expect(row.suggestion).toBeNull();
   });

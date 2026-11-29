@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { ProductionCleanupService } from './production-cleanup.service';
-import { ProductionFilesService } from './production-files.service';
+import {
+  financialBytesOf,
+  ProductionFilesService,
+} from './production-files.service';
 import { ProductionStorageService } from './production-storage.service';
 
 const TOP = 10;
@@ -84,7 +87,12 @@ export class CompanyStorageService {
 
     return {
       storage: summary,
-      byKind: { production, orders },
+      // Os arquivos do financeiro contam no espaço e a limpeza não os apaga
+      byKind: {
+        production,
+        orders,
+        financial: await financialBytesOf(this.prisma, companyId),
+      },
       // O que a limpeza pode apagar: as O.S. entregues (finalizadas)
       cleanableBytes: eligible.eligibleBytes,
       largest: top.map((row) => {
