@@ -28,6 +28,8 @@ export type ChargeLine = {
   id: string;
   name: string;
   unitKind: UnitKind;
+  /** A principal: a medida da composição (quantidade, largura, altura) é a dela */
+  main: boolean;
   /** O preço que a pessoa cobra, em centavos por unidade comercial */
   unitPrice: number | null;
   /** Quanto de unidade comercial a medida tem nesta cobrança */
@@ -98,6 +100,7 @@ export function chargeBreakdown(
         id: item.id,
         name: item.name,
         unitKind: kindOf(item),
+        main: item.id === items[0].id,
         unitPrice,
         amount: round(amount, 4),
         stages: own.length,
