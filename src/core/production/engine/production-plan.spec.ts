@@ -635,4 +635,37 @@ describe('PRO: o setor é o ícone (GP-49)', () => {
       ['s-router', 'Router'],
     ]);
   });
+  describe('o nome de tipo sem tipo cadastrado (ELITE, 29/11/2026)', () => {
+    const instalacao: PlanTaskType = {
+      id: 'tt-instalacao',
+      name: 'Serviço externo',
+      release: 'AFTER_BASE',
+      firstStepId: 'st-inst',
+    };
+    const ofManager = (stage: PlanStage) =>
+      stage.sectorId === 's-inst' ? instalacao : undefined;
+    const run = (taskType: string, sectorId: string) =>
+      planTasks(
+        [item([stage({ blockId: 'a', taskType, sectorId })])],
+        types,
+        fallback,
+        [],
+        undefined,
+        ofManager,
+      )[0];
+
+    it('vai para o tipo do gerenciador do setor da etapa', () => {
+      // A etapa que veio do LITE leva o nome do setor como tipo
+      expect(run('Instalação', 's-inst').taskTypeId).toBe('tt-instalacao');
+      expect(run('Instalação', 's-inst').currentStepId).toBe('st-inst');
+    });
+
+    it('o nome que tem tipo cadastrado continua valendo mais', () => {
+      expect(run('impressão', 's-inst').taskTypeId).toBe('tt-impressao');
+    });
+
+    it('sem gerenciador no setor, cai no padrão, como antes', () => {
+      expect(run('Instalação', 's-outro').taskTypeId).toBe('tt-producao');
+    });
+  });
 });

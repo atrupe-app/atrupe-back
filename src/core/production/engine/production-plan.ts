@@ -239,13 +239,14 @@ const consumptionOf = (lines: PlanLine[]) =>
  * O tipo da etapa: o ativo com o mesmo nome, sem diferenciar maiúsculas
  * (IP-23); sem ele, o padrão.
  */
+export const namedType = (stage: { taskType: string }, types: PlanTaskType[]) =>
+  types.find((type) => key(type.name) === key(stage.taskType || ''));
+
 export const typeFor = (
   stage: { taskType: string },
   types: PlanTaskType[],
   fallback: PlanTaskType,
-) =>
-  types.find((type) => key(type.name) === key(stage.taskType || '')) ??
-  fallback;
+) => namedType(stage, types) ?? fallback;
 
 /**
  * A parte vira as caixas de dentro dela (FL-10): cada uma é uma etapa no
@@ -295,6 +296,12 @@ export function planTasks(
    * setor); sem resposta, vale o tipo pelo nome
    */
   bySector?: (stage: PlanStage) => PlanTaskType | undefined,
+  /**
+   * ELITE (Maicol, 29/11/2026): a etapa cujo nome de tipo não tem tipo
+   * cadastrado (a que veio do LITE leva o nome do setor) vai para o tipo do
+   * gerenciador do setor dela, no lugar do padrão "Produção"
+   */
+  whenUnnamed?: (stage: PlanStage) => PlanTaskType | undefined,
 ): PlannedTask[] {
   const planned: PlannedTask[] = [];
   for (const item of items) {
@@ -322,7 +329,11 @@ export function planTasks(
 
     for (const stage of itemStages) {
       if (!kept.has(stage.blockId)) continue;
-      const type = bySector?.(stage) ?? typeFor(stage, types, fallback);
+      const type =
+        bySector?.(stage) ??
+        namedType(stage, types) ??
+        whenUnnamed?.(stage) ??
+        fallback;
       const quality = qualityOf(stage.lines, setups);
       const flow = [...new Set(stage.dependsOn.flatMap((id) => resolve(id)))];
       const base = stage.baseBlockId ? resolve(stage.baseBlockId) : [];

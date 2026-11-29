@@ -349,6 +349,10 @@ export class ProductionProjectService {
         : Promise.resolve(none),
       this.machineSetups(companyId),
     ]);
+    // ELITE: o nome sem tipo cadastrado vai para o gerenciador do setor
+    const ofManager = elite
+      ? await this.managerTypes(companyId, sectorIds)
+      : null;
     return planTasks(
       items,
       planTypes,
@@ -357,7 +361,62 @@ export class ProductionProjectService {
       bySector
         ? (stage) => (stage.sectorId ? bySector.get(stage.sectorId) : undefined)
         : undefined,
+      ofManager
+        ? (stage) =>
+            stage.sectorId ? ofManager.get(stage.sectorId) : undefined
+        : undefined,
     );
+  }
+
+  /**
+   * ELITE (Maicol, 29/11/2026): o tipo de tarefa do gerenciador de cada
+   * setor, para a etapa cujo nome de tipo não tem tipo cadastrado. É o tipo
+   * mais antigo que começa naquele gerenciador. Setor sem gerenciador ativo,
+   * ou gerenciador sem tipo, fica de fora: vale o padrão.
+   */
+  private async managerTypes(
+    companyId: string,
+    sectorIds: string[],
+  ): Promise<Map<string, PlanTaskType>> {
+    const result = new Map<string, PlanTaskType>();
+    if (!sectorIds.length) return result;
+    const managers = await this.prisma.productionManager.findMany({
+      where: { companyId, isActive: true, sectorId: { in: sectorIds } },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, sectorId: true },
+    });
+    if (!managers.length) return result;
+    const types = await this.prisma.productionTaskType.findMany({
+      where: {
+        companyId,
+        isActive: true,
+        NOT: { nameKey: { startsWith: SECTOR_TYPE_PREFIX } },
+        steps: { some: { managerId: { in: managers.map((row) => row.id) } } },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        release: true,
+        steps: {
+          select: { id: true, managerId: true },
+          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+          take: 1,
+        },
+      },
+    });
+    for (const manager of managers) {
+      if (result.has(manager.sectorId)) continue;
+      const type = types.find((row) => row.steps[0]?.managerId === manager.id);
+      if (!type) continue;
+      result.set(manager.sectorId, {
+        id: type.id,
+        name: type.name,
+        release: type.release,
+        firstStepId: type.steps[0].id,
+      });
+    }
+    return result;
   }
 
   private hasStageWithoutSector(stages: PlanItem['stages']): boolean {
