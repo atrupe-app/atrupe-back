@@ -668,6 +668,10 @@ describe('PayableService', () => {
           payable: {
             delete: jest.fn().mockResolvedValue(mockDeleteResult),
           },
+          financialFile: {
+            findMany: jest.fn().mockResolvedValue([]),
+            deleteMany: jest.fn(),
+          },
         };
         return callback(tx);
       });

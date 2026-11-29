@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   installmentListWhere,
@@ -12,6 +13,11 @@ import {
   pageInstallmentDays,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
+import { ProductionStorageService } from '../../production/storage/production-storage.service';
+import {
+  deleteEntryFilesInTx,
+  discardEntryFiles,
+} from '../files/entry-files-cleanup';
 import {
   CompensateDto,
   CreateReceivableDto,
@@ -92,6 +98,8 @@ export class ReceivableService {
     private readonly historyService: FinancialHistoryService,
     private readonly baseService: BaseTransactionService,
     private readonly moduleRef: ModuleRef,
+    // O armazenamento dos arquivos do lançamento (ARQ-1)
+    @Optional() private readonly fileStorage?: ProductionStorageService,
   ) {}
 
   /**
@@ -926,15 +934,20 @@ export class ReceivableService {
   }
 
   async remove(id: string) {
-    return await this.prisma.$transaction(async (tx) => {
+    // Os arquivos do lançamento saem com ele (ARQ-1)
+    let fileKeys: string[] = [];
+    const removed = await this.prisma.$transaction(async (tx) => {
       await tx.receivableInstallment.deleteMany({
         where: { receivableId: id },
       });
       await tx.receivableHistory.deleteMany({
         where: { receivableId: id },
       });
+      fileKeys = await deleteEntryFilesInTx(tx, 'RECEIVABLE', id);
       return await tx.receivable.delete({ where: { id } });
     });
+    await discardEntryFiles(this.prisma, this.fileStorage, fileKeys);
+    return removed;
   }
 
   async count(companyId?: string) {

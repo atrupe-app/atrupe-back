@@ -1,4 +1,5 @@
 import {
+  Optional,
   BadRequestException,
   Injectable,
   Logger,
@@ -21,6 +22,11 @@ import {
   pageInstallmentDays,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
+import { ProductionStorageService } from '../../production/storage/production-storage.service';
+import {
+  deleteEntryFilesInTx,
+  discardEntryFiles,
+} from '../files/entry-files-cleanup';
 import { PaymentStatus, Prisma, TransactionType } from '@prisma/client';
 import { PayableFilterDto } from './dto/payable-filter.dto';
 import { add, endOfDay } from 'date-fns';
@@ -46,6 +52,8 @@ export class PayableService {
     private readonly prisma: PrismaService,
     private readonly historyService: FinancialHistoryService,
     private readonly baseService: BaseTransactionService,
+    // O armazenamento dos arquivos do lançamento (ARQ-1)
+    @Optional() private readonly fileStorage?: ProductionStorageService,
   ) {}
 
   private getActualStatus(installment: InstallmentStatusCheck): string {
@@ -814,15 +822,20 @@ export class PayableService {
   }
 
   async remove(id: string) {
-    return await this.prisma.$transaction(async (tx) => {
+    // Os arquivos do lançamento saem com ele (ARQ-1)
+    let fileKeys: string[] = [];
+    const removed = await this.prisma.$transaction(async (tx) => {
       await tx.payableInstallment.deleteMany({
         where: { payableId: id },
       });
       await tx.payableHistory.deleteMany({
         where: { payableId: id },
       });
+      fileKeys = await deleteEntryFilesInTx(tx, 'PAYABLE', id);
       return await tx.payable.delete({ where: { id } });
     });
+    await discardEntryFiles(this.prisma, this.fileStorage, fileKeys);
+    return removed;
   }
 
   async count(companyId?: string) {
