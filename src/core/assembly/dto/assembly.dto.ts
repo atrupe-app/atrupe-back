@@ -158,6 +158,20 @@ export class UpdateBlockDto extends VariationRefDto {
   @IsUUID('all', { message: 'Processo não encontrado' })
   @ApiProperty({ required: false })
   processId?: string;
+
+  // A cobrança que paga a etapa; nulo é a etapa que não é cobrada
+  @IsOptional()
+  @IsUUID('all', { message: 'Cobrança não encontrada' })
+  @ApiProperty({ required: false, nullable: true })
+  chargeItemId?: string | null;
+}
+
+/** Adotar o sugerido de uma linha de cobrança; sem ela, a principal. */
+export class AdoptSuggestedPriceDto extends VariationRefDto {
+  @IsOptional()
+  @IsUUID('all', { message: 'Cobrança não encontrada' })
+  @ApiProperty({ required: false, nullable: true })
+  chargeItemId?: string | null;
 }
 
 export class NextStepQueryDto extends VariationRefDto {

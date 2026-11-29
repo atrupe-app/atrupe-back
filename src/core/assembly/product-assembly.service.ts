@@ -29,6 +29,7 @@ import {
   productPricing,
   rawAmountOf,
 } from './assembly-graph';
+import { chargeBreakdown } from './charge-breakdown';
 import { AssemblyResourceService } from './assembly-resource.service';
 import {
   ASSEMBLY_MONEY_FIELDS,
@@ -83,6 +84,7 @@ import {
   EngineVariation,
   Measure,
   SaleRules,
+  UnitKind,
 } from './engine/types';
 import { BASE_RULES, FINISHING_RULES, mergeRules, rulesOf } from './sale-rules';
 import {
@@ -96,6 +98,7 @@ export const VARIATION_NOT_FOUND = 'Variação não encontrada';
 export const BLOCK_NOT_FOUND = 'Etapa não encontrada';
 export const DRAFT_NOT_FOUND = 'Item montado não encontrado';
 const PROCESS_NOT_FOUND = 'Processo não encontrado';
+const CHARGE_NOT_FOUND = 'Cobrança não encontrada';
 const OWN_ASSEMBLY_REQUIRED =
   'Esta variação usa a composição padrão: crie a composição própria dela primeiro';
 const FIELD_FROM_PROCESS = 'Este campo vem do processo: altere-o no processo';
@@ -147,6 +150,8 @@ export const draftOwner = (draft: {
   items: [
     {
       id: draft.id,
+      name: draft.name,
+      position: 0,
       unitKind: 'UNITY',
       unitCost: null,
       width: draft.width,
@@ -455,7 +460,7 @@ export class ProductAssemblyService {
    * Adota o preço sugerido na medida padrão (CP-16, DC-14): no valor de venda
    * do cadastro, ou no preço da variação. O valor é do servidor, não do corpo.
    */
-  async adoptSuggestedPrice(ctx: Ctx) {
+  async adoptSuggestedPrice(ctx: Ctx, chargeItemId: string | null = null) {
     const product = await this.product(ctx);
     const variation = this.variationOf(product, ctx.variationId);
     const all = await this.prisma.productAssembly.findMany({
@@ -476,7 +481,42 @@ export class ProductAssemblyService {
       productPricing(product).measure,
     );
     if (!computed.cost) bad('Produto sem custo calculado');
-    const unitPrice = computed.suggestedUnitPrice;
+    let unitPrice = computed.suggestedUnitPrice;
+
+    // Com mais de uma cobrança, o sugerido é o das etapas de cada linha
+    // (C3; Maicol, 29/11/2026). A variação segue com o preço único dela
+    if (!variation && product.items.length > 1) {
+      const target = chargeItemId ?? product.items[0].id;
+      const item = product.items.find((row) => row.id === target);
+      if (!item) throw new NotFoundException(CHARGE_NOT_FOUND);
+      const charge = this.chargesOf(product, assembly, computed).charges.find(
+        (row) => row.id === item.id,
+      );
+      if (!charge?.stages || !charge.suggestedUnitPrice) {
+        bad(
+          `Nenhuma etapa com custo está ligada a ${item.name}: ligue as etapas que esta cobrança paga`,
+        );
+      }
+      unitPrice = charge!.suggestedUnitPrice!;
+      const kind = (item.unitKind ?? 'UNITY') as UnitKind;
+      const raw = unitPrice / COMMERCIAL_FACTOR[kind];
+      await this.prisma.productItem.update({
+        where: { id: item.id },
+        data: {
+          unitCost: raw,
+          salePrice: raw * rawAmountOf(kind, item),
+        },
+      });
+      return {
+        productId: product.id,
+        variationId: null,
+        chargeItemId: item.id,
+        unitPrice,
+      };
+    }
+    if (chargeItemId && chargeItemId !== product.items[0]?.id) {
+      throw new NotFoundException(CHARGE_NOT_FOUND);
+    }
 
     if (variation) {
       await this.prisma.productVariation.update({
@@ -747,6 +787,16 @@ export class ProductAssemblyService {
         block.baseBlockId && dependsOn.includes(block.baseBlockId)
           ? block.baseBlockId
           : (dependsOn[0] ?? null);
+    }
+
+    if (dto.chargeItemId !== undefined) {
+      if (dto.chargeItemId) {
+        const product = await this.product(ctx);
+        if (!product.items.some((item) => item.id === dto.chargeItemId)) {
+          throw new NotFoundException(CHARGE_NOT_FOUND);
+        }
+      }
+      data.chargeItemId = dto.chargeItemId ?? null;
     }
 
     if (dto.processId !== undefined) {
@@ -1905,6 +1955,29 @@ export class ProductAssemblyService {
     );
   }
 
+  /** O custo de cada cobrança, pelas etapas ligadas a ela. */
+  private chargesOf(
+    product: ProductRow,
+    assembly: AssemblyRow | null,
+    computed: ComputedAssembly,
+  ) {
+    const links = new Map(
+      assembly?.blocks.map((block) => [block.id, block.chargeItemId]),
+    );
+    const main = product.items[0];
+    return chargeBreakdown(
+      product.items,
+      computed.blocks.map((block) => ({
+        id: block.id,
+        cost: block.cost,
+        sale: block.sale,
+        chargeItemId: links.get(block.id) ?? null,
+      })),
+      // A principal segue a medida da composição
+      main ? { [main.id]: computed.saleAmount } : {},
+    );
+  }
+
   private assemblyView(
     product: ProductRow,
     assembly: AssemblyRow | null,
@@ -1936,6 +2009,8 @@ export class ProductAssemblyService {
         sector: block.sector,
         dependsOn: block.dependsOn,
         baseBlockId: block.baseBlockId,
+        // A cobrança que paga a etapa; nula na que não é cobrada
+        chargeItemId: row.chargeItemId ?? null,
         role: block.dependsOn.length ? 'FINISHING' : 'BASE',
         setupMinutes: block.setupMinutes,
         taskType:
@@ -2032,6 +2107,8 @@ export class ProductAssemblyService {
       activeTier: computed.activeTier,
       effectiveTiers: computed.effectiveTiers,
       tiersFromVariation: computed.tiersFromVariation,
+      // O custo e o sugerido de cada linha de cobrança (C1, C3, C6)
+      ...this.chargesOf(product, assembly, computed),
       warnings,
     };
   }

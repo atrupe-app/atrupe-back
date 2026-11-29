@@ -75,12 +75,14 @@ export const PRODUCT_SELECT = {
   technicalDescription: true,
   allowEditValues: true,
   allowEditDescription: true,
-  // O item principal, como o GET /product/:id ordena
+  // As linhas de cobrança. A primeira é a principal, como o GET
+  // /product/:id ordena: a medida e o preço padrão da composição vêm dela
   items: {
     orderBy: { name: 'asc' },
-    take: 1,
     select: {
       id: true,
+      name: true,
+      position: true,
       unitKind: true,
       unitCost: true,
       width: true,

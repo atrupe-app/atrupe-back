@@ -50,6 +50,7 @@ import {
   UpdateAssemblyDto,
   UpdateBlockDto,
   VariationRefDto,
+  AdoptSuggestedPriceDto,
 } from './dto/assembly.dto';
 import {
   BLOCK_NOT_FOUND,
@@ -172,7 +173,7 @@ export class ProductAssemblyController {
   async adoptSuggestedPrice(
     @Req() req,
     @Param('id', ProductId) id: string,
-    @Body() dto: VariationRefDto,
+    @Body() dto: AdoptSuggestedPriceDto,
   ) {
     // O preço é valor: só quem vê valores adota
     if (!(await canViewValues(req, this.abacService))) {
@@ -180,6 +181,7 @@ export class ProductAssemblyController {
     }
     return this.service.adoptSuggestedPrice(
       await this.ctx(req, id, dto.variationId, false),
+      dto.chargeItemId ?? null,
     );
   }
 
