@@ -201,8 +201,13 @@ export class PlanControlService {
     // produtos vira composição em montagem. Fica aqui porque é a fonte única
     // dos recursos: pega a troca de plano por qualquer caminho. No período
     // de teste não converte, para a conversão valer na assinatura. Não
-    // segura a resposta, e o erro não derruba a sessão
+    // segura a resposta, e o erro não derruba a sessão.
+    // A marca do PRO é `cost_base`, a mesma que abre a tela da composição:
+    // `product_composition` o LITE já tem (é o produto com mais de uma
+    // cobrança), e com ela a conversão rodava na entrada do LITE, antes de
+    // a empresa montar as etapas (Maicol, 30/11/2026)
     if (
+      features.cost_base &&
       features.product_composition &&
       plan.planType !== 'TRIAL' &&
       !company.flowsConvertedAt

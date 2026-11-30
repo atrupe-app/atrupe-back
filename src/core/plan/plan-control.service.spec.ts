@@ -2,6 +2,11 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { applyBusinessLines, PlanControlService } from './plan-control.service';
 import { PrismaService } from 'nestjs-prisma';
+import { convertCompanyFlows } from '../assembly/flow-conversion';
+
+jest.mock('../assembly/flow-conversion', () => ({
+  convertCompanyFlows: jest.fn().mockResolvedValue({ converted: 0 }),
+}));
 
 describe('PlanControlService', () => {
   let service: PlanControlService;
@@ -176,6 +181,34 @@ describe('PlanControlService', () => {
       expect(result.features.nfse).toBe(true);
       expect(result.features.nfce).toBe(true);
       expect(result.features.payroll).toBeUndefined(); // inactive
+    });
+
+    // A conversão das etapas em composição é da entrada no PRO (Maicol,
+    // 30/11/2026): o LITE já tem `product_composition`, e é nele que a
+    // empresa monta as etapas que a conversão leva
+    it('no LITE não converte os fluxos em composição', async () => {
+      mockCompanyWithPlan({
+        planType: 'LITE',
+        features: [{ key: 'product_composition' }],
+      });
+
+      await service.getCompanyPlanInfo('company-1');
+
+      expect(convertCompanyFlows).not.toHaveBeenCalled();
+    });
+
+    it('no PRO converte os fluxos em composição', async () => {
+      mockCompanyWithPlan({
+        planType: 'PRO',
+        features: [{ key: 'product_composition' }, { key: 'cost_base' }],
+      });
+
+      await service.getCompanyPlanInfo('company-1');
+
+      expect(convertCompanyFlows).toHaveBeenCalledWith(
+        expect.anything(),
+        'company-1',
+      );
     });
 
     it('should add additionalUsers to max_users limit', async () => {
