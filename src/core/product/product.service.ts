@@ -451,9 +451,12 @@ export class ProductService {
           ...(updateProductDto.status !== undefined && {
             status: updateProductDto.status,
           }),
+          // Descritivo apagado na tela chega como '' e precisa gravar null:
+          // com `|| undefined` o Prisma não mexia e o texto antigo voltava.
           ...(updateProductDto.technicalDescription !== undefined && {
-            technicalDescription:
-              updateProductDto.technicalDescription || undefined,
+            technicalDescription: updateProductDto.technicalDescription?.trim()
+              ? updateProductDto.technicalDescription
+              : null,
           }),
           ...(updateProductDto.allowEditDescription !== undefined && {
             allowEditDescription: updateProductDto.allowEditDescription,

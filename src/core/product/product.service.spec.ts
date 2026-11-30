@@ -54,6 +54,32 @@ describe('ProductService.update', () => {
     expect(dadosGravados().productionStages).toEqual([]);
   });
 
+  it('descritivo técnico apagado na tela grava null', async () => {
+    for (const vazio of ['', '   ', null]) {
+      prisma.product.update.mockClear();
+
+      await service.update('produto-1', { technicalDescription: vazio });
+
+      expect(dadosGravados().technicalDescription).toBeNull();
+    }
+  });
+
+  it('descritivo técnico preenchido grava como foi digitado', async () => {
+    await service.update('produto-1', {
+      technicalDescription: 'Couché 300g\nVerniz total',
+    });
+
+    expect(dadosGravados().technicalDescription).toBe(
+      'Couché 300g\nVerniz total',
+    );
+  });
+
+  it('corpo sem descritivo não mexe nele', async () => {
+    await service.update('produto-1', { name: 'Placa PS2mm' });
+
+    expect(dadosGravados()).not.toHaveProperty('technicalDescription');
+  });
+
   it('com itens no corpo, remove só os que ficaram de fora', async () => {
     await service.update('produto-1', {
       items: [{ id: 'item-1', name: 'Placa', unitKind: 'AREA' }],
