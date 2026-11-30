@@ -92,6 +92,15 @@ Nos comandos abaixo, `<acesso>` é esse comando `ssh` inteiro, com o `ubuntu@52.
    quando estiver bom.
 9. **Painel.** **Abrir painel** leva o superadmin ao Chatwoot já logado. A equipe do painel são os
    superadmins ativos; quem deixa de ser sai do painel na conferência diária (04:20).
+10. **Celular.** Em **Super Admin › Atendimento**, no bloco "Atendimento no celular", cada pessoa cria a
+    senha dela para o app **Chatwoot** (Play Store e App Store). No app: o endereço da instalação
+    (`https://atendimento.atrupe.com.br`), o e-mail dela e essa senha; a opção "Login via SSO" do app não
+    serve (é da edição paga). Ao criar a senha, o Atrupe liga os avisos no celular dela: a conversa que o
+    robô passou para a equipe, a conversa atribuída, a mensagem nova nas conversas dela e a menção. A
+    conversa que ainda está com o robô fica pendente e não avisa. O aviso sai do Chatwoot para o app pelo
+    servidor de avisos do fornecedor (`hub.2.chatwoot.com`, por https): o servidor do atendimento precisa
+    alcançá-lo, e `ENABLE_PUSH_RELAY_SERVER` não pode estar `false` no `chatwoot.env` (sem a linha, vale
+    ligado; `DISABLE_TELEMETRY` não desliga os avisos).
 
 ## Atualizar (kit, tema ou estes arquivos)
 

@@ -1695,6 +1695,154 @@ describe('AtendimentoService', () => {
       staff: {},
     });
   });
+  describe('atendimento no celular', () => {
+    const SENHA = 'Atende#2026';
+    const withChatwoot = (
+      options: {
+        store?: any;
+        updateUser?: () => Promise<unknown>;
+        settings?: unknown;
+        put?: () => Promise<unknown>;
+      } = {},
+    ) => {
+      const made = makeService({ store: options.store });
+      const platform = {
+        user: jest.fn(async () => ({ access_token: 'tok-da-pessoa' })),
+        updateUser: jest.fn(options.updateUser ?? (async () => ({}))),
+      };
+      const request = {
+        chatwootAuth: (token: string) => ({ api_access_token: token }),
+        requestJson: jest.fn(async (_url: string, init?: any) =>
+          init?.method === 'PUT'
+            ? options.put
+              ? options.put()
+              : {}
+            : (options.settings ?? {
+                selected_email_flags: ['email_conversation_assignment'],
+                selected_push_flags: ['push_conversation_assignment'],
+              }),
+        ),
+      };
+      (made.kit as any).chatwoot = {
+        chatwootPlatform: jest.fn(() => platform),
+      };
+      (made.kit as any).request = request;
+      return { ...made, platform, request };
+    };
+
+    it('a tela recebe o endereço da instalação e o e-mail da pessoa', async () => {
+      const { service } = withChatwoot();
+      expect(await service.mobileAccess(superadmin)).toEqual({
+        status: 200,
+        body: {
+          endereco: 'https://atendimento.atrupe.com.br',
+          email: 'admin@atrupe.com.br',
+        },
+      });
+    });
+
+    it('grava a senha no usuário da pessoa e liga os avisos, mantendo os que ela já tinha', async () => {
+      const { service, kit, platform, request, data } = withChatwoot();
+      const answer = await service.saveMobileAccess(superadmin, SENHA);
+      expect(answer).toEqual({
+        status: 200,
+        body: {
+          ok: true,
+          avisos: true,
+          endereco: 'https://atendimento.atrupe.com.br',
+          email: 'admin@atrupe.com.br',
+        },
+      });
+      // Quem ainda não tinha aberto o painel entra na equipe aqui
+      expect(kit.provision.ensureStaffUser).toHaveBeenCalled();
+      expect(data.state.staff).toEqual({ 'u-admin': 42 });
+      expect(platform.updateUser).toHaveBeenCalledWith(42, {
+        password: SENHA,
+      });
+      const [url, init] = request.requestJson.mock.calls[1];
+      expect(url).toBe(
+        'http://chatwoot-rails:3000/api/v1/accounts/7/notification_settings',
+      );
+      expect(init.headers).toEqual({ api_access_token: 'tok-da-pessoa' });
+      expect(init.body.notification_settings).toEqual({
+        selected_email_flags: ['email_conversation_assignment'],
+        selected_push_flags: [
+          'push_conversation_assignment',
+          'push_conversation_creation',
+          'push_assigned_conversation_new_message',
+          'push_conversation_mention',
+          'push_participating_conversation_new_message',
+        ],
+      });
+    });
+
+    it('a senha fraca é recusada antes de chamar o Chatwoot', async () => {
+      const { service, kit, platform } = withChatwoot();
+      for (const senha of [
+        undefined,
+        'Ab#1',
+        'semmaiuscula#1',
+        'SEMMINUSCULA#1',
+        'SemNumero#',
+        'SemSimbolo1',
+      ]) {
+        const answer = await service.saveMobileAccess(superadmin, senha);
+        expect(answer.status).toBe(422);
+        expect((answer.body as any).code).toBe('mobile_password_invalid');
+      }
+      expect(kit.provision.ensureStaffUser).not.toHaveBeenCalled();
+      expect(platform.updateUser).not.toHaveBeenCalled();
+    });
+
+    it('a senha que o Chatwoot recusa volta com a frase, sem ligar os avisos', async () => {
+      const { service, request } = withChatwoot({
+        updateUser: async () => {
+          throw Object.assign(new Error('chatwoot: resposta 422'), {
+            status: 422,
+          });
+        },
+      });
+      const answer = await service.saveMobileAccess(superadmin, SENHA);
+      expect(answer.status).toBe(422);
+      expect((answer.body as any).code).toBe('mobile_password_refused');
+      expect(request.requestJson).not.toHaveBeenCalled();
+    });
+
+    it('o Chatwoot fora do ar ao gravar a senha é erro, não senha criada', async () => {
+      const { service } = withChatwoot({
+        updateUser: async () => {
+          throw Object.assign(new Error('chatwoot: sem resposta'), {
+            code: 'timeout',
+          });
+        },
+      });
+      await expect(service.saveMobileAccess(superadmin, SENHA)).rejects.toThrow(
+        'sem resposta',
+      );
+    });
+
+    it('a senha vale mesmo se os avisos não forem gravados, e a tela fica sabendo', async () => {
+      const { service } = withChatwoot({
+        put: async () => {
+          throw new Error('chatwoot: resposta 500');
+        },
+      });
+      const answer = await service.saveMobileAccess(superadmin, SENHA);
+      expect(answer.status).toBe(200);
+      expect((answer.body as any).avisos).toBe(false);
+    });
+
+    it('quem não é da equipe não cria senha, e sem sessão é 401', async () => {
+      const { service, platform } = withChatwoot();
+      expect((await service.saveMobileAccess(outsider, SENHA)).status).toBe(
+        403,
+      );
+      expect((await service.mobileAccess(outsider)).status).toBe(403);
+      expect((await service.saveMobileAccess(null, SENHA)).status).toBe(401);
+      expect(platform.updateUser).not.toHaveBeenCalled();
+    });
+  });
+
   describe('token de verificação da caixa oficial', () => {
     const official = { id: 2, route: 'oficial', phone: '+5547992621081' };
     const state = { account_id: 7, service_token: 'svc', inboxes: [official] };

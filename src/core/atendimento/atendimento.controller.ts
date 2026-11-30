@@ -104,6 +104,32 @@ export class AtendimentoController {
     );
   }
 
+  @Get('celular')
+  @ApiOperation({
+    summary:
+      'O endereço e o e-mail que a pessoa usa no app do Chatwoot no celular',
+  })
+  async mobileAccess(@Req() req, @Res() res: Response) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.mobileAccess(await this.person(req)),
+    );
+  }
+
+  @Post('celular')
+  @ApiOperation({
+    summary:
+      'Cria a senha da pessoa para o app do Chatwoot e liga os avisos no celular',
+  })
+  async saveMobileAccess(
+    @Req() req,
+    @Res() res: Response,
+    @Body() body: { senha?: string },
+  ) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.saveMobileAccess(await this.person(req), body?.senha),
+    );
+  }
+
   @Get('config')
   @ApiOperation({ summary: 'O contexto do robô (camada da plataforma)' })
   async readConfig(
