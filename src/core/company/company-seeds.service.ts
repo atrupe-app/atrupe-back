@@ -734,7 +734,10 @@ export class CompanySeedsService {
           'Este é um cliente de exemplo criado automaticamente para demonstração.',
         companyId: companyId,
         minValue: 0,
-        maxValue: 1000,
+        // O limite padrão de pessoa física da conta nova (R$ 2.000,00). Era
+        // 1000, que são R$ 10,00: do LITE em diante o limite vale, e a
+        // primeira venda para o cliente de exemplo já era barrada
+        maxValue: 200000,
         blockClient: false,
         status: 'ACTIVE',
       },
