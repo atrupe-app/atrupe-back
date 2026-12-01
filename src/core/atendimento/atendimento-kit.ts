@@ -23,6 +23,48 @@ const nativeImport = new Function('specifier', 'return import(specifier)') as <
   specifier: string,
 ) => Promise<T>;
 
+/**
+ * O cliente do Chatwoot que a base usa (`server/chatwoot.mjs`), só com o que
+ * este projeto chama direto: ler e alterar a caixa, e ler e alterar a pessoa
+ * pela API de plataforma. A base não traz tipos para este arquivo.
+ */
+export type ChatwootClients = {
+  chatwootPlatform(options: { url: string; token: string }): {
+    user(id: number): Promise<{ access_token?: string | null } | null>;
+    updateUser(id: number, fields: Record<string, unknown>): Promise<unknown>;
+  };
+  chatwootAccount(options: { url: string; token: string; accountId: number }): {
+    inbox(id: number): Promise<ChatwootInbox | null>;
+    updateInbox(
+      id: number,
+      fields: Record<string, unknown>,
+    ): Promise<ChatwootInbox | null>;
+  };
+};
+
+export type ChatwootInbox = {
+  callback_webhook_url?: string | null;
+  provider_config?: Record<string, unknown> | null;
+};
+
+/**
+ * A chamada JSON da base (`server/request.mjs`), para o que o Chatwoot só
+ * aceita com o token da própria pessoa, como as preferências de aviso. O erro
+ * vem com `status` e `code`, como nos clientes da base.
+ */
+export type ChatwootRequest = {
+  requestJson(
+    url: string,
+    options?: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+      service?: string;
+    },
+  ): Promise<any>;
+  chatwootAuth(token: string): Record<string, string>;
+};
+
 export type AtendimentoKit = {
   settings: typeof Settings;
   report: typeof Report;
@@ -30,6 +72,8 @@ export type AtendimentoKit = {
   provision: typeof Provision;
   health: typeof Health;
   phone: typeof Phone;
+  chatwoot: ChatwootClients;
+  request: ChatwootRequest;
 };
 
 export interface AtendimentoEscolhas {
@@ -78,15 +122,30 @@ export function loadAtendimentoKit(): Promise<AtendimentoKit> {
       load<typeof Provision>('server/provision.mjs'),
       load<typeof Health>('server/health.mjs'),
       load<typeof Phone>('shared/phone.mjs'),
+      load<ChatwootClients>('server/chatwoot.mjs'),
+      load<ChatwootRequest>('server/request.mjs'),
     ])
-      .then(([settings, report, contract, provision, health, phone]) => ({
-        settings,
-        report,
-        contract,
-        provision,
-        health,
-        phone,
-      }))
+      .then(
+        ([
+          settings,
+          report,
+          contract,
+          provision,
+          health,
+          phone,
+          chatwoot,
+          request,
+        ]) => ({
+          settings,
+          report,
+          contract,
+          provision,
+          health,
+          phone,
+          chatwoot,
+          request,
+        }),
+      )
       .catch((error) => {
         loaded = null;
         throw error;

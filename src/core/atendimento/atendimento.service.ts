@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import {
   AtendimentoEscolhas,
   AtendimentoKit,
@@ -85,6 +85,43 @@ const env = {
   openwaPublicUrl: () => required('OPENWA_PUBLIC_URL'),
   openwaApiKey: () => required('OPENWA_API_KEY'),
 };
+
+/**
+ * Os avisos que o sistema liga no celular de quem cria a senha do app: a
+ * conversa que o robô passou para a equipe (para o Chatwoot, "conversa
+ * criada": a que está com o robô fica pendente e não avisa), a conversa
+ * atribuída à pessoa, a mensagem nova nas conversas dela e nas que ela
+ * acompanha, e a menção. A pessoa nasce no Chatwoot só com o aviso de
+ * conversa atribuída.
+ */
+export const AVISOS_NO_CELULAR = [
+  'push_conversation_creation',
+  'push_conversation_assignment',
+  'push_assigned_conversation_new_message',
+  'push_conversation_mention',
+  'push_participating_conversation_new_message',
+];
+
+/**
+ * A senha do app segue a regra do Chatwoot (devise, 6 a 128, com maiúscula,
+ * minúscula, número e símbolo), com o mínimo de 8 do Atrupe. Devolve a frase
+ * do que falta, ou nulo.
+ */
+export function problemaDaSenhaDoApp(senha: unknown): string | null {
+  if (typeof senha !== 'string' || senha.length < 8) {
+    return 'A senha precisa de pelo menos 8 caracteres.';
+  }
+  if (senha.length > 128) return 'A senha aceita até 128 caracteres.';
+  if (
+    !/[a-z]/.test(senha) ||
+    !/[A-Z]/.test(senha) ||
+    !/\d/.test(senha) ||
+    !/[^A-Za-z0-9\s]/.test(senha)
+  ) {
+    return 'A senha precisa de letra maiúscula, letra minúscula, número e símbolo (como ! @ # ou %).';
+  }
+  return null;
+}
 
 /** O atendimento está ligado neste ambiente (as variáveis do Chatwoot existem). */
 export function atendimentoConfigurado(): boolean {
@@ -293,8 +330,15 @@ export class AtendimentoService {
     return next;
   }
 
-  /** O link de entrada no painel, já logado (5 minutos, uso único). */
-  async enterPanel(person: AtendimentoPerson | null): Promise<Answer> {
+  /**
+   * Quem pode entrar no painel; para os outros, a resposta de recusa. Quem
+   * perdeu o acesso e ainda estava na equipe sai do Chatwoot aqui; se o
+   * Chatwoot não responder, a conferência diária tira depois.
+   */
+  private async panelRefusal(
+    kit: AtendimentoKit,
+    person: AtendimentoPerson | null,
+  ): Promise<Answer | null> {
     if (!person) {
       return {
         status: 401,
@@ -304,20 +348,23 @@ export class AtendimentoService {
         },
       };
     }
+    if (kit.settings.canEnterPanel('plataforma', person)) return null;
+    await this.removeFromPanel(person.key).catch(() => false);
+    return {
+      status: 403,
+      body: {
+        code: 'not_support_staff',
+        message:
+          'O atendimento é só para quem faz parte da equipe de atendimento.',
+      },
+    };
+  }
+
+  /** O link de entrada no painel, já logado (5 minutos, uso único). */
+  async enterPanel(person: AtendimentoPerson | null): Promise<Answer> {
     const kit = await this.kit();
-    if (!kit.settings.canEnterPanel('plataforma', person)) {
-      // Quem perdeu o acesso e ainda estava na equipe sai do Chatwoot aqui;
-      // se o Chatwoot não responder, a conferência diária tira depois.
-      await this.removeFromPanel(person.key).catch(() => false);
-      return {
-        status: 403,
-        body: {
-          code: 'not_support_staff',
-          message:
-            'O atendimento é só para quem faz parte da equipe de atendimento.',
-        },
-      };
-    }
+    const refusal = await this.panelRefusal(kit, person);
+    if (refusal) return refusal;
     const state = await this.ensureAccount();
     // A base grava as preferências do painel lateral a cada entrada e, só na
     // primeira, a lista de conversas em "Todas": o Chatwoot abre em "Abertas",
@@ -335,6 +382,116 @@ export class AtendimentoService {
       userId,
     });
     return { status: 200, body: { url } };
+  }
+
+  /**
+   * O que a pessoa digita no app do Chatwoot no celular: o endereço da
+   * instalação e o e-mail dela. A senha ela cria em saveMobileAccess.
+   */
+  async mobileAccess(person: AtendimentoPerson | null): Promise<Answer> {
+    const kit = await this.kit();
+    const refusal = await this.panelRefusal(kit, person);
+    if (refusal) return refusal;
+    return {
+      status: 200,
+      body: { endereco: env.chatwootPublicUrl(), email: person.email },
+    };
+  }
+
+  /**
+   * O atendimento no celular (Maicol, 30/11/2026). O app do Chatwoot entra
+   * com e-mail e senha, e a pessoa da equipe nasce no painel com uma senha
+   * que ninguém conhece, porque a entrada é pelo login único. Aqui ela
+   * escolhe a senha do app, e o sistema liga os avisos no celular dela
+   * (AVISOS_NO_CELULAR), sem tirar os que ela já tinha ligado. A entrada pelo
+   * Atrupe continua igual. A senha vai direto ao Chatwoot: não é gravada nem
+   * registrada aqui.
+   */
+  async saveMobileAccess(
+    person: AtendimentoPerson | null,
+    senha: unknown,
+  ): Promise<Answer> {
+    const kit = await this.kit();
+    const refusal = await this.panelRefusal(kit, person);
+    if (refusal) return refusal;
+    const problema = problemaDaSenhaDoApp(senha);
+    if (problema) {
+      return {
+        status: 422,
+        body: { code: 'mobile_password_invalid', message: problema },
+      };
+    }
+    const state = await this.ensureAccount();
+    const { state: next, userId } = await kit.provision.ensureStaffUser({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      state,
+      person: { key: person.key, email: person.email, name: person.name },
+    });
+    await this.store.saveState(PLATFORM_TENANT, next);
+    const platform = kit.chatwoot.chatwootPlatform({
+      url: env.chatwootUrl(),
+      token: env.platformToken(),
+    });
+    try {
+      await platform.updateUser(userId, { password: senha });
+    } catch (error) {
+      if ((error as { status?: number })?.status !== 422) throw error;
+      return {
+        status: 422,
+        body: {
+          code: 'mobile_password_refused',
+          message:
+            'O painel de atendimento não aceitou esta senha. Use letra maiúscula, letra minúscula, número e símbolo.',
+        },
+      };
+    }
+    // A senha já vale. Os avisos são gravados com o token da própria pessoa;
+    // se falharem, ela liga no app, em Configurações › Notificações.
+    let avisos = true;
+    try {
+      const token = (await platform.user(userId))?.access_token;
+      if (!token) throw new Error('o Chatwoot não devolveu o token da pessoa');
+      const url = `${env.chatwootUrl().replace(/\/+$/, '')}/api/v1/accounts/${Number(next.account_id)}/notification_settings`;
+      const headers = kit.request.chatwootAuth(token);
+      const current = await kit.request.requestJson(url, {
+        headers,
+        service: 'chatwoot',
+      });
+      const flags = (value: unknown): string[] =>
+        Array.isArray(value) ? value.map(String) : [];
+      await kit.request.requestJson(url, {
+        method: 'PUT',
+        headers,
+        service: 'chatwoot',
+        body: {
+          notification_settings: {
+            selected_email_flags: flags(current?.selected_email_flags),
+            selected_push_flags: [
+              ...new Set([
+                ...flags(current?.selected_push_flags),
+                ...AVISOS_NO_CELULAR,
+              ]),
+            ],
+          },
+        },
+      });
+    } catch (error) {
+      avisos = false;
+      this.logger.warn(
+        `Atendimento: avisos no celular não ligados para ${person.key}: ${(error as Error).message}`,
+      );
+    }
+    this.logger.log(`Senha do app do atendimento criada por ${person.key}.`);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        avisos,
+        endereco: env.chatwootPublicUrl(),
+        email: person.email,
+      },
+    };
   }
 
   /**
@@ -818,6 +975,9 @@ export class AtendimentoService {
           qrCode: null,
           level: current.level,
           findings: current.findings,
+          // O retorno a cadastrar no app da Meta, sempre à mão (antes só
+          // aparecia uma vez, logo depois de conectar)
+          metaWebhook: await this.metaWebhookOf(kit, state, inbox.id),
         });
       } else {
         const status = await kit.provision.whatsappStatus({
@@ -838,6 +998,8 @@ export class AtendimentoService {
     const latest = { ...channels[channels.length - 1] };
     delete latest.inbox_id;
     delete latest.phone;
+    // O retorno da Meta é de cada caixa: fica só no bloco dela
+    delete latest.metaWebhook;
     return {
       status: 200,
       body: { ...latest, channels, cliente: contact.cliente },
@@ -929,6 +1091,114 @@ export class AtendimentoService {
     await this.store.saveCustomerContact({ inbox_id: id });
     this.contactCache = null;
     return { status: 200, body: { ok: true } };
+  }
+
+  /** A caixa do número oficial, pela conta de serviço do atendimento. */
+  private officialAccount(kit: AtendimentoKit, state: SupportState) {
+    if (!state.account_id || !state.service_token) return null;
+    return kit.chatwoot.chatwootAccount({
+      url: env.chatwootUrl(),
+      token: state.service_token,
+      accountId: state.account_id,
+    });
+  }
+
+  /**
+   * A URL de retorno e o token de verificação da caixa oficial. Sem resposta
+   * do Chatwoot, nulo: a tela do número continua abrindo.
+   */
+  private async metaWebhookOf(
+    kit: AtendimentoKit,
+    state: SupportState,
+    inboxId: number,
+  ) {
+    try {
+      const inbox = await this.officialAccount(kit, state)?.inbox(inboxId);
+      if (!inbox) return null;
+      const token = inbox.provider_config?.webhook_verify_token;
+      return {
+        callbackUrl: inbox.callback_webhook_url ?? null,
+        verifyToken: typeof token === 'string' && token ? token : null,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Atendimento: retorno da Meta não lido (caixa ${inboxId}): ${(error as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Gera um token de verificação novo para a caixa oficial (Maicol,
+   * 29/11/2026). O resto da configuração da caixa é lido antes e gravado
+   * igual. O token só é conferido quando o retorno é cadastrado no app da
+   * Meta: o cadastro que já existe continua valendo.
+   */
+  async renewVerifyToken(
+    person: AtendimentoPerson | null,
+    inboxId: unknown,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode gerar o token.');
+    }
+    const kit = await this.kit();
+    const id = Number(inboxId);
+    const state = (await this.store.loadState(PLATFORM_TENANT)) ?? {};
+    const official = kit.health
+      .currentInboxes(state)
+      .some((inbox) => inbox.id === id && inbox.route === 'oficial');
+    const account = official ? this.officialAccount(kit, state) : null;
+    if (!account) {
+      return {
+        status: 409,
+        body: {
+          code: 'inbox_not_connected',
+          message:
+            'Este número não está mais ligado ao atendimento. Atualize a tela.',
+        },
+      };
+    }
+    const unavailable: Answer = {
+      status: 502,
+      body: {
+        code: 'verify_token_not_saved',
+        message:
+          'O painel de atendimento não gravou o token novo. O anterior continua valendo. Tente de novo.',
+      },
+    };
+    try {
+      const current = await account.inbox(id);
+      if (!current?.provider_config) return unavailable;
+      const verifyToken = randomBytes(16).toString('hex');
+      const updated = await account.updateInbox(id, {
+        channel: {
+          provider_config: {
+            ...current.provider_config,
+            webhook_verify_token: verifyToken,
+          },
+        },
+      });
+      const saved = updated?.provider_config?.webhook_verify_token;
+      // Só mostra como novo o token que o Chatwoot confirmou ter gravado
+      if (saved !== verifyToken) return unavailable;
+      return {
+        status: 200,
+        body: {
+          metaWebhook: {
+            callbackUrl:
+              updated?.callback_webhook_url ??
+              current.callback_webhook_url ??
+              null,
+            verifyToken,
+          },
+        },
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Atendimento: token de verificação não gravado (caixa ${id}): ${(error as Error).message}`,
+      );
+      return unavailable;
+    }
   }
 
   /** Guarda o número que a conferência viu em cada caixa (o do WhatsApp Web só vem dela). */

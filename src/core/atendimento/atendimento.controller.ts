@@ -104,6 +104,32 @@ export class AtendimentoController {
     );
   }
 
+  @Get('celular')
+  @ApiOperation({
+    summary:
+      'O endereço e o e-mail que a pessoa usa no app do Chatwoot no celular',
+  })
+  async mobileAccess(@Req() req, @Res() res: Response) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.mobileAccess(await this.person(req)),
+    );
+  }
+
+  @Post('celular')
+  @ApiOperation({
+    summary:
+      'Cria a senha da pessoa para o app do Chatwoot e liga os avisos no celular',
+  })
+  async saveMobileAccess(
+    @Req() req,
+    @Res() res: Response,
+    @Body() body: { senha?: string },
+  ) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.saveMobileAccess(await this.person(req), body?.senha),
+    );
+  }
+
   @Get('config')
   @ApiOperation({ summary: 'O contexto do robô (camada da plataforma)' })
   async readConfig(
@@ -247,7 +273,7 @@ export class AtendimentoController {
   @Post('whatsapp')
   @ApiOperation({
     summary:
-      'Conecta o número (API oficial ou OpenWA); com acao "reconectar" retoma a sessão que a caixa já tem, com acao "deixar" tira uma das duas rotas e com acao "cliente" (inbox_id) escolhe o número que os clientes chamam',
+      'Conecta o número (API oficial ou OpenWA); com acao "reconectar" retoma a sessão que a caixa já tem, com acao "deixar" tira uma das duas rotas, com acao "cliente" (inbox_id) escolhe o número que os clientes chamam e com acao "novo_token" (inbox_id) gera outro token de verificação para a caixa oficial',
   })
   async connect(
     @Req() req,
@@ -264,6 +290,9 @@ export class AtendimentoController {
       }
       if (body?.acao === 'cliente') {
         return this.atendimento.chooseCustomerChannel(person, body.inbox_id);
+      }
+      if (body?.acao === 'novo_token') {
+        return this.atendimento.renewVerifyToken(person, body.inbox_id);
       }
       return this.atendimento.connectWhatsapp(person, body);
     });
