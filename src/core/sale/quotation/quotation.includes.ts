@@ -11,6 +11,8 @@ export const QUOTATION_SERIES_SELECT = {
   title: true,
   code: true,
   currentBudgetNumber: true,
+  // Para a tela saber se o vendedor define o faturamento (01/12/2026)
+  billing: true,
 } as const;
 
 export const QUOTATION_ORDER_SELECT = {

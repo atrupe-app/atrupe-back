@@ -209,7 +209,7 @@ describe('plan-feature-rules', () => {
       stock_control: firstPlan('stock_control'),
       invoice_entry: firstPlan('invoice_entry'),
       credit_limit_enforcement: firstPlan('credit_limit_enforcement'),
-      // Acompanha a Agenda de entrega, aberta no Start (PO, 14/10/2026).
+      // Do Lite (Maicol, 01/12/2026); de 14/10 a 01/12 foi do Start
       can_bill_on_delivery_and_checkout: firstPlan(
         'can_bill_on_delivery_and_checkout',
       ),
@@ -223,9 +223,14 @@ describe('plan-feature-rules', () => {
       stock_control: 'FULL',
       invoice_entry: 'FULL',
       credit_limit_enforcement: 'LITE',
-      can_bill_on_delivery_and_checkout: 'START',
+      can_bill_on_delivery_and_checkout: 'LITE',
     });
-    expect(PLAN_CONFIGURATIONS.TRIAL.features).toContain(
+    // O teste gratuito começa com o que o Start tem: também fatura só no
+    // pedido
+    expect(PLAN_CONFIGURATIONS.TRIAL.features).not.toContain(
+      'can_bill_on_delivery_and_checkout',
+    );
+    expect(PLAN_CONFIGURATIONS.START.features).not.toContain(
       'can_bill_on_delivery_and_checkout',
     );
   });

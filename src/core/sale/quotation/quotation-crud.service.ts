@@ -23,6 +23,7 @@ import { QUOTATION_FIND_ONE_INCLUDE } from './quotation.includes';
 import { transformQuotationToResponse } from './quotation.transformers';
 import { basePriceContext } from './item-base-price';
 import { PlanControlService } from '../../plan/plan-control.service';
+import { BILLING_FEATURE, quotationBillingOf } from '../serie/series-billing';
 import { QuotationGroup } from './quotation.service';
 import { reassignQuotationSeries } from './quotation-series.util';
 import { PENDING_PAYMENT_LOCKED } from './quotation-workflow.service';
@@ -302,7 +303,11 @@ export class QuotationCrudService {
           quotation: {
             connect: { id: newQuotation.id },
           },
-          billing: series.billing,
+          // O faturamento é da série, conforme o plano (01/12/2026)
+          billing: quotationBillingOf(
+            series.billing,
+            await this.canBillOnDelivery(mainCompany.id),
+          ),
           totalValue: 0,
           paymentCondition: {
             connect: { id: defaultPaymentCondition.id },
@@ -950,7 +955,12 @@ export class QuotationCrudService {
               if (target) {
                 await prisma.quotationPayment.updateMany({
                   where: { quotationId: id },
-                  data: { billing: target.billing },
+                  data: {
+                    billing: quotationBillingOf(
+                      target.billing,
+                      await this.canBillOnDelivery(existingQuotation.companyId),
+                    ),
+                  },
                 });
               }
             }
@@ -1101,6 +1111,13 @@ export class QuotationCrudService {
     }
   }
 
+  /** Se o plano da empresa tem o faturar na entrega (LITE em diante). */
+  private async canBillOnDelivery(companyId: string): Promise<boolean> {
+    // Sem o serviço de planos (testes de unidade), vale a série
+    if (!this.planControl) return true;
+    return this.planControl.hasFeature(companyId, BILLING_FEATURE);
+  }
+
   /**
    * Duplica um orçamento completo
    */
@@ -1211,7 +1228,12 @@ export class QuotationCrudService {
           // série "Faturar na entrega" gerava a parcela ao aprovar e ia
           // direto para Finalizados na agenda (Start atualizado 01/12/2026,
           // item 3)
-          billing: updatedSerie.billing,
+          // Na série em que o vendedor define, a cópia mantém a escolha
+          billing: quotationBillingOf(
+            updatedSerie.billing,
+            await this.canBillOnDelivery(quotation.companyId),
+            quotation.quotationPayment.billing,
+          ),
         },
       });
     } catch (error) {

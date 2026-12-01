@@ -6,6 +6,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import {
@@ -13,12 +14,20 @@ import {
   UpdatePaymentDto,
 } from './dto/create-payment.dto';
 import { Prisma } from '@prisma/client';
+import { PlanControlService } from '../../../plan/plan-control.service';
+import {
+  BILLING_FEATURE,
+  requestedBillingOf,
+} from '../../serie/series-billing';
 
 @Injectable()
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly planControl?: PlanControlService,
+  ) {}
   async findOne(id: string) {
     return this.prisma.quotationPayment.findUnique({
       where: { quotationId: id },
@@ -75,7 +84,7 @@ export class PaymentService {
         paymentConditionId,
         discount,
         type,
-        billing,
+        billing: requestedBilling,
         hasDownPayment,
         totalValue = 0,
         description,
@@ -93,6 +102,21 @@ export class PaymentService {
       // `!== undefined` deixava o null chegar no Prisma, que recusava e virava
       // "Internal server error" sem causa visível.
       const orZero = (value?: number | null) => value ?? 0;
+
+      // O faturamento é da série (VR-5). A tela só o troca na série em que o
+      // vendedor define na venda, do LITE em diante, entre "no pedido" e "na
+      // entrega" (Maicol, 01/12/2026); fora disso o que veio é ignorado
+      const owner = await this.prisma.quotation.findUnique({
+        where: { id: quotationId },
+        select: { companyId: true, series: { select: { billing: true } } },
+      });
+      const billing = requestedBillingOf(
+        owner?.series?.billing,
+        owner && this.planControl
+          ? await this.planControl.hasFeature(owner.companyId, BILLING_FEATURE)
+          : true,
+        requestedBilling,
+      );
 
       // Sem crédito livre, a venda inteira na entrada e nenhuma parcela
       const fullUpfront =

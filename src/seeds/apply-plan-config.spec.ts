@@ -287,13 +287,12 @@ describe('applyPlanDefaults', () => {
     expect(plansWith('productivity_tracking')).toEqual(['Elite', 'Full']);
     expect(plansWith('stock_control')).toEqual(['Full']);
     expect(plansWith('invoice_entry')).toEqual(['Full']);
+    // Do Lite em diante (Maicol, 01/12/2026): o Start fatura só no pedido
     expect(plansWith('can_bill_on_delivery_and_checkout')).toEqual([
       'Elite',
       'Full',
       'Lite',
       'Pro',
-      'Start',
-      'Trial',
     ]);
     expect(plansWith('credit_limit_enforcement')).toEqual([
       'Elite',

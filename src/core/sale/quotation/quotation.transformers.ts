@@ -30,6 +30,8 @@ type QuotationWithRelations = {
     id: string;
     title: string;
     code: string;
+    // O faturamento da série: a tela sabe se o vendedor define (01/12/2026)
+    billing?: string | null;
   } | null;
   seller?: {
     id: string;
@@ -68,6 +70,7 @@ export function transformSeries(
     name: series.title,
     code: series.code,
     quotation: quotationNumber,
+    billing: series.billing ?? null,
   };
 }
 

@@ -8,6 +8,13 @@ const paymentConditionId = 'f9a23dd3-2e74-41ae-b84b-b57b99894f9f';
 
 const createMockPrismaService = () => {
   const mock: any = {
+    // A série do orçamento: por padrão, uma em que o faturamento é da série
+    quotation: {
+      findUnique: jest.fn().mockResolvedValue({
+        companyId: 'company-uuid',
+        series: { billing: 'ON_ORDER' },
+      }),
+    },
     quotationPayment: {
       findUnique: jest.fn(),
       update: jest.fn(),
@@ -163,6 +170,40 @@ describe('PaymentService', () => {
       await expect(
         service.updatePayment(quotationId, { totalValue: 116373 }),
       ).rejects.toThrow('Condição de pagamento inválida');
+    });
+
+    describe('faturamento definido pelo vendedor (Maicol, 01/12/2026)', () => {
+      const billingSaved = () =>
+        prisma.quotationPayment.update.mock.calls.at(-1)[0].data.billing;
+
+      it('na série comum, o faturamento que a tela manda é ignorado', async () => {
+        await service.updatePayment(quotationId, {
+          billing: 'ON_DELIVERY',
+        } as any);
+        expect(billingSaved()).toBeUndefined();
+      });
+
+      it('na série em que o vendedor define, grava a escolha', async () => {
+        prisma.quotation.findUnique.mockResolvedValue({
+          companyId: 'company-uuid',
+          series: { billing: 'SELLER_CHOICE' },
+        });
+        await service.updatePayment(quotationId, {
+          billing: 'ON_DELIVERY',
+        } as any);
+        expect(billingSaved()).toBe('ON_DELIVERY');
+      });
+
+      it('só aceita no pedido ou na entrega', async () => {
+        prisma.quotation.findUnique.mockResolvedValue({
+          companyId: 'company-uuid',
+          series: { billing: 'SELLER_CHOICE' },
+        });
+        await service.updatePayment(quotationId, {
+          billing: 'NO_INVOICE',
+        } as any);
+        expect(billingSaved()).toBeUndefined();
+      });
     });
   });
 });

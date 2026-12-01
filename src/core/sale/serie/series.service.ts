@@ -4,6 +4,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/config/prisma/prisma.service';
@@ -12,6 +13,8 @@ import { UpdateSaleSeriesDto } from './dto/update-serie.dto';
 import { SeriesFilterDTO } from './dto/series-filter.dto';
 import { Prisma } from '@prisma/client';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
+import { PlanControlService } from '../../plan/plan-control.service';
+import { BILLING_FEATURE, billingNeedsPlan } from './series-billing';
 
 const SERIES_NOT_FOUND = 'Série de venda não encontrada.';
 
@@ -50,9 +53,29 @@ function transactionsOnlyOfSeries(
 
 @Injectable()
 export class SaleSeriesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly planControl?: PlanControlService,
+  ) {}
+
+  /**
+   * Faturar na entrega e "o vendedor define na venda" são do LITE (Maicol,
+   * 01/12/2026): a série só aceita essas opções com o recurso do plano.
+   */
+  private async assertBillingAllowed(
+    companyId: string,
+    billing?: Prisma.SaleSeriesCreateInput['billing'] | null,
+  ) {
+    if (billing && billingNeedsPlan(billing)) {
+      await this.planControl?.enforceFeature(companyId, BILLING_FEATURE);
+    }
+  }
 
   async create(createSaleSeriesDto: CreateSaleSeriesDto) {
+    await this.assertBillingAllowed(
+      createSaleSeriesDto.companyId,
+      createSaleSeriesDto.billing,
+    );
     try {
       return await this.prisma.saleSeries.create({ data: createSaleSeriesDto });
     } catch (error) {
@@ -134,6 +157,7 @@ export class SaleSeriesService {
     const billingMap = {
       ON_ORDER: 'Faturar no pedido',
       ON_DELIVERY: 'Faturar na entrega',
+      SELLER_CHOICE: 'O vendedor define na venda',
       // O valor do enum é ON_CHECKOUT: com a chave ON_CASHIER a lista de
       // séries mostrava o código cru. "Cobrar na venda" é de 14/11/2026 (VR-10)
       ON_CHECKOUT: 'Faturar na frente de caixa',
@@ -179,7 +203,7 @@ export class SaleSeriesService {
   private async findOwn(id: string, companyId: string) {
     const series = await this.prisma.saleSeries.findFirst({
       where: { id, companyId },
-      select: { id: true, isTraining: true },
+      select: { id: true, isTraining: true, billing: true },
     });
     if (!series) {
       throw new NotFoundException(SERIES_NOT_FOUND);
@@ -193,7 +217,15 @@ export class SaleSeriesService {
     updateSaleSeriesDto: UpdateSaleSeriesDto,
     isAdmin = false,
   ) {
-    await this.findOwn(id, companyId);
+    const current = await this.findOwn(id, companyId);
+    // Só ao trocar o faturamento: a série que já estava assim (a conta que
+    // desceu de plano) continua editável nos outros campos
+    if (
+      updateSaleSeriesDto.billing &&
+      updateSaleSeriesDto.billing !== current.billing
+    ) {
+      await this.assertBillingAllowed(companyId, updateSaleSeriesDto.billing);
+    }
     await assertBelongsToCompany(
       this.prisma.sellerProfile,
       updateSaleSeriesDto.allowedProfileIds,

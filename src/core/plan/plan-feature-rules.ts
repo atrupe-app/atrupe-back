@@ -258,9 +258,9 @@ export const FEATURE_ENFORCEMENT: Record<
       'Motivo e observação no cancelamento de contas a pagar e a receber.',
   },
   can_bill_on_delivery_and_checkout: {
-    level: 'tela',
+    level: 'api',
     detail:
-      'Opções de faturamento nas séries e condições (Start em diante, 14/10/2026). Faturar na frente de caixa continua pedindo a frente de caixa.',
+      'Faturar na entrega e "o vendedor define na venda" nas séries (Lite em diante, 01/12/2026; de 14/10 a 01/12 foi do Start). Sem ela, a série não aceita essas opções e o orçamento nasce "Faturar no pedido" (series-billing.ts). Faturar na frente de caixa continua pedindo a frente de caixa.',
   },
   cost_base: {
     level: 'api',

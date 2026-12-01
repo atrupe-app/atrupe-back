@@ -216,7 +216,7 @@ describe('SaleSeriesService', () => {
       );
       expect(prisma.saleSeries.findFirst).toHaveBeenCalledWith({
         where: { id: 'series-de-outra', companyId: mockCompanyId },
-        select: { id: true, isTraining: true },
+        select: { id: true, isTraining: true, billing: true },
       });
       expect(prisma.saleSeries.update).not.toHaveBeenCalled();
     });

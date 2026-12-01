@@ -3453,6 +3453,9 @@ enum BiilingKind {
   ON_CHECKOUT
   NO_INVOICE
   ON_SALE
+  /// Só na série (LITE, 01/12/2026): o vendedor define na venda se fatura no
+  /// pedido ou na entrega. O orçamento guarda a escolha, nunca este valor
+  SELLER_CHOICE
 }
 
 enum SendToProductionKind {

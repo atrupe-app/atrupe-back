@@ -26,6 +26,7 @@ describe('Quotation Transformers', () => {
         name: 'Série A',
         code: 'SA',
         quotation: 42,
+        billing: null,
       });
     });
   });

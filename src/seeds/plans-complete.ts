@@ -7,11 +7,11 @@
  * ligada no próximo deploy —, nunca desliga nem sobrescreve o que o painel
  * decidiu. Estas listas também são o alvo do "Restaurar padrão" do painel.
  */
-// Faturar na entrega acompanha a Agenda de entrega, aberta no Start (PO,
-// 14/10/2026); faturar na frente de caixa continua pedindo a frente de caixa.
+// O Start fatura só no pedido (Maicol, 01/12/2026; antes, desde 14/10, tinha
+// o faturar na entrega). A chave `can_bill_on_delivery_and_checkout` é do
+// Lite: faturar na entrega ou o vendedor definir na venda.
 const startFeatures = [
   'sectors_configuration',
-  'can_bill_on_delivery_and_checkout',
   // Terceirizado avulso dentro do item (T-5, 24/10/2026)
   'outsourced_item',
   // Assistente de IA, com a cota ai_messages_month (28/10/2026)
@@ -20,6 +20,9 @@ const startFeatures = [
 
 const liteFeatures = [
   ...startFeatures,
+  // Faturar na entrega, ou o vendedor define na venda (01/12/2026); faturar
+  // na frente de caixa continua pedindo a frente de caixa
+  'can_bill_on_delivery_and_checkout',
   'pdf_show_item_details',
   'service_order_current_phase',
   'quotation_quick_sale',
