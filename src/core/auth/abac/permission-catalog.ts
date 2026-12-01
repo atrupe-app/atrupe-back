@@ -17,7 +17,18 @@ export const PERMISSION_ACTIONS = [
 
 export const PERMISSION_CATALOG: Readonly<Record<string, readonly string[]>> = {
   values: ['values'],
-  dashboard: ['financial', 'sales', 'quotations', 'rankings'],
+  // financial_tasks (as contas do dia e da semana, sem totais), production
+  // (as entregas) e attention (o quadro "Pede atenção"): os blocos novos do
+  // painel inicial (Maicol, 01/12/2026)
+  dashboard: [
+    'financial',
+    'financial_tasks',
+    'sales',
+    'quotations',
+    'rankings',
+    'production',
+    'attention',
+  ],
   // quotation_result: o resultado previsto da venda (ORC-8), tela de
   // método desligada no perfil de vendedor
   // order_redo_approve: aprovar o refazer da O.S. com produção já feita

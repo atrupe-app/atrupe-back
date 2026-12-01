@@ -113,3 +113,16 @@ describe('meta de vendas', () => {
     });
   });
 });
+
+describe('o ritmo da meta dia a dia', () => {
+  it('sobe só nos dias úteis e fecha o mês em 100%', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { paceOf } = require('./sales-goal');
+    const pace = paceOf('2026-12');
+    expect(pace).toHaveLength(31);
+    expect(pace[0]).toEqual({ date: '2026-12-01', share: 0.0435 });
+    // Sábado e domingo (5 e 6) repetem a sexta (4)
+    expect(pace[4].share).toBe(pace[5].share);
+    expect(pace[30].share).toBe(1);
+  });
+});

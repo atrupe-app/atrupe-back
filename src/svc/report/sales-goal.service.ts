@@ -12,6 +12,7 @@ import {
   businessDaysOf,
   goalBaseOf,
   goalProgressOf,
+  paceOf,
 } from './sales-goal';
 
 // O melhor mês sai dos últimos dois anos
@@ -55,7 +56,7 @@ export class SalesGoalService {
     const start = parseProjectDayBoundary(`${firstMonth}-01`, 'start')!;
     const end = parseProjectDayBoundary(lastDayOf(month), 'end')!;
 
-    const [sales, sellers, goals, calendar] = await Promise.all([
+    const [sales, sellers, goals, calendar, daily] = await Promise.all([
       this.reports.getMonthlySalesBySeller(companyId, {
         start,
         end,
@@ -82,6 +83,11 @@ export class SalesGoalService {
       this.prisma.productionCalendar.findUnique({
         where: { companyId },
         select: { workDays: true, holidays: true },
+      }),
+      this.reports.getDailySales(companyId, {
+        start: parseProjectDayBoundary(`${month}-01`, 'start')!,
+        end,
+        sellerId: filter.sellerId,
       }),
     ]);
 
@@ -147,10 +153,22 @@ export class SalesGoalService {
       sellersWithoutGoal: rows.filter((row) => row.source === 'NONE').length,
     };
 
+    let accumulated = 0;
     return {
       month,
       today,
       businessDays: days,
+      // O ritmo da meta em cada dia do mês, para o gráfico
+      // O ritmo da meta e o vendido acumulado em cada dia do mês (o vendido
+      // só até hoje), para o gráfico
+      pace: paceOf(month, calendar ?? DEFAULT_CALENDAR).map((point) => {
+        accumulated += daily.get(point.date) ?? 0;
+        return {
+          ...point,
+          sold:
+            point.date <= today ? Math.round(accumulated * 100) / 100 : null,
+        };
+      }),
       // De um vendedor só, ou da equipe com o total da empresa
       scope: filter.sellerId ? ('SELLER' as const) : ('COMPANY' as const),
       company,

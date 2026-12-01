@@ -36,6 +36,7 @@ const GERENTE_COMERCIAL = [
   ...grant('sale:other_quotation', 'view', 'edit'),
   ...grant('sale:order', 'edit', 'export'),
   ...grant('dashboard:rankings', 'view'),
+  ...grant('dashboard:attention', 'view'),
   ...grant('reports:sales', 'view'),
   ...grant('reports:commission', 'view'),
 ];
@@ -45,6 +46,7 @@ const GERENTE_COMERCIAL = [
 // "Valores" entra porque o Financeiro inteiro o exige
 const AUXILIAR_FINANCEIRO = [
   ...VALUES,
+  ...grant('dashboard:financial_tasks', 'view'),
   ...grant('financial:payable', 'view', 'create', 'edit'),
   ...grant('financial:receivable', 'view', 'create', 'edit'),
   ...grant('financial:cash_control', 'view', 'create', 'edit'),
@@ -54,11 +56,14 @@ const AUXILIAR_FINANCEIRO = [
 
 // Quem produz: vê a ordem e marca as etapas na agenda de entrega
 const PRODUCAO = [
+  ...grant('dashboard:production', 'view'),
   ...grant('sale:order', 'view'),
   ...grant('production:delivery_schedule', 'view', 'edit'),
 ];
 
 const GERENTE_DE_PRODUCAO = [
+  ...grant('dashboard:production', 'view'),
+  ...grant('dashboard:attention', 'view'),
   ...grant('sale:order', 'view', 'edit'),
   ...grant('production:delivery_schedule', 'view', 'edit'),
   ...grant('production:delivery_schedule_finish_all', 'edit'),
@@ -96,6 +101,7 @@ const ATENDENTE = [
 ];
 
 const MOTORISTA = [
+  ...grant('dashboard:production', 'view'),
   ...grant('sale:order', 'view'),
   ...grant('production:delivery_schedule', 'view'),
   ...grant('production:vehicle_schedule', 'view'),

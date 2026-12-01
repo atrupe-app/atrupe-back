@@ -8,6 +8,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { CoreModule } from './core/core.module';
 import { ReportModule } from './svc/report/report.module';
+import { DashboardModule } from './svc/dashboard/dashboard.module';
 import configuration from './config/configuration';
 import { ConfigModule } from '@nestjs/config';
 import { PlugModule } from './svc/plug/plug.module';
@@ -40,6 +41,7 @@ import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.
     CoreModule,
     AuthModule,
     ReportModule,
+    DashboardModule,
     PlugModule,
     CacheModule,
     UtilsModule,

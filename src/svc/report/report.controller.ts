@@ -173,7 +173,11 @@ export class ReportController {
   }
 
   @Get('sales/approved-rejected')
-  @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
+  // Também do painel inicial (Evolução e rankings; 01/12/2026)
+  @HasAnyPermission(
+    { action: 'view', resource: 'reports:sales' },
+    { action: 'view', resource: 'dashboard:rankings' },
+  )
   async getApprovedRejected(
     @Query() filters: SalesReportFilterDto,
     @Req() req: Request,
@@ -224,7 +228,11 @@ export class ReportController {
   }
 
   @Get('sales/quotations-origin')
-  @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
+  // Também do painel inicial (Evolução e rankings; 01/12/2026)
+  @HasAnyPermission(
+    { action: 'view', resource: 'reports:sales' },
+    { action: 'view', resource: 'dashboard:rankings' },
+  )
   async getQuotationsOrigin(
     @Query() filters: SalesReportFilterDto,
     @Req() req: Request,
@@ -332,7 +340,11 @@ export class ReportController {
   }
 
   @Get('cash-flow/chart')
-  @HasAnyPermission({ action: 'view', resource: 'reports:financial' })
+  // Também do painel inicial (Resumo financeiro; 01/12/2026)
+  @HasAnyPermission(
+    { action: 'view', resource: 'reports:financial' },
+    { action: 'view', resource: 'dashboard:financial' },
+  )
   async getCashFlowChart(
     @Query() filters: CashFlowReportFilterDto,
     @Req() req: Request,
@@ -365,7 +377,11 @@ export class ReportController {
   // ============== SECTOR REPORT ==============
 
   @Get('sector-results')
-  @HasAnyPermission({ action: 'view', resource: 'reports:sector_result' })
+  // Também do painel inicial (Evolução e rankings; 01/12/2026)
+  @HasAnyPermission(
+    { action: 'view', resource: 'reports:sector_result' },
+    { action: 'view', resource: 'dashboard:rankings' },
+  )
   async getSectorResults(
     @Query() filters: SalesReportFilterDto,
     @Req() req: Request,
@@ -408,7 +424,11 @@ export class ReportController {
   }
 
   @Get('dfc/revenue-expense-chart')
-  @HasAnyPermission({ action: 'view', resource: 'reports:dfc' })
+  // Também do painel inicial (Resumo financeiro; 01/12/2026)
+  @HasAnyPermission(
+    { action: 'view', resource: 'reports:dfc' },
+    { action: 'view', resource: 'dashboard:financial' },
+  )
   async getDfcRevenueExpenseChart(
     @Query() filters: DfcReportFilterDto,
     @Req() req: Request,

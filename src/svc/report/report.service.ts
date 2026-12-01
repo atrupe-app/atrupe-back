@@ -1265,6 +1265,41 @@ export class ReportService {
     return [...totals.values()];
   }
 
+  /**
+   * O vendido em cada dia (AAAA-MM-DD, horário de São Paulo), para o gráfico
+   * da meta: a mesma conta de `getMonthlySalesBySeller`.
+   */
+  async getDailySales(
+    companyId: string,
+    range: { start: Date; end: Date; sellerId?: string },
+  ): Promise<Map<string, number>> {
+    const orders = await this.prisma.order.findMany({
+      where: {
+        status: { not: 'CANCELED' },
+        quotation: {
+          companyId,
+          ...(range.sellerId && { sellerId: range.sellerId }),
+          approvedAt: { gte: range.start, lte: range.end },
+        },
+      },
+      select: {
+        quotation: {
+          select: { approvedAt: true, ...this.quotationValueSelect },
+        },
+      },
+    });
+    const days = new Map<string, number>();
+    for (const { quotation } of orders) {
+      if (!quotation.approvedAt) continue;
+      const day = toProjectDateKey(quotation.approvedAt);
+      days.set(
+        day,
+        (days.get(day) ?? 0) + this.computeQuotationCompositeValue(quotation),
+      );
+    }
+    return days;
+  }
+
   async getSalesTableData(
     companyId: string,
     filters: SalesReportFilterDto,

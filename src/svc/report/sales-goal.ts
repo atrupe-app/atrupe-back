@@ -90,6 +90,31 @@ export const businessDaysOf = (
   return { total, elapsed, remaining: total - elapsed };
 };
 
+/**
+ * O ritmo da meta dia a dia: em cada dia do mês, a fração da meta que já
+ * devia estar vendida (sobe só nos dias úteis). O gráfico multiplica pela
+ * meta de quem está olhando.
+ */
+export const paceOf = (
+  month: string,
+  calendar: WorkCalendar = DEFAULT_CALENDAR,
+): { date: string; share: number }[] => {
+  const [year, number] = month.split('-').map(Number);
+  const last = new Date(Date.UTC(year, number, 0)).getUTCDate();
+  const total = businessDaysOf(month, `${month}-${pad(last)}`, calendar).total;
+  const holidays = new Set(calendar.holidays);
+  let done = 0;
+  return Array.from({ length: last }, (_, index) => {
+    const date = `${month}-${pad(index + 1)}`;
+    const weekDay = new Date(Date.UTC(year, number - 1, index + 1)).getUTCDay();
+    if (calendar.workDays.includes(weekDay) && !holidays.has(date)) done++;
+    return {
+      date,
+      share: total ? Math.round((done / total) * 10000) / 10000 : 1,
+    };
+  });
+};
+
 /* ------------------------------------------------------------ o andamento */
 
 export type GoalProgress = GoalBase & {

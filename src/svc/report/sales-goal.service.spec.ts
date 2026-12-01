@@ -34,6 +34,7 @@ const build = (data: {
     $transaction: jest.fn().mockResolvedValue([]),
   };
   const reports = {
+    getDailySales: jest.fn().mockResolvedValue(new Map([['2026-12-01', 2800]])),
     getMonthlySalesBySeller: jest
       .fn()
       .mockImplementation((_company, range) =>
@@ -82,6 +83,12 @@ describe('SalesGoalService', () => {
 
     expect(result.month).toBe('2026-12');
     expect(result.scope).toBe('COMPANY');
+    expect(result.pace[0]).toEqual({
+      date: '2026-12-01',
+      share: 0.0435,
+      sold: 2800,
+    });
+    expect(result.pace[1].sold).toBeNull();
     expect(result.businessDays).toEqual({
       total: 23,
       elapsed: 1,
