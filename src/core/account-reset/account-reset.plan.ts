@@ -585,6 +585,13 @@ export const RESET_STEPS: ResetStep[] = [
     group: 'settings',
     where: (companyId) => ({ companyId }),
   },
+  // A meta de vendas de cada vendedor (01/12/2026): sem linha, a base volta
+  // a ser o resultado do vendedor
+  {
+    model: 'SalesGoal',
+    group: 'settings',
+    where: (companyId) => ({ companyId }),
+  },
   // Modelos de mensagem e e-mail diário do acompanhamento (CRM fase 2)
   {
     model: 'FollowUpSettings',
