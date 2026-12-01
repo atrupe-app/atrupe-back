@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
-import { toProjectDateKey } from '../../core/fiscal/utils/project-date.util';
+import {
+  parseProjectDayBoundary,
+  toProjectDateKey,
+} from '../../core/fiscal/utils/project-date.util';
 import { DEFAULT_CALENDAR } from '../report/sales-goal';
 import {
   Installment,
@@ -272,7 +275,9 @@ export class DashboardService {
         where: {
           companyId,
           ...PENDING_DELIVERY,
-          scheduledDate: { lte: dayEnd(days[days.length - 1]) },
+          scheduledDate: {
+            lte: parseProjectDayBoundary(days[days.length - 1], 'end')!,
+          },
           order: { status: { notIn: ['CANCELED'] } },
         },
         orderBy: { scheduledDate: 'asc' },
@@ -321,7 +326,8 @@ export class DashboardService {
     const rows = pending.map((row) => ({
       id: row.id,
       orderId: row.order?.id ?? null,
-      date: dayKey(row.scheduledDate)!,
+      // O mesmo dia da agenda de entrega: o da data marcada em São Paulo
+      date: toProjectDateKey(row.scheduledDate),
       code: [
         row.order?.quotation?.quotationNumber,
         row.order?.quotation?.series?.code,
@@ -466,7 +472,7 @@ export class DashboardService {
         where: {
           companyId,
           ...PENDING_DELIVERY,
-          scheduledDate: { lt: dayStart(today) },
+          scheduledDate: { lt: parseProjectDayBoundary(today, 'start')! },
           order: { status: { notIn: ['CANCELED'] } },
         },
       });

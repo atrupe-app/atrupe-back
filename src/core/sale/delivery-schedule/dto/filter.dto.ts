@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { DeliveryScheduleStatus } from '@prisma/client';
-import { IsOptional, IsString, IsEnum, IsUUID } from 'class-validator';
+import { IsOptional, IsString, IsEnum, IsUUID, Matches } from 'class-validator';
 import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
 
 export class DeliveryScheduleFitlerDto extends BaseFilterDTO {
@@ -52,4 +52,23 @@ export class DeliveryScheduleFitlerDto extends BaseFilterDTO {
     required: false,
   })
   stageId?: string;
+
+  // O período da entrega marcada (Start atualizado 01/12/2026, item 2)
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Data inicial inválida' })
+  @ApiProperty({
+    description: 'Entregas marcadas a partir deste dia (AAAA-MM-DD)',
+    example: '2026-12-01',
+    required: false,
+  })
+  startDate?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Data final inválida' })
+  @ApiProperty({
+    description: 'Entregas marcadas até este dia (AAAA-MM-DD)',
+    example: '2026-12-31',
+    required: false,
+  })
+  endDate?: string;
 }

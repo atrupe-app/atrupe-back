@@ -229,6 +229,55 @@ describe('DeliveryScheduleService', () => {
       });
     });
 
+    it('agrupa e ordena pela data marcada da entrega, e filtra o período por ela', async () => {
+      const delivery = (id: string, scheduledDate: string) => ({
+        id,
+        createdAt: new Date('2026-11-20T12:00:00Z'),
+        scheduledDate: new Date(scheduledDate),
+        productionStages: [],
+        order: {
+          id: `ordem-${id}`,
+          quotation: { id: `orc-${id}`, receivable: [], quotationProduct: [] },
+        },
+      });
+      prisma.deliverySchedule.findMany.mockResolvedValue([
+        // 01:30 UTC do dia 11 ainda é dia 10 em São Paulo
+        delivery('a', '2026-12-10T15:00:00Z'),
+        delivery('b', '2026-12-11T01:30:00Z'),
+        delivery('c', '2026-12-12T15:00:00Z'),
+      ]);
+      prisma.deliverySchedule.count.mockResolvedValue(3);
+
+      const result = await service.findAll({
+        ...query,
+        startDate: '2026-12-10',
+        endDate: '2026-12-12',
+      } as any);
+
+      expect(result.data.map((group) => group.date)).toEqual([
+        '2026-12-10',
+        '2026-12-12',
+      ]);
+      expect(result.data[0].deliveries).toHaveLength(2);
+
+      const args = prisma.deliverySchedule.findMany.mock.calls[0][0];
+      expect(args.where.scheduledDate).toEqual({
+        gte: new Date('2026-12-10T03:00:00.000Z'),
+        lte: new Date('2026-12-13T02:59:59.999Z'),
+      });
+      // Por entregar: da mais próxima para a mais distante
+      expect(args.orderBy[0]).toEqual({ scheduledDate: 'asc' });
+    });
+
+    it('o que já foi entregue vem do mais recente para trás', async () => {
+      prisma.deliverySchedule.findMany.mockResolvedValue([]);
+      prisma.deliverySchedule.count.mockResolvedValue(0);
+      await service.findAll({ ...query, status: 'DONE' } as any);
+      expect(
+        prisma.deliverySchedule.findMany.mock.calls[0][0].orderBy[0],
+      ).toEqual({ scheduledDate: 'desc' });
+    });
+
     it('sem setor, não filtra pelas etapas', async () => {
       prisma.deliverySchedule.findMany.mockResolvedValue([]);
       prisma.deliverySchedule.count.mockResolvedValue(0);

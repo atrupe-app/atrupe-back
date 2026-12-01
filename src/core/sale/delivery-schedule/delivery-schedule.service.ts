@@ -16,6 +16,10 @@ import {
 import { DeliveryScheduleFitlerDto } from './dto/filter.dto';
 import { consumeSale } from '../../stock/stock-consumption';
 import { compositionMeasure } from '../quotation/quotation-items.service';
+import {
+  parseProjectDayBoundary,
+  toProjectDateKey,
+} from '../../fiscal/utils/project-date.util';
 
 /** "4 un · 1 × 0,5 m" (design §7), pelas linhas de medida do item. */
 const mm = (value: number) =>
@@ -144,6 +148,24 @@ export class DeliveryScheduleService {
         };
       }
 
+      // O período é o da entrega marcada, no horário de São Paulo (Start
+      // atualizado 01/12/2026, item 2)
+      const from = dto.startDate
+        ? parseProjectDayBoundary(dto.startDate, 'start')
+        : null;
+      const until = dto.endDate
+        ? parseProjectDayBoundary(dto.endDate, 'end')
+        : null;
+      if (from || until) {
+        where = {
+          ...where,
+          scheduledDate: {
+            ...(from && { gte: from }),
+            ...(until && { lte: until }),
+          },
+        };
+      }
+
       if (dto.sellerId) {
         quotationFilters.sellerId = dto.sellerId;
       }
@@ -156,6 +178,12 @@ export class DeliveryScheduleService {
       if (Object.keys(quotationFilters).length > 0) {
         where.quotation = { is: quotationFilters };
       }
+
+      // O que ainda está por entregar (a aba padrão não manda a situação)
+      const pending =
+        !dto.status ||
+        dto.status === 'IN_PRODUCTION' ||
+        dto.status === 'DELIVERING';
 
       const [deliveries, total] = await Promise.all([
         this.prisma.deliverySchedule.findMany({
@@ -252,9 +280,16 @@ export class DeliveryScheduleService {
           },
           take: Number(dto.limit),
           skip: (Number(dto.page) - 1) * Number(dto.limit),
-          orderBy: {
-            createdAt: 'desc',
-          },
+          // A agenda é da entrega (Maicol, 01/12/2026): pela data marcada,
+          // e não pela data em que a venda foi aprovada. O que está por
+          // entregar vem da mais próxima para a mais distante (as atrasadas
+          // primeiro); o que já foi entregue, da mais recente para trás
+          orderBy: [
+            {
+              scheduledDate: pending ? 'asc' : 'desc',
+            },
+            { createdAt: 'desc' },
+          ],
         }),
         this.prisma.deliverySchedule.count({ where }),
       ]);
@@ -271,7 +306,11 @@ export class DeliveryScheduleService {
               delivery.order.quotation.id,
             );
           }
-          const date = delivery.createdAt.toISOString().split('T')[0];
+          // O dia da entrega marcada, no horário de São Paulo (a agenda
+          // grava a data com horário); sem ela, o dia em que a venda entrou
+          const date = toProjectDateKey(
+            delivery.scheduledDate ?? delivery.createdAt,
+          );
           return {
             date,
             delivery,
@@ -394,8 +433,10 @@ export class DeliveryScheduleService {
       return {
         total,
         lastPage: Math.ceil(total / Number(dto.limit)),
+        // Os dias na mesma ordem da consulta: o que está por entregar, do
+        // mais próximo para o mais distante; o já entregue, ao contrário
         data: Object.values(grouped).sort((a, b) =>
-          b.date.localeCompare(a.date),
+          pending ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date),
         ),
       };
     } catch (error) {
