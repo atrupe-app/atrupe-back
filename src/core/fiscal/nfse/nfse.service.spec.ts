@@ -520,8 +520,13 @@ describe('NfseService', () => {
       };
 
       // cIndOp mora no grupo IBSCBS, que so' e' valido com os valores: os
-      // testes informam CST e cClassTrib como o cadastro faz.
-      const grupo = { cstIbsCbs: '000', codClassificacao: '000001' };
+      // testes informam CST e cClassTrib como o cadastro faz. O NBS vai
+      // junto porque, declarado o grupo, a prefeitura passa a exigi-lo.
+      const grupo = {
+        cstIbsCbs: '000',
+        codClassificacao: '000001',
+        nbs: '121012200',
+      };
 
       it('usa o padrao do emissor quando a emissao nao informa', async () => {
         await comIndicadorPadrao('100301');
@@ -581,6 +586,100 @@ describe('NfseService', () => {
         });
 
         expect(rpsEnviado()).not.toHaveProperty('cIndOp');
+      });
+    });
+
+    /**
+     * Declarado o grupo IBS/CBS, a prefeitura cobra o item da NBS (E0322) e o
+     * Indicador de Operação (E0860). A Fenix descobriu os dois na recusa, uma
+     * emissão queimada para cada — barrar antes evita gastar número de RPS.
+     */
+    describe('exigencias do grupo IBS/CBS', () => {
+      const dtoComIbsCbs = (extras: Record<string, any> = {}) =>
+        ({
+          tomador: {
+            cnpj: '12345678901234',
+            razaoSocial: 'Cliente Teste LTDA',
+            endereco: 'Avenida Paulista',
+            numero: '1000',
+            bairro: 'Bela Vista',
+            cep: '01310100',
+            codigoMunicipio: '3550308',
+          },
+          codigoServico: '1.05',
+          codigoMunicipio: '4314902',
+          discriminacao: 'teste',
+          valorServicos: 100,
+          aliquotaIss: 2,
+          naturezaOperacao: 1,
+          cstIbsCbs: '000',
+          codClassificacao: '000001',
+          ...extras,
+        }) as any;
+
+      it('barra a emissao sem Indicador de Operacao e sem NBS', async () => {
+        await expect(
+          service.emit(mockCompanyId, dtoComIbsCbs()),
+        ).rejects.toThrow(/Indicador de Operação[\s\S]*NBS/);
+
+        expect(invoicyApiService.emitNfse).not.toHaveBeenCalled();
+        expect(prisma.nfse.create).not.toHaveBeenCalled();
+      });
+
+      it('o padrao do emissor resolve o Indicador de Operacao', async () => {
+        const configBase = await mockInvoicyService.getConfig();
+        mockInvoicyService.getConfig.mockResolvedValue({
+          ...configBase,
+          indicadorOperacaoNfse: '100301',
+        });
+        mockInvoicyApiService.emitNfse.mockResolvedValue(mockInvoicyResponse);
+
+        await service.emit(mockCompanyId, dtoComIbsCbs({ nbs: '121012200' }));
+
+        expect(invoicyApiService.emitNfse).toHaveBeenCalled();
+      });
+
+      it('NBS no item dispensa o do servico', async () => {
+        mockInvoicyApiService.emitNfse.mockResolvedValue(mockInvoicyResponse);
+
+        await service.emit(
+          mockCompanyId,
+          dtoComIbsCbs({
+            cIndOp: '100301',
+            itens: [
+              {
+                codigo: '1',
+                descricao: 'servico',
+                quantidade: 1,
+                valorUnitario: 100,
+                nbs: '121012200',
+              },
+            ],
+          }),
+        );
+
+        expect(invoicyApiService.emitNfse).toHaveBeenCalled();
+      });
+
+      // A base de hoje: quase todo serviço não tem CST. Esses não podem ser
+      // barrados por campos que a prefeitura só cobra de quem declara o grupo.
+      it('servico sem CST continua emitindo sem NBS nem cIndOp', async () => {
+        mockInvoicyApiService.emitNfse.mockResolvedValue(mockInvoicyResponse);
+
+        await service.emit(
+          mockCompanyId,
+          dtoComIbsCbs({ cstIbsCbs: undefined, codClassificacao: undefined }),
+        );
+
+        expect(invoicyApiService.emitNfse).toHaveBeenCalled();
+      });
+
+      it('a previa reprova a nota com o mesmo motivo', async () => {
+        const previa = await service.preview(mockCompanyId, dtoComIbsCbs());
+
+        expect(previa.podeEmitir).toBe(false);
+        expect(previa.bloqueios.join(' ')).toMatch(/Indicador de Operação/);
+        expect(previa.bloqueios.join(' ')).toMatch(/NBS/);
       });
     });
 
@@ -872,7 +971,9 @@ describe('NfseService', () => {
         orderId: mockOrderId,
         codigoServico: '1.05',
         discriminacao: 'Serviço de consultoria em TI',
-      });
+        // Obrigatorio junto do grupo IBS/CBS (E0860).
+        cIndOp: '100301',
+      } as any);
 
       const [, documentos] = invoicyApiService.emitNfse.mock.calls.at(-1);
       const servico = documentos[0].Documento.RPS[0].Servico;
@@ -1013,15 +1114,15 @@ describe('NfseService', () => {
        * sublimite, que o MEI nao tem.
        */
       /**
-       * A v9 do layout (16/10/2026) tirou a condicao "informar quando
-       * opSimpNac = 2, 3 ou 4" do regApIBSCBSSN, e o suporte do provedor
-       * pediu o envio conforme a v9. Fora do Simples vai 3 — IBS e CBS
-       * apurados pelo regime regular.
+       * Fora do Simples o campo nao vai: enviado (RPS 106, 107 e 108), o
+       * provedor o escreve dentro de <regTrib> e o ADN recusa com E1235
+       * ("expected regApTribSN, regEspTrib"). O suporte do provedor pediu a
+       * remocao em 04/11/2026, depois de ter pedido o envio em 23/10.
        */
-      it('declara apuracao pelo regime regular fora do Simples', async () => {
+      it('nao declara regime de apuracao do Simples fora do Simples', async () => {
         await emitirCom({ emitCrt: 3, regimeEspecialTributacao: null });
         const rps = regimeEnviado();
-        expect(rps.regApIBSCBSSN).toBe(3);
+        expect(rps).not.toHaveProperty('regApIBSCBSSN');
         expect(rps.OptSN).toBe(2);
       });
 
@@ -1205,7 +1306,8 @@ describe('NfseService', () => {
         orderId: mockOrderId,
         codigoServico: '1.05',
         discriminacao: 'Serviço de consultoria em TI',
-      });
+        cIndOp: '100301',
+      } as any);
 
       const [, documentos] = invoicyApiService.emitNfse.mock.calls.at(-1);
       const rps = documentos[0].Documento.RPS[0];
@@ -1240,6 +1342,7 @@ describe('NfseService', () => {
         // nao vao (a DPS sairia com <IBSCBS> sem <valores>).
         cstIbsCbs: '000',
         codClassificacao: '000001',
+        nbs: '121012200',
         cIndOp: '100301',
         indFinal: 0,
         indDest: 0,
@@ -1338,6 +1441,8 @@ describe('NfseService', () => {
           naturezaOperacao: 1,
           cstIbsCbs: '000',
           codClassificacao: '000001',
+          nbs: '121012200',
+          cIndOp: '100301',
           tpOper: 3,
         } as any);
 
@@ -1352,6 +1457,8 @@ describe('NfseService', () => {
           discriminacao: 'Servico de consultoria em TI',
           cstIbsCbs: '000',
           codClassificacao: '000001',
+          nbs: '121012200',
+          cIndOp: '100301',
           tpOper: 3,
         } as any);
 
@@ -1429,6 +1536,115 @@ describe('NfseService', () => {
           discriminacao: 'Teste',
         }),
       ).rejects.toThrow(ConflictException);
+
+      expect(invoicyApiService.emitNfse).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Caso Armazem 76, O.S. V1-290: a nota nº 35 foi emitida, cancelada tres
+     * minutos depois e a ordem ficou presa — a trava olhava so' o numero, e
+     * cancelar e' exatamente o que a mensagem dela manda fazer. A tela ainda
+     * mostrava a ordem como "Nao emitida", entao as duas coisas se
+     * contradiziam.
+     */
+    it('nota cancelada nao impede a ordem de emitir de novo', async () => {
+      prisma.quotation.findFirst.mockResolvedValueOnce({
+        id: 'quotation-1',
+        companyId: mockCompanyId,
+        order: {
+          ...mockOrder,
+          nfses: [
+            {
+              id: 'nfse-cancelada',
+              status: NfseStatus.CANCELLED,
+              numero: 35,
+            },
+          ],
+        },
+        client: mockOrder.client,
+        quotationProduct: [
+          {
+            id: 'qp-1',
+            productId: 'service-1',
+            quantity: 1,
+            finalValue: 500,
+            totalValue: 500,
+            product: mockOrder.items[0].product,
+          },
+        ],
+      });
+
+      await service.emitFromOrder(mockCompanyId, {
+        orderId: mockOrderId,
+        codigoServico: '1.05',
+        discriminacao: 'Reemissao apos cancelamento',
+      });
+
+      expect(invoicyApiService.emitNfse).toHaveBeenCalled();
+    });
+
+    // A protecao de verdade e' o filtro: a cancelada nem chega a ser lida.
+    it('o filtro da ordem nao traz nota cancelada', async () => {
+      await service.emitFromOrder(mockCompanyId, {
+        orderId: mockOrderId,
+        codigoServico: '1.05',
+        discriminacao: 'Teste',
+      });
+
+      const { include } = prisma.quotation.findFirst.mock.calls.at(-1)[0];
+      for (const where of [
+        include.order.include.nfses.where,
+        include.order.include.nfseOrders.where.nfse,
+      ]) {
+        const porNumero = where.OR.find((clausula) => clausula.numero);
+        expect(porNumero.status).toEqual({ not: NfseStatus.CANCELLED });
+        expect(where.OR[0].status.in).not.toContain(NfseStatus.CANCELLED);
+      }
+    });
+
+    /**
+     * Ordem coberta por uma NFS-e consolidada: a nota mora no vinculo, nao em
+     * `order.nfses`, que so' enxerga a ordem principal. Sem ler o vinculo a
+     * guarda liberava uma segunda nota para servico ja' faturado — foi o que
+     * deixou 12 das 13 O.S. de uma consolidada emitiveis de novo.
+     */
+    it('recusa emissão para ordem já coberta por NFS-e consolidada', async () => {
+      prisma.quotation.findFirst.mockResolvedValueOnce({
+        id: 'quotation-1',
+        companyId: mockCompanyId,
+        order: {
+          ...mockOrder,
+          nfses: [],
+          nfseOrders: [
+            {
+              nfse: {
+                id: 'nfse-consolidada',
+                status: NfseStatus.AUTHORIZED,
+                numero: 171,
+              },
+            },
+          ],
+        },
+        client: mockOrder.client,
+        quotationProduct: [
+          {
+            id: 'qp-1',
+            productId: 'service-1',
+            quantity: 1,
+            finalValue: 500,
+            totalValue: 500,
+            product: mockOrder.items[0].product,
+          },
+        ],
+      });
+
+      await expect(
+        service.emitFromOrder(mockCompanyId, {
+          orderId: mockOrderId,
+          codigoServico: '1.05',
+          discriminacao: 'Teste',
+        }),
+      ).rejects.toThrow(/171/);
 
       expect(invoicyApiService.emitNfse).not.toHaveBeenCalled();
     });
@@ -1698,6 +1914,30 @@ describe('NfseService', () => {
       });
     });
 
+    /**
+     * O vinculo e' o que tira as demais O.S. do estado "Nao emitida" e barra
+     * uma segunda nota para o mesmo servico. Antes so' a ordem principal
+     * ficava em `Nfse.orderId` e o resto vivia no draftData, que nenhuma
+     * consulta lia.
+     */
+    it('vincula todas as ordens à nota, não só a principal', async () => {
+      await service.emitFromOrders(mockCompanyId, {
+        orderIds: ['order-A', 'order-B'],
+        codigoServico: '1.05',
+        discriminacao: 'Crachas',
+      } as any);
+
+      expect(prisma.nfse.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            nfseOrders: {
+              create: [{ orderId: 'order-A' }, { orderId: 'order-B' }],
+            },
+          }),
+        }),
+      );
+    });
+
     it('casa o orcamento com a primeira ordem selecionada', async () => {
       await expect(
         service.emitFromOrders(mockCompanyId, {
@@ -1773,6 +2013,112 @@ describe('NfseService', () => {
           justificativa: 'Teste cancelamento',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    /**
+     * O evento ia como `{ Documento: { Cancelamento: {...} } }`, nomes que nao
+     * existem no dicionario do provedor: toda tentativa voltava com a frase
+     * generica "verifique os dados enviados" e nenhuma NFS-e foi cancelada.
+     * A forma correta esta em Eventos/Layouts/Layout eventos NFSe.xlsx.
+     */
+    it('identifica a nota como o layout de eventos manda', async () => {
+      mockInvoicyService.getConfig.mockResolvedValue({
+        id: 'config-1',
+        ambiente: 1,
+        company: { cnpj: '01.327.126/0001-38' },
+      });
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...authorizedNfse,
+        numero: 184,
+        rpsNumero: 195,
+        rpsSerie: '1',
+        ambiente: 1,
+        protocolo: 'protocolo-1',
+        invoicyConfigId: 'config-1',
+      });
+
+      await service.cancel(mockNfseId, mockCompanyId, {
+        justificativa: 'Cancelamento por erro de digitacao',
+      });
+
+      const [, documento, motivo, codigo, ambiente] =
+        invoicyApiService.cancelNfse.mock.calls.at(-1);
+      expect(documento).toEqual({
+        cnpj: '01.327.126/0001-38',
+        nfseNumero: 184,
+        rpsNumero: 195,
+        rpsSerie: '1',
+        codigoVerificacao: 'ABC123',
+        protocolo: 'protocolo-1',
+        invoicyConfigId: 'config-1',
+      });
+      expect(motivo).toBe('Cancelamento por erro de digitacao');
+      expect(codigo).toBe('1');
+      expect(ambiente).toBe(1);
+    });
+
+    it('leva o codigo de cancelamento informado', async () => {
+      await service.cancel(mockNfseId, mockCompanyId, {
+        justificativa: 'Servico nao foi prestado ao cliente',
+        codigoCancelamento: '2',
+      });
+
+      expect(invoicyApiService.cancelNfse.mock.calls.at(-1)[3]).toBe('2');
+    });
+
+    // EveMotivo e' C(100): acima disso o provedor recusa ou corta o texto que
+    // fica registrado na prefeitura.
+    it('recusa justificativa acima de 100 caracteres', async () => {
+      await expect(
+        service.cancel(mockNfseId, mockCompanyId, {
+          justificativa: 'x'.repeat(101),
+        }),
+      ).rejects.toThrow(/100 caracteres/);
+
+      expect(invoicyApiService.cancelNfse).not.toHaveBeenCalled();
+    });
+
+    /**
+     * A frase generica do provedor nao diz nada a quem cancelou; o codigo e a
+     * mensagem especifica precisam chegar na tela.
+     */
+    it('nao repassa a frase generica do provedor sozinha', async () => {
+      invoicyApiService.cancelNfse.mockResolvedValue([
+        {
+          Codigo: 606,
+          Descricao:
+            'Não foi possível processar a operação, verifique os dados enviados e tente novamente.',
+        },
+      ]);
+
+      await expect(
+        service.cancel(mockNfseId, mockCompanyId, {
+          justificativa: 'Cancelamento por erro de digitacao',
+        }),
+      ).rejects.toThrow(/código 606/);
+    });
+
+    it('usa a situacao devolvida quando o provedor explica a recusa', async () => {
+      invoicyApiService.cancelNfse.mockResolvedValue([
+        {
+          Codigo: 100,
+          Descricao: 'Documentos processados com sucesso',
+          Documentos: [
+            {
+              Situacao: {
+                SitCodigo: 2,
+                SitDescricao: 'Prazo de cancelamento expirado',
+              },
+            },
+          ],
+        },
+      ]);
+
+      await expect(
+        service.cancel(mockNfseId, mockCompanyId, {
+          justificativa: 'Cancelamento por erro de digitacao',
+        }),
+      ).rejects.toThrow(/Prazo de cancelamento expirado/);
     });
   });
 
@@ -1993,6 +2339,109 @@ describe('NfseService', () => {
       const result = await service.getPdfUrl(mockNfseId, mockCompanyId);
 
       expect(result.url).toBe('https://invoicy.com/pdf/123');
+    });
+
+    // DocPDFDownload aponta para uma pagina do portal do InvoiCy (HTML +
+    // reCAPTCHA), nao para o arquivo: aberta pelo navegador numa aba criada
+    // por script, ela nao entregava PDF nenhum. Os bytes vem da consulta.
+    it('busca os bytes do PDF no provedor', async () => {
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...mockNfse,
+        pdfUrl: 'https://invoicy.com/pdf/123',
+      });
+      const pdf = Buffer.from('%PDF-1.4 conteudo');
+      invoicyApiService.consultNfse.mockResolvedValue([
+        { Documentos: [{ DocPDFBase64: pdf.toString('base64') }] },
+      ]);
+
+      const result = await service.getPdfUrl(mockNfseId, mockCompanyId);
+
+      expect(invoicyApiService.consultNfse).toHaveBeenCalledWith(
+        mockCompanyId,
+        mockNfse.rpsNumero,
+        mockNfse.rpsNumero,
+        mockNfse.rpsSerie,
+        mockNfse.ambiente,
+        undefined,
+        { pdfBase64: true },
+      );
+      expect(Buffer.from(result.pdfBase64, 'base64').toString()).toBe(
+        '%PDF-1.4 conteudo',
+      );
+    });
+
+    it('ignora retorno que nao e PDF e cai no link do portal', async () => {
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...mockNfse,
+        pdfUrl: 'https://invoicy.com/pdf/123',
+      });
+      invoicyApiService.consultNfse.mockResolvedValue([
+        {
+          Documentos: [
+            {
+              DocPDFBase64: Buffer.from('<html>erro</html>').toString('base64'),
+            },
+          ],
+        },
+      ]);
+
+      const result = await service.getPdfUrl(mockNfseId, mockCompanyId);
+
+      expect(result.pdfBase64).toBeNull();
+      expect(result.url).toBe('https://invoicy.com/pdf/123');
+    });
+
+    it('falha do provedor nao derruba a abertura do PDF', async () => {
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...mockNfse,
+        pdfUrl: 'https://invoicy.com/pdf/123',
+      });
+      invoicyApiService.consultNfse.mockRejectedValue(new Error('timeout'));
+
+      const result = await service.getPdfUrl(mockNfseId, mockCompanyId);
+
+      expect(result.pdfBase64).toBeNull();
+      expect(result.url).toBe('https://invoicy.com/pdf/123');
+    });
+  });
+
+  describe('getXml', () => {
+    // O provedor devolve DocXMLBase64 e e' assim que fica gravado. A API
+    // devolvia a string crua, e o arquivo salvo pelo navegador abria com
+    // "Start tag expected, '<' not found".
+    it('decodifica o XML gravado em base64', async () => {
+      const xml = '<?xml version="1.0"?><NFSe><numero>1</numero></NFSe>';
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...mockNfse,
+        xmlRetorno: Buffer.from(xml).toString('base64'),
+      });
+
+      const result = await service.getXml(mockNfseId, mockCompanyId);
+
+      expect(result.xml).toBe(xml);
+    });
+
+    it('devolve como esta o XML ja gravado em texto', async () => {
+      const xml = '<NFSe><numero>1</numero></NFSe>';
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...mockNfse,
+        xmlRetorno: xml,
+      });
+
+      const result = await service.getXml(mockNfseId, mockCompanyId);
+
+      expect(result.xml).toBe(xml);
+    });
+
+    it('nota sem XML responde 404', async () => {
+      prisma.nfse.findFirst.mockResolvedValue({
+        ...mockNfse,
+        xmlRetorno: null,
+      });
+
+      await expect(service.getXml(mockNfseId, mockCompanyId)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

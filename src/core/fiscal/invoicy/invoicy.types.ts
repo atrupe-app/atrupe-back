@@ -233,6 +233,10 @@ export interface InvoicyNfeImposto {
     pICMS?: number;
     /** Valor do ICMS próprio. O sufixo é do layout, não engano. */
     vICMS_icms?: number;
+    /** Fundo de Combate à Pobreza sobre o ICMS próprio (tags N17a-N17c). */
+    vBCFCP?: number;
+    pFCP?: number;
+    vFCP?: number;
     pCredSN?: string;
     vCredICMSSN?: string;
     /** Substituição tributária. modBCST 4 = margem de valor agregado. */
@@ -361,6 +365,12 @@ export interface InvoicyNfeDocumento {
   det: InvoicyNfeDet[];
   total: InvoicyNfeTotal;
   pag: InvoicyNfePag[];
+  /**
+   * Troco da NFC-e (soma de vPag − vNF). No leiaute do InvoiCy fica fora do
+   * grupo `pag`, logo depois dele; sem ele, pagamento maior que a nota é
+   * rejeitado pela SEFAZ.
+   */
+  vTroco?: string;
   transp?: {
     modFrete: string;
   };

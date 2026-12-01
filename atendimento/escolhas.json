@@ -1,0 +1,45 @@
+{
+  "kit": "whatsapp-support",
+  "modelo": "plataforma",
+  "marca": {
+    "nome": "Atrupe",
+    "cor_principal": "#099260",
+    "cor_principal_escuro": "#14B375",
+    "fonte": { "familia": null, "css": null },
+    "logo": "https://app.atrupe.com.br/logo/logo-text.png",
+    "logo_escuro": "https://app.atrupe.com.br/logo/logo-text-light.png",
+    "icone": "https://atendimento.atrupe.com.br/atrupe-marca/icone.svg",
+    "site": "https://www.atrupe.com.br",
+    "termos": null,
+    "privacidade": null,
+    "saida": "https://app.atrupe.com.br/admin/atendimento"
+  },
+  "chatwoot": {
+    "features_off": [
+      "campaigns",
+      "help_center",
+      "companies",
+      "channel_email",
+      "channel_facebook",
+      "channel_website",
+      "channel_instagram",
+      "channel_tiktok",
+      "inbound_emails"
+    ],
+    "esconder": [],
+    "moldura": false
+  },
+  "acrescentar": {
+    "links": []
+  },
+  "robo": {
+    "nome": "Assistente Atrupe"
+  },
+  "conferencia": {
+    "telas": [
+      { "nome": "conversas", "caminho": "/app/accounts/{conta}/dashboard" },
+      { "nome": "contatos", "caminho": "/app/accounts/{conta}/contacts" },
+      { "nome": "perfil", "caminho": "/app/accounts/{conta}/profile/settings" }
+    ]
+  }
+}

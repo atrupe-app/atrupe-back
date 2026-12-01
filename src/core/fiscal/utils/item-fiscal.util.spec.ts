@@ -54,7 +54,11 @@ describe('fiscal do item sem produto (PO, 14/10/2026)', () => {
   });
 
   it('a quantidade comercial do material sai na unidade dele', () => {
-    expect(resolveCommercialQuantity(14, [], materialUnitCode('M2'))).toEqual({
+    // Na junção com a produção o 3º argumento virou a unidade do cadastro
+    // fiscal; a unidade própria do item sem composição é o 4º
+    expect(
+      resolveCommercialQuantity(14, [], undefined, materialUnitCode('M2')),
+    ).toEqual({
       quantity: 14,
       unit: 'M2',
     });

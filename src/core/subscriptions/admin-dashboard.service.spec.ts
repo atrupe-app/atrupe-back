@@ -142,6 +142,8 @@ describe('AdminDashboardService', () => {
           { id: 'sub-3', companyId: 'c3' },
         ])
         .mockResolvedValueOnce([]); // Companies with active sub (for discarded check)
+      // Nenhuma delas contratou e espera o pagamento.
+      mockPrismaService.company.findMany.mockResolvedValue([]);
 
       const result = await service.getTrialTotals();
 
@@ -149,6 +151,34 @@ describe('AdminDashboardService', () => {
       expect(result.data.INACTIVE).toBe(1);
       expect(result.data.DISCARDED).toBe(1);
       expect(result.data.TOTAL).toBe(3);
+    });
+
+    it('conta trial que contratou e não pagou sai dos testes: está em Aguardando pagamento', async () => {
+      const future = new Date();
+      future.setDate(future.getDate() + 5);
+
+      mockPrismaService.subscription.findMany
+        .mockResolvedValueOnce([
+          { id: 'sub-1', companyId: 'c1', nextDueDate: future },
+          { id: 'sub-2', companyId: 'c2', nextDueDate: future },
+        ])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+      mockPrismaService.company.findMany.mockResolvedValue([{ id: 'c2' }]);
+
+      const result = await service.getTrialTotals();
+
+      expect(result.data.ACTIVE).toBe(1);
+      expect(result.data.TOTAL).toBe(1);
+      expect(mockPrismaService.company.findMany).toHaveBeenCalledWith({
+        where: {
+          AND: [
+            { id: { in: ['c1', 'c2'] } },
+            expect.objectContaining({ blockLevel: 'NONE' }),
+          ],
+        },
+        select: { id: true },
+      });
     });
   });
 
@@ -631,6 +661,18 @@ describe('AdminDashboardService', () => {
       });
     });
 
+    it('a busca acha a conta pelo e-mail de um usuário dela ou do cadastro de cobrança', async () => {
+      await listWith([], { search: 'gabriel@x.com' });
+
+      const email = { contains: 'gabriel@x.com', mode: 'insensitive' };
+      expect(whereOfList().AND[1].OR).toEqual(
+        expect.arrayContaining([
+          { employees: { some: { user: { email } } } },
+          { customer: { some: { email } } },
+        ]),
+      );
+    });
+
     it('a exportação devolve todas as contas do filtro, sem paginação', async () => {
       mockPrismaService.company.findMany.mockResolvedValue([company()]);
       mockAccountQueries();
@@ -861,11 +903,63 @@ describe('AdminDashboardService', () => {
         .mockResolvedValueOnce([]); // No active subs for inactive check
 
       mockPrismaService.employee.findFirst.mockResolvedValue(null);
+      mockPrismaService.company.findMany.mockResolvedValue([]);
 
       const result = await service.listTrialCompanies(1, 10);
 
       expect(result.total).toBe(1);
       expect(result.data).toHaveLength(1);
+    });
+
+    it('conta trial que contratou e não pagou não aparece entre os testes', async () => {
+      const future = new Date();
+      future.setDate(future.getDate() + 5);
+
+      mockPrismaService.subscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-1',
+          companyId: 'c1',
+          status: 'ACTIVE' as const,
+          nextDueDate: future,
+          createdAt: new Date(),
+          Company: { id: 'c1', name: 'Cencom', address: [] },
+          plan: { name: 'TRIAL', planType: 'TRIAL' },
+          customer: {},
+        },
+      ]);
+      mockPrismaService.employee.findFirst.mockResolvedValue(null);
+      mockPrismaService.company.findMany.mockResolvedValue([{ id: 'c1' }]);
+
+      const result = await service.listTrialCompanies(1, 10, 'ativas');
+
+      expect(result.total).toBe(0);
+      expect(result.data).toHaveLength(0);
+    });
+
+    it('a busca acha o teste pelo e-mail de um usuário dele ou do cadastro de cobrança', async () => {
+      // O teste vencido da Comunicca tinha o e-mail da empresa diferente do
+      // e-mail do titular, que estava preso no cadastro.
+      mockPrismaService.subscription.findMany.mockResolvedValue([]);
+      mockPrismaService.company.findMany.mockResolvedValue([]);
+
+      await service.listTrialCompanies(
+        1,
+        10,
+        'inativas',
+        'name',
+        'gabriel@x.com',
+      );
+
+      const email = { contains: 'gabriel@x.com', mode: 'insensitive' };
+      const [{ where }] = mockPrismaService.subscription.findMany.mock.calls[0];
+      expect(where.OR).toContainEqual({
+        Company: {
+          OR: [
+            { employees: { some: { user: { email } } } },
+            { customer: { some: { email } } },
+          ],
+        },
+      });
     });
 
     it('should filter by status "ativas" excluding expired trials', async () => {
@@ -887,6 +981,7 @@ describe('AdminDashboardService', () => {
 
       mockPrismaService.subscription.findMany.mockResolvedValue(allTrialData);
       mockPrismaService.employee.findFirst.mockResolvedValue(null);
+      mockPrismaService.company.findMany.mockResolvedValue([]);
 
       const result = await service.listTrialCompanies(1, 10, 'ativas');
 

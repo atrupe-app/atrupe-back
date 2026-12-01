@@ -1776,7 +1776,11 @@ export class ReportService {
 
       installments.forEach((inst) => {
         const status = this.getInstallmentStatus(inst);
-        const amount = inst.paidAmount || inst.amount;
+        // O realizado e o que foi pago. O fallback para `amount` mascarava
+        // parcela marcada como paga sem valor registrado, inflando o card
+        // de recebidos/pagos com o valor de face da parcela.
+        const valorPago = inst.paidAmount ?? 0;
+        const valorPrevisto = inst.amount;
         const isPaidInPeriod =
           inst.paidDate &&
           inst.paidDate >= startDate &&
@@ -1786,18 +1790,18 @@ export class ReportService {
 
         if (status === 'received') {
           if (isPaidInPeriod) {
-            result.received += amount;
+            result.received += valorPago;
             result.receivedCount++;
           }
         } else if (isDueInPeriod) {
           if (status === 'confirmed') {
-            result.confirmed += amount;
+            result.confirmed += valorPrevisto;
             result.confirmedCount++;
           } else if (status === 'overdue') {
-            result.overdue += amount;
+            result.overdue += valorPrevisto;
             result.overdueCount++;
           } else {
-            result.toReceive += amount;
+            result.toReceive += valorPrevisto;
             result.toReceiveCount++;
           }
         }
@@ -1832,7 +1836,11 @@ export class ReportService {
 
       installments.forEach((inst) => {
         const status = this.getInstallmentStatus(inst);
-        const amount = inst.paidAmount || inst.amount;
+        // O realizado e o que foi pago. O fallback para `amount` mascarava
+        // parcela marcada como paga sem valor registrado, inflando o card
+        // de recebidos/pagos com o valor de face da parcela.
+        const valorPago = inst.paidAmount ?? 0;
+        const valorPrevisto = inst.amount;
         const isPaidInPeriod =
           inst.paidDate &&
           inst.paidDate >= startDate &&
@@ -1842,18 +1850,18 @@ export class ReportService {
 
         if (status === 'received') {
           if (isPaidInPeriod) {
-            result.received += amount;
+            result.received += valorPago;
             result.receivedCount++;
           }
         } else if (isDueInPeriod) {
           if (status === 'confirmed') {
-            result.confirmed += amount;
+            result.confirmed += valorPrevisto;
             result.confirmedCount++;
           } else if (status === 'overdue') {
-            result.overdue += amount;
+            result.overdue += valorPrevisto;
             result.overdueCount++;
           } else {
-            result.toReceive += amount;
+            result.toReceive += valorPrevisto;
             result.toReceiveCount++;
           }
         }
@@ -4393,8 +4401,10 @@ export class ReportService {
    *
    * Mesma base do gráfico "Produtos mais vendidos" — orçamentos aprovados no
    * período cuja O.S. não está cancelada — porém sem o corte de top 10. A
-   * quantidade sai de `resolveCommercialQuantity`, a mesma regra que a NF-e
-   * usa em qCOM/uCOM, para o sistema não ganhar um terceiro jeito de contar.
+   * quantidade sai de `resolveCommercialQuantity` com a "Unidade comercial"
+   * do cadastro fiscal, a mesma regra da NF-e em qCOM/uCOM: placa cadastrada
+   * em UN conta peças, em M2 conta área. Quem confere o vendido contra as
+   * notas emitidas vê o mesmo número.
    */
   async getProductsSold(
     companyId: string,
@@ -4411,7 +4421,13 @@ export class ReportService {
         },
       },
       include: {
-        product: { select: { id: true, name: true } },
+        product: {
+          select: {
+            id: true,
+            name: true,
+            fiscalData: { select: { commercialUnit: true } },
+          },
+        },
         // O material de venda direta, na unidade dele (ORG-1)
         material: { select: { name: true, unit: true } },
         materialVariation: { select: { brand: true, color: true } },
@@ -4435,11 +4451,17 @@ export class ReportService {
     const totals = new Map<string, ProductSoldItem>();
 
     quotationProducts.forEach((qp) => {
-      const { quantity, unit } = resolveCommercialQuantity(
+      const comercial = resolveCommercialQuantity(
         qp.quantity,
         qp.items,
-        materialUnitCode(qp.material?.unit),
+        qp.product?.fiscalData?.commercialUnit ?? null,
       );
+      const { quantity } = comercial;
+      // O material de venda direta não tem composição: a quantidade já está
+      // na unidade dele (ORG-1), e a nota sai nela
+      const unit =
+        (!qp.items?.length && materialUnitCode(qp.material?.unit)) ||
+        comercial.unit;
       const sold = soldItemOf(qp);
       const key = `${sold.key}|${unit}`;
       const current = totals.get(key) ?? {

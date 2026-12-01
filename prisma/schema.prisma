@@ -121,6 +121,7 @@ model Company {
   invoicyConfigs         InvoicyConfig[]
   fiscalOnboarding       FiscalOnboardingRequest[]
   environmentCredentials CompanyEnvironmentCredential[]
+  fiscalDrafts           FiscalStandaloneDraft[]
   nfes                   Nfe[]
   nfses                  Nfse[]
   nfseServicos           NfseServico[]
@@ -1880,6 +1881,7 @@ model Order {
   nfes             Nfe[]
   nfeOrders        NfeOrder[]
   nfses            Nfse[]
+  nfseOrders       NfseOrder[]
   nfces            Nfce[]
   files            OrderFile[]
 
@@ -3980,6 +3982,26 @@ model NfeOrder {
   @@map("nfe_orders")
 }
 
+/// Ordens que entraram numa NFS-e consolidada.
+///
+/// `Nfse.orderId` guarda uma ordem so'. Na emissao consolidada ele ficava com
+/// a primeira e as demais nao tinham vinculo nenhum: apareciam como "Nao
+/// emitida" na listagem e passavam pela guarda de duplicidade, que le
+/// `order.nfses`. A lista completa existia apenas dentro de `draftData`, que
+/// nenhuma consulta olhava. Esta tabela e' o espelho do NfeOrder para a NFS-e.
+model NfseOrder {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  nfseId    String
+  orderId   String
+  nfse      Nfse     @relation(fields: [nfseId], references: [id], onDelete: Cascade)
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([nfseId, orderId])
+  @@index([orderId])
+  @@map("nfse_orders")
+}
+
 enum NfeCorrectionStatus {
   PENDING // sequência reservada, evento ainda não confirmado pela SEFAZ
   REGISTERED // evento registrado (cStat 135 ou 136)
@@ -4176,6 +4198,7 @@ model Nfse {
 
   company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   order         Order?         @relation(fields: [orderId], references: [id])
+  nfseOrders    NfseOrder[]
   quotation     Quotation?     @relation(fields: [quotationId], references: [id])
   invoicyConfig InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: Restrict)
 
@@ -4380,6 +4403,45 @@ model SystemSetting {
   @@map("system_settings")
 }
 
+/// Atendimento no WhatsApp: pergunta e resposta que o robô tirou de uma
+/// conversa resolvida pela equipe, esperando o superadmin aprovar ou descartar.
+/// Chega já sem dado pessoal. Aprovada ou descartada, a linha sai.
+model SupportSuggestion {
+  id             String   @id @default(uuid())
+  createdAt      DateTime @default(now())
+  /// "plataforma" no suporte do próprio sistema.
+  tenantId       String
+  /// A camada dona do conhecimento: "plataforma" ou "cliente".
+  owner          String
+  conversationId Int
+  question       String
+  answer         String
+  why            String   @default("")
+  /// Quando o robô gerou a sugestão.
+  suggestedAt    DateTime
+
+  @@index([owner, tenantId, createdAt])
+  @@map("support_suggestions")
+}
+
+/// Atendimento no WhatsApp: cada passagem do robô para a equipe, para o
+/// relatório do que o robô não soube. O trecho chega sem dado pessoal.
+model SupportGapEvent {
+  id             String   @id @default(uuid())
+  createdAt      DateTime @default(now())
+  tenantId       String
+  accountId      Int
+  conversationId Int
+  category       String
+  topic          String
+  reason         String   @default("")
+  excerpt        String   @default("")
+  at             DateTime
+
+  @@index([tenantId, at])
+  @@map("support_gap_events")
+}
+
 model Coupon {
   id                String         @id @default(uuid())
   code              String         @unique
@@ -4446,6 +4508,35 @@ enum FiscalDocType {
   NFCE
 }
 
+/// Nota avulsa que ainda esta' sendo digitada.
+///
+/// Fica em tabela propria, e nao nas tabelas de nota: um rascunho nao e'
+/// documento fiscal. Na NFC-e isso seria impossivel de qualquer forma, porque
+/// `nfces` tem unique de (empresa, numero, serie, ambiente) e dois rascunhos
+/// colidiriam entre si — ou com a numeracao de uma emissao futura.
+///
+/// `payload` guarda o corpo do formulario como ele e' enviado na emissao, para
+/// a tela retomar exatamente de onde parou.
+model FiscalStandaloneDraft {
+  id            String        @id @default(uuid())
+  companyId     String
+  docType       FiscalDocType
+  /// Resumo para a listagem, sem precisar abrir o payload.
+  description   String?
+  totalValue    Float         @default(0)
+  payload       Json
+  createdBy     String?
+  createdByName String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, docType])
+  @@index([companyId, updatedAt])
+  @@map("fiscal_standalone_drafts")
+}
+
 enum FiscalEnvironmentStatus {
   DRAFT
   VALIDATING
@@ -4459,6 +4550,10 @@ enum FiscalConfigAction {
   ENVIRONMENT_CONFIG_CREATE
   CREDENTIALS_ROTATE
   ENVIRONMENT_ACTIVATED
+  /// Ambiente que estava READY voltou para rascunho e exige nova ativacao.
+  /// Isso acontecia sem registro nenhum: o emissor perdia a ativacao de
+  /// producao e nada no historico dizia por que.
+  ENVIRONMENT_DEMOTED
   VALIDATION_RUN
   READ_CREDENTIALS
   CERTIFICATE_UPLOADED

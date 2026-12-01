@@ -1,0 +1,54 @@
+# Proxy da instância do atendimento, com TLS automático (Let's Encrypt). Adaptado de
+# atendimento/modelos/implantacao/Caddyfile.
+{
+	servers {
+		# Desde a 2.11.4 o Caddy descarta cabeçalhos com sublinhado. O adaptador do OpenWA chama a API do
+		# Chatwoot com o token em api_access_token: sem esta linha ele leva 401 e a mensagem do WhatsApp
+		# não vira conversa. É o único que precisa passar (opção da 2.11.6).
+		expected_underscore_headers api_access_token
+	}
+}
+
+atendimento.atrupe.com.br {
+	encode gzip
+
+	# A página que cria o super administrador do Chatwoot fica fechada para todos: robôs de varredura
+	# visitam um domínio novo minutos depois do certificado. Ela só abre para o IP de quem vai criar a
+	# conta, com ATENDIMENTO_ONBOARDING_IP no compose (implantacao/LEIA-ME.md, "Primeira implantação").
+	# Fica num handle porque os blocos handle são exclusivos entre si e o Caddy roda um respond solto
+	# só depois deles.
+	@onboarding {
+		path /installation /installation/*
+		not remote_ip {$ATENDIMENTO_ONBOARDING_IP:127.0.0.1/32}
+	}
+	handle @onboarding {
+		respond 404
+	}
+
+	# O robô recebe os avisos do Chatwoot em https://atendimento.atrupe.com.br/robo/chatwoot.
+	handle_path /robo/* {
+		reverse_proxy robo:8080
+	}
+
+	# O ícone do Atrupe no painel (LOGO_THUMBNAIL, marca.icone em escolhas.json), servido daqui para
+	# não depender de um deploy do front. O Chatwoot o desenha num quadrado: o arquivo é quadrado.
+	handle_path /atrupe-marca/* {
+		root * /srv/marca
+		file_server
+	}
+
+	handle {
+		reverse_proxy chatwoot-rails:3000
+	}
+}
+
+wa.atrupe.com.br {
+	# Só a API (protegida pela chave) e os avisos assinados do Chatwoot. O painel do OpenWA não fica exposto.
+	@api path /api/*
+	handle @api {
+		reverse_proxy openwa:2785
+	}
+	handle {
+		respond 404
+	}
+}

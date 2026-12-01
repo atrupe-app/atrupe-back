@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -53,6 +54,10 @@ import {
   PaymentHoldReleaser,
   releaseHeldSales,
 } from 'src/core/sale/quotation/payment-hold';
+import {
+  resolveTitleStatus,
+  parcelasComPagamento,
+} from '../utils/title-status.util';
 
 /**
  * A marcação "⚠️ Pendência" do título (PA-5): a venda que ele libera,
@@ -332,24 +337,9 @@ export class ReceivableService {
           select: { status: true },
         });
 
-        const hasCancelled = allInstallments.some(
-          (inst) => inst.status === 'CANCELED',
-        );
-        const hasPending = allInstallments.some(
-          (inst) => inst.status === 'PENDING',
-        );
-        const allPaid = allInstallments.every((inst) => inst.status === 'PAID');
-
-        let newStatus: PaymentStatus;
-        if (hasCancelled) {
-          newStatus = PaymentStatus.CANCELED;
-        } else if (hasPending) {
-          newStatus = PaymentStatus.PENDING;
-        } else if (allPaid) {
-          newStatus = PaymentStatus.PAID;
-        } else {
-          newStatus = PaymentStatus.PENDING;
-        }
+        const newStatus =
+          resolveTitleStatus(allInstallments.map((inst) => inst.status)) ??
+          PaymentStatus.PENDING;
 
         await tx.receivable.update({
           where: { id: receivable.id },
@@ -810,6 +800,19 @@ export class ReceivableService {
         if (held) throw new Error(HOLD_RECEIVABLE_CANCEL);
       }
 
+      // Receita recebida nao se cancela: o dinheiro entrou e esta no caixa.
+      // Cancelar sumia com ele do relatorio financeiro sem estornar nada.
+      const recebidas = parcelasComPagamento(receivable.installments);
+      if (recebidas.length > 0) {
+        const total = recebidas.reduce(
+          (soma, parcela) => soma + (parcela.paidAmount ?? 0),
+          0,
+        );
+        throw new BadRequestException(
+          `Não é possível cancelar: esta conta tem ${recebidas.length} parcela(s) com pagamento registrado (R$ ${(total / 100).toFixed(2)}). Desfaça o pagamento antes de cancelar.`,
+        );
+      }
+
       // Atualiza o status de todas as parcelas com status "PENDING" para "CANCELED"
       const updates = receivable.installments
         .filter((installment) => installment.status === 'PENDING')
@@ -856,6 +859,10 @@ export class ReceivableService {
 
       return { message: 'Conta a receber cancelada com sucesso.' };
     } catch (error) {
+      // Erro de regra de negocio precisa chegar na tela: sem isso a guarda
+      // virava falha silenciosa e a tela achava que tinha cancelado. O resto
+      // segue engolido como antes (divida tecnica ja registrada nos testes).
+      if (error instanceof HttpException) throw error;
       this.logger.error('Erro ao cancelar conta a receber', error.stack);
     }
   }
@@ -1007,6 +1014,15 @@ export class ReceivableService {
         subCategoryId: differenceCategoryId,
       },
     );
+
+    // Barrado aqui, antes de qualquer escrita: a baixa grava a parcela
+    // numa transacao e so depois compensa, entao valor zerado deixaria a
+    // parcela PAGA com paidAmount zerado e a compensacao falhando fora dela.
+    if (!(amount > 0)) {
+      throw new BadRequestException(
+        'Informe o valor recebido para dar baixa na parcela.',
+      );
+    }
 
     // Validar se o título possui natureza e categoria configuradas
     if (
@@ -1373,6 +1389,16 @@ export class ReceivableService {
 
       const amount = installment.paidAmount || 0;
       const bankAccountId = installment.bankAccountId;
+
+      // Compensar e a baixa de um pagamento que ja existe. Sem valor
+      // registrado, a parcela virava PAGA com paidAmount zerado e o caixa
+      // recebia um lancamento de R$ 0,00 — dinheiro que o relatorio
+      // financeiro exibia pelo valor de face da parcela.
+      if (amount <= 0) {
+        throw new BadRequestException(
+          'Esta parcela não tem pagamento registrado para compensar. Registre o recebimento antes de compensar.',
+        );
+      }
 
       if (!bankAccountId) {
         throw new BadRequestException(
@@ -2119,28 +2145,12 @@ export class ReceivableService {
       return;
     }
 
-    // Define as condições para os diferentes status da movimentação
-    const hasCancelled = installments.some(
-      (inst) => inst.status === PaymentStatus.CANCELED,
-    );
-    const hasPending = installments.some(
-      (inst) => inst.status === PaymentStatus.PENDING,
-    );
-    const allPaid = installments.every(
-      (inst) => inst.status === PaymentStatus.PAID,
+    // PENDING cobre o vencido: OVERDUE e calculado nas consultas.
+    const newStatus = resolveTitleStatus(
+      installments.map((inst) => inst.status),
     );
 
-    let newStatus: PaymentStatus;
-
-    if (hasCancelled) {
-      newStatus = PaymentStatus.CANCELED;
-    } else if (hasPending) {
-      // Se tem pendentes, salva como PENDING no banco
-      // O status OVERDUE será calculado dinamicamente nas queries quando necessário
-      newStatus = PaymentStatus.PENDING;
-    } else if (allPaid) {
-      newStatus = PaymentStatus.PAID;
-    } else {
+    if (!newStatus) {
       this.logger.error(
         `Não foi possível determinar o status para a movimentação ${receivableId}`,
       );

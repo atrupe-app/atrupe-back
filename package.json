@@ -68,7 +68,17 @@
     "contas-teste": "node dist/src/scripts/test-accounts/seed-test-accounts.js",
     "contas-teste:dry": "node dist/src/scripts/test-accounts/seed-test-accounts.js --dry-run",
     "contas-teste:dev": "ts-node -r tsconfig-paths/register src/scripts/test-accounts/seed-test-accounts.ts",
-    "contas-teste:dry:dev": "ts-node -r tsconfig-paths/register src/scripts/test-accounts/seed-test-accounts.ts --dry-run"
+    "contas-teste:dry:dev": "ts-node -r tsconfig-paths/register src/scripts/test-accounts/seed-test-accounts.ts --dry-run",
+    "produtos:legado": "node dist/src/scripts/fix-legacy-products.js",
+    "produtos:legado:dev": "ts-node src/scripts/fix-legacy-products.ts",
+    "documentos:quantidade": "node dist/src/scripts/normalize-imported-line-quantity.js",
+    "documentos:quantidade:dev": "ts-node src/scripts/normalize-imported-line-quantity.ts",
+    "produtos:salvar-no-produto": "node dist/src/scripts/repair-nfe-saved-product-prices.js",
+    "produtos:salvar-no-produto:dev": "ts-node src/scripts/repair-nfe-saved-product-prices.ts",
+    "financeiro:vinculos": "node dist/src/scripts/link-imported-financial-parties.js",
+    "financeiro:vinculos:dev": "ts-node src/scripts/link-imported-financial-parties.ts",
+    "fornecedores:enderecos": "node dist/src/scripts/dedupe-supplier-addresses.js",
+    "fornecedores:enderecos:dev": "ts-node src/scripts/dedupe-supplier-addresses.ts"
   },
   "dependencies": {
     "@nestjs-modules/mailer": "^2.0.2",

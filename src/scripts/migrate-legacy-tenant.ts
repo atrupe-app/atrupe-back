@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import * as mysql from 'mysql2/promise';
 import { ImportService } from '../core/import/import.service';
 import { ProductFiscalService } from '../core/fiscal/product-fiscal/product-fiscal.service';
+import { IcmsAliquotaInternaService } from '../core/fiscal/shared/icms-aliquota-interna.service';
 import { resolveCompanyByEmail } from './preflight-financial-import';
 import {
   EXTRACTORS,
@@ -53,6 +54,7 @@ export { assertSameCompany, onlyDigits } from './legacy-destination-guard';
  */
 export interface SimulatedKeys {
   client: Set<string>;
+  supplier: Set<string>;
   employee: Set<string>;
   product: Set<string>;
   paymentCondition: Set<string>;
@@ -67,7 +69,9 @@ export interface SimulatedKeys {
  */
 const RESOLVED_BY_LOAD_ORDER: Record<string, keyof SimulatedKeys> = {
   ClienteCodigoLegado: 'client',
+  FornecedorCodigoLegado: 'supplier',
   VendedorCodigoLegado: 'employee',
+  ColaboradorCodigoLegado: 'employee',
   ProdutoCodigo: 'product',
   CondicaoPagamentoCodigoLegado: 'paymentCondition',
 };
@@ -114,6 +118,19 @@ export interface StepPreparation {
 }
 
 const dataBr = (iso: string) => iso.split('-').reverse().join('/');
+
+/** "UN 396 · M2 70 · M 10": quantos produtos entram em cada unidade. */
+export function unitBreakdown(rows: { unidadeMedida?: string }[]): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const unit = row.unidadeMedida?.trim().toUpperCase() || 'sem unidade';
+    counts.set(unit, (counts.get(unit) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([unit, total]) => `${unit} ${total}`)
+    .join(' · ');
+}
 
 /**
  * Decide o que a etapa faz antes de gravar, numa conta que pode não estar
@@ -163,9 +180,38 @@ export async function prepareStep(
   }
 
   if (extractor.entity === 'product') {
+    // Conta criada só para a migração: os produtos de exemplo não são do
+    // cliente. Adotados, ficavam no lugar do produto do legado com o preço de
+    // exemplo, e o código deles impedia a carga de criar o produto que tinha o
+    // mesmo código. Saem de linha antes da carga, com o código liberado.
+    let examples: { id: string; code: string }[] = [];
+    if (fullHistory) {
+      examples = await internals.findExampleProducts(companyId);
+
+      if (examples.length > 0) {
+        const renamed = dryRun
+          ? []
+          : await internals.retireExampleProducts(
+              companyId,
+              examples,
+              rows.map((row) => row.codigo).filter(Boolean),
+            );
+
+        prep.notes.push(
+          `${examples.length} produto(s) de exemplo da conta ` +
+            `${dryRun ? 'serão inativados' : 'inativados'} antes da carga, ` +
+            `porque a conta foi criada para a migração.` +
+            (renamed.length > 0
+              ? ` Código liberado para o legado: ${renamed.join(', ')}.`
+              : ''),
+        );
+      }
+    }
+
     const { adopted, withoutItem } = await internals.findProductAdoptions(
       rows,
       companyId,
+      new Set(examples.map((example) => example.id)),
     );
     prep.adopted = adopted.length;
 
@@ -174,6 +220,21 @@ export async function prepareStep(
         `${withoutItem.length} produto(s) da conta com o mesmo código não têm ` +
           `item cadastrado, e a venda que os usa vai falhar: ` +
           `${withoutItem.slice(0, 10).join(', ')}`,
+      );
+    }
+
+    // A unidade errada não reprova linha nenhuma: a Terabyte passou na
+    // simulação com os 70 produtos por m² entrando como unidade. Mostrar a
+    // contagem deixa o operador ver, antes de gravar, uma gráfica sem m².
+    if (rows.length > 0) {
+      prep.notes.push(`Unidades: ${unitBreakdown(rows)}.`);
+    }
+
+    const inativos = rows.filter((row) => row.ativo === 'NAO').length;
+    if (inativos > 0) {
+      prep.notes.push(
+        `${inativos} produto(s) inativo(s) no legado entram inativos: ` +
+          `ficam no histórico das vendas, fora da listagem.`,
       );
     }
   }
@@ -315,7 +376,7 @@ export interface StepResult {
   errors: { row: number; codigoLegado: string; error: string }[];
 }
 
-async function runStep(
+export async function runStep(
   service: ImportService,
   legacy: mysql.Connection,
   base: string,
@@ -349,6 +410,8 @@ async function runStep(
   // Registra o que esta etapa disponibiliza para as seguintes.
   if (extractor.entity === 'client') {
     rows.forEach((r) => simulated.client.add(r.codigoLegado));
+  } else if (extractor.entity === 'supplier') {
+    rows.forEach((r) => simulated.supplier.add(r.codigoLegado));
   } else if (extractor.entity === 'employee') {
     rows.forEach((r) => simulated.employee.add(r.codigoLegado));
   } else if (extractor.entity === 'product') {
@@ -618,6 +681,7 @@ export async function migrateLegacyTenant(
     const results: StepResult[] = [];
     const simulated: SimulatedKeys = {
       client: new Set(),
+      supplier: new Set(),
       employee: new Set(),
       product: new Set(),
       paymentCondition: new Set(),
@@ -702,7 +766,12 @@ function service(prisma: PrismaClient) {
   return new ImportService(
     prisma as any,
     null as any,
-    new ProductFiscalService(prisma as any),
+    // A alíquota interna por UF só é consultada pela correção de tributação em
+    // massa, que não roda na importação: o script monta o service sem ela.
+    new ProductFiscalService(
+      prisma as any,
+      new IcmsAliquotaInternaService(prisma as any),
+    ),
   );
 }
 
@@ -738,8 +807,9 @@ async function main() {
 
   const prisma = new PrismaClient();
 
-  // Quem escreve o acompanhamento é este processo, não a API: assim o registro
-  // chega ao fim mesmo que a API reinicie durante a carga.
+  // Quem escreve o acompanhamento é este processo, não a API. Ele roda dentro
+  // do contêiner da API: um deploy no meio da carga mata os dois, e quem
+  // encerra o registro órfão é a API nova ao subir (MigrationService).
   const registrar = async (data: any) => {
     if (!runId) return;
     try {

@@ -380,6 +380,9 @@ export class ProductService {
                   select: {
                     ncm: true,
                     cest: true,
+                    // A busca de produtos da nota fiscal escolhe valor e unidade
+                    // pela unidade comercial cadastrada.
+                    commercialUnit: true,
                     cfopInState: true,
                     cfopOutState: true,
                     icmsCst: true,
@@ -807,9 +810,10 @@ export class ProductService {
       const itemsWithoutId = items?.filter((item) => !item.id);
 
       // Identificar IDs dos itens presentes no banco e não enviados no body.
-      // Sem `items` no corpo, a edição é parcial (descritivo, permissões):
-      // nenhum item sai. Antes, o PATCH sem a lista apagava todos os itens
-      // e as referências deles nos itens de orçamento
+      // Sem `items` no corpo, a edição é parcial (descritivo, permissões, o
+      // "Salvar no produto" da nota): nenhum item sai. Antes, o PATCH sem a
+      // lista apagava todos os itens e as referências deles nos itens de
+      // orçamento, junto com as composições das O.S.
       const existingItemIds = product.items.map((item) => item.id);
       const incomingItemIds = itemsWithId?.map((item) => item.id) || [];
       const itemsToRemove = updateProductDto.items
@@ -869,9 +873,12 @@ export class ProductService {
           ...(updateProductDto.status !== undefined && {
             status: updateProductDto.status,
           }),
+          // Descritivo apagado na tela chega como '' e precisa gravar null:
+          // com `|| undefined` o Prisma não mexia e o texto antigo voltava.
           ...(updateProductDto.technicalDescription !== undefined && {
-            technicalDescription:
-              updateProductDto.technicalDescription || undefined,
+            technicalDescription: updateProductDto.technicalDescription?.trim()
+              ? updateProductDto.technicalDescription
+              : null,
           }),
           ...(updateProductDto.allowEditDescription !== undefined && {
             allowEditDescription: updateProductDto.allowEditDescription,
@@ -885,16 +892,20 @@ export class ProductService {
           ...(updateProductDto.minQuantity !== undefined && {
             minQuantity: updateProductDto.minQuantity,
           }),
-          items: {
-            upsert: itemsWithId?.map((item) => ({
-              where: { id: item.id },
-              create: item,
-              update: item,
-            })),
-            create: itemsWithoutId?.map((item) => ({ ...item })),
-          },
+          // Corpo sem `items` não mexe nos itens
+          ...(items && {
+            items: {
+              upsert: itemsWithId?.map((item) => ({
+                where: { id: item.id },
+                create: item,
+                update: item,
+              })),
+              create: itemsWithoutId?.map((item) => ({ ...item })),
+            },
+          }),
           // Sem `productionStages` nem `items` no corpo, as etapas ficam
-          // como estão
+          // como estão (o "Salvar no produto" da nota manda só os itens: as
+          // etapas gravadas ficam, com os fixos das unidades)
           ...(nextStages !== undefined && {
             productionStages: JSON.parse(JSON.stringify(nextStages)),
           }),

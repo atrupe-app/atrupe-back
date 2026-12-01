@@ -1,0 +1,1224 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import {
+  AtendimentoEscolhas,
+  AtendimentoKit,
+  loadAtendimentoKit,
+  readEscolhas,
+} from './atendimento-kit';
+import {
+  ParsedSupportBase,
+  TEAM_HOURS,
+  applySupportBase,
+  parseSupportBase,
+  readDefaultSupportBase,
+} from './atendimento-base-suporte';
+import { AtendimentoTools, PERFIS_DECLARADOS } from './atendimento-tools';
+import {
+  AtendimentoPerson,
+  AtendimentoStore,
+  PLATFORM_TENANT,
+} from './atendimento.store';
+
+import type {
+  BotRequest,
+  ProjectTool,
+} from '../../../atendimento/base/server/bot-contract.mjs';
+import type { SupportState } from '../../../atendimento/base/server/provision.mjs';
+import type {
+  AiSettings,
+  DeclaredProfile,
+  PlatformSettings,
+  Scope,
+} from '../../../atendimento/base/shared/settings.mjs';
+
+/**
+ * Os perfis de quem escreve que o Atrupe sabe dizer (perfilDoContato). O
+ * superadmin escreve na tela do robô o que muda em cada um.
+ */
+const DECLARED_PROFILES: DeclaredProfile[] = PERFIS_DECLARADOS.map(
+  ({ key, label, description }) => ({ key, label, description }),
+);
+
+/** Como o serviço obtém a base do kit e as escolhas; trocado nos testes. */
+export const ATENDIMENTO_KIT = Symbol('ATENDIMENTO_KIT');
+export interface AtendimentoKitSource {
+  load(): Promise<AtendimentoKit>;
+  escolhas(): AtendimentoEscolhas;
+  /** A base de suporte que acompanha o código (atendimento/conhecimento). */
+  defaultBase(): ParsedSupportBase | null;
+}
+export const defaultKitSource: AtendimentoKitSource = {
+  load: loadAtendimentoKit,
+  escolhas: readEscolhas,
+  defaultBase: readDefaultSupportBase,
+};
+
+export interface Answer {
+  status: number;
+  body: unknown;
+}
+
+/** Falta configuração do atendimento neste ambiente (homolog, máquina local). */
+export class AtendimentoNaoConfigurado extends Error {
+  readonly code = 'nao_configurado';
+  constructor(readonly missing: string) {
+    super(`Falta a variável de ambiente ${missing} do atendimento.`);
+  }
+}
+
+function required(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new AtendimentoNaoConfigurado(name);
+  return value;
+}
+
+/** Lidas na hora do uso: a API sobe sem elas e o resto do sistema segue. */
+const env = {
+  chatwootUrl: () => required('CHATWOOT_URL'),
+  chatwootPublicUrl: () => required('CHATWOOT_PUBLIC_URL'),
+  platformToken: () => required('CHATWOOT_PLATFORM_TOKEN'),
+  botPublicUrl: () => required('SUPPORT_BOT_PUBLIC_URL'),
+  botSecret: () => required('SUPPORT_BOT_SECRET'),
+  serviceEmailDomain: () => required('SUPPORT_SERVICE_EMAIL_DOMAIN'),
+  openwaUrl: () => required('OPENWA_URL'),
+  openwaPublicUrl: () => required('OPENWA_PUBLIC_URL'),
+  openwaApiKey: () => required('OPENWA_API_KEY'),
+};
+
+/** O atendimento está ligado neste ambiente (as variáveis do Chatwoot existem). */
+export function atendimentoConfigurado(): boolean {
+  return [
+    'CHATWOOT_URL',
+    'CHATWOOT_PLATFORM_TOKEN',
+    'SUPPORT_BOT_SECRET',
+  ].every((name) => Boolean(process.env[name]?.trim()));
+}
+
+/**
+ * O provedor de IA padrão do robô. O kit sugere Anthropic; dá para trocar
+ * pelo ambiente sem mexer no código, por exemplo para o OpenRouter:
+ * SUPPORT_AI_PROVIDER=openai, SUPPORT_AI_BASE_URL=https://openrouter.ai/api/v1,
+ * SUPPORT_AI_KEY_ENV=OPENROUTER_API_KEY e SUPPORT_AI_MODEL=<modelo>.
+ */
+function defaultAi(): Partial<AiSettings> {
+  const provider = (process.env.SUPPORT_AI_PROVIDER?.trim() ||
+    'anthropic') as AiSettings['provider'];
+  const ai: Partial<AiSettings> = {
+    provider,
+    model:
+      process.env.SUPPORT_AI_MODEL?.trim() ||
+      (provider === 'anthropic' ? 'claude-opus-5-5' : null),
+    effort:
+      process.env.SUPPORT_AI_EFFORT?.trim() ||
+      (provider === 'anthropic' ? 'low' : null),
+  };
+  // A parte fixa do prompt (persona, instruções e base) fica no cache do
+  // provedor. Com poucas conversas, uma hora rende mais leituras do cache que
+  // os 5 minutos padrão (decisão de 16/11/2026); SUPPORT_AI_CACHE_TTL=5m volta.
+  const cacheTtl =
+    process.env.SUPPORT_AI_CACHE_TTL?.trim() ||
+    (provider === 'anthropic' ? '1h' : '');
+  if (cacheTtl === '1h' || cacheTtl === '5m') ai.cache_ttl = cacheTtl;
+  if (process.env.SUPPORT_AI_BASE_URL?.trim()) {
+    ai.base_url = process.env.SUPPORT_AI_BASE_URL.trim();
+  }
+  if (process.env.SUPPORT_AI_KEY_ENV?.trim()) {
+    ai.key_env = process.env.SUPPORT_AI_KEY_ENV.trim();
+  }
+  return ai;
+}
+
+const forbidden = (message: string): Answer => ({
+  status: 403,
+  body: { code: 'forbidden', message },
+});
+
+const CONTACT_CACHE_MS = 60_000;
+
+/** Só os dígitos, com o código do país: é o que o link wa.me aceita. */
+export function whatsappDigits(phone: string | null | undefined) {
+  const digits = String(phone ?? '').replace(/\D/g, '');
+  return digits.length >= 10 && digits.length <= 15 ? digits : null;
+}
+
+/**
+ * O atendimento do Atrupe pelo WhatsApp, no modelo "plataforma": o Atrupe
+ * atende os próprios clientes, numa conta só do Chatwoot. O contexto do robô
+ * (a camada da plataforma) só o superadmin lê e grava; a equipe que entra no
+ * painel são os superadmins ativos.
+ *
+ * Porte de `atendimento/modelos/next/lib/atendimento.ts` do kit para o Nest:
+ * a regra é a da base (`atendimento/base`), que não se edita.
+ */
+@Injectable()
+export class AtendimentoService {
+  private readonly logger = new Logger(AtendimentoService.name);
+  private tools: Promise<ProjectTool[]> | null = null;
+  private contactCache: { at: number; value: string | null } | null = null;
+
+  constructor(
+    private readonly store: AtendimentoStore,
+    private readonly projectTools: AtendimentoTools,
+    @Inject(ATENDIMENTO_KIT) private readonly source: AtendimentoKitSource,
+  ) {}
+
+  private async kit(): Promise<AtendimentoKit> {
+    const modelo = this.source.escolhas().modelo;
+    if (modelo !== 'plataforma') {
+      throw new Error(
+        `atendimento/escolhas.json está com o modelo "${modelo}"; esta ligação implementa só o modelo "plataforma".`,
+      );
+    }
+    return this.source.load();
+  }
+
+  private declaredTools(): Promise<ProjectTool[]> {
+    if (!this.tools) {
+      this.tools = this.kit().then((kit) => this.projectTools.build(kit));
+      this.tools.catch(() => (this.tools = null));
+    }
+    return this.tools;
+  }
+
+  person(userId: string): Promise<AtendimentoPerson | null> {
+    return this.store.findPerson(userId);
+  }
+
+  /**
+   * A camada da plataforma. Antes do primeiro salvamento, o ponto de partida
+   * é a base de suporte que acompanha o código, com o horário da equipe.
+   */
+  async platformSettings(): Promise<PlatformSettings> {
+    const saved = await this.store.loadPlatformSettings();
+    if (saved) return saved;
+    const kit = await this.kit();
+    const base = this.source.defaultBase();
+    return {
+      ...kit.settings.defaultPlatformSettings('Atrupe'),
+      // Começa sugerindo à equipe, sem responder sozinho: o superadmin passa
+      // para "responder" quando o conhecimento estiver bom.
+      mode: 'sugestao',
+      instructions: base?.instructions ?? '',
+      knowledge: (base?.knowledge ?? []).map(({ q, a }) => ({ q, a })),
+      hours: TEAM_HOURS,
+      // A base de suporte diz que o robô não acessa a conta do cliente:
+      // nenhuma consulta ligada até o superadmin decidir o contrário.
+      tools_enabled: [],
+    };
+  }
+
+  /**
+   * Uma versão nova da base de suporte (Markdown), aplicada sobre o contexto
+   * atual sem gravar: a tela mostra o resultado e o superadmin salva.
+   */
+  async importBase(
+    person: AtendimentoPerson | null,
+    markdown: unknown,
+  ): Promise<Answer> {
+    if (!this.canEdit(person, 'plataforma')) {
+      return forbidden('Você não pode mudar esta parte do robô.');
+    }
+    const text = typeof markdown === 'string' ? markdown : '';
+    if (!text.trim() || text.length > 400_000) {
+      return {
+        status: 422,
+        body: {
+          code: 'invalid',
+          message:
+            'Envie o texto da base de suporte em Markdown (até 400 mil caracteres).',
+        },
+      };
+    }
+    const parsed = parseSupportBase(text);
+    if (!parsed.knowledge.length) {
+      return {
+        status: 422,
+        body: {
+          code: 'invalid',
+          message:
+            'Não achei tópicos (títulos ###) na base. Confira se é o texto para o agente do WhatsApp.',
+        },
+      };
+    }
+    const kit = await this.kit();
+    const { settings, summary } = applySupportBase(
+      await this.platformSettings(),
+      parsed,
+    );
+    const declared = (await this.declaredTools()).map((tool) => tool.name);
+    const problems = kit.settings.validateSettings(settings, {
+      declaredTools: declared,
+      declaredProfiles: DECLARED_PROFILES,
+      scope: 'plataforma',
+    });
+    if (problems.length) {
+      return {
+        status: 422,
+        body: { code: 'invalid', message: problems[0].message, problems },
+      };
+    }
+    return { status: 200, body: { settings, summary } };
+  }
+
+  /** Só o superadmin mexe na camada da plataforma; não há camada de cliente. */
+  private canEdit(person: AtendimentoPerson | null, scope: Scope): boolean {
+    return scope === 'plataforma' && Boolean(person?.isSuperadmin);
+  }
+
+  /** Cria, se faltar, a conta no Chatwoot, a conta de serviço e o robô. */
+  async ensureAccount(): Promise<SupportState> {
+    const kit = await this.kit();
+    const escolhas = this.source.escolhas();
+    const current = (await this.store.loadState(PLATFORM_TENANT)) ?? {};
+    const next = await kit.provision.provisionAccount({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      state: current,
+      input: {
+        name: (await this.platformSettings()).brand || 'Suporte Atrupe',
+        locale: 'pt_BR',
+        featuresOff: escolhas.chatwoot?.features_off ?? [],
+        serviceEmail: `atendimento+${PLATFORM_TENANT}@${env.serviceEmailDomain()}`,
+        botName: escolhas.robo?.nome ?? 'Assistente virtual',
+        botUrl: env.botPublicUrl(),
+        // Conversa aberta e parada volta ao robô depois deste tempo (padrão
+        // da base: 8 horas; 0 desliga).
+        autoResolveHours: escolhas.chatwoot?.resolver_apos_horas,
+      },
+    });
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      await this.store.saveState(PLATFORM_TENANT, next);
+    }
+    return next;
+  }
+
+  /** O link de entrada no painel, já logado (5 minutos, uso único). */
+  async enterPanel(person: AtendimentoPerson | null): Promise<Answer> {
+    if (!person) {
+      return {
+        status: 401,
+        body: {
+          code: 'unauthenticated',
+          message: 'Entre no sistema para abrir o atendimento.',
+        },
+      };
+    }
+    const kit = await this.kit();
+    if (!kit.settings.canEnterPanel('plataforma', person)) {
+      // Quem perdeu o acesso e ainda estava na equipe sai do Chatwoot aqui;
+      // se o Chatwoot não responder, a conferência diária tira depois.
+      await this.removeFromPanel(person.key).catch(() => false);
+      return {
+        status: 403,
+        body: {
+          code: 'not_support_staff',
+          message:
+            'O atendimento é só para quem faz parte da equipe de atendimento.',
+        },
+      };
+    }
+    const state = await this.ensureAccount();
+    // A base grava as preferências do painel lateral a cada entrada e, só na
+    // primeira, a lista de conversas em "Todas": o Chatwoot abre em "Abertas",
+    // e a conversa que o robô atende fica "Pendente".
+    const { state: next, userId } = await kit.provision.ensureStaffUser({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      state,
+      person: { key: person.key, email: person.email, name: person.name },
+    });
+    await this.store.saveState(PLATFORM_TENANT, next);
+    const url = await kit.provision.ssoUrl({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      userId,
+    });
+    return { status: 200, body: { url } };
+  }
+
+  /**
+   * Tira a pessoa da equipe no Chatwoot; as conversas atribuídas a ela voltam
+   * para a fila. Nunca tira a conta de serviço nem a de repasse.
+   */
+  async removeFromPanel(personKey: string): Promise<boolean> {
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    if (!state?.staff?.[personKey]) return false;
+    const kit = await this.kit();
+    const { state: next, removed } = await kit.provision.removeStaffUser({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      state,
+      personKey,
+    });
+    await this.store.saveState(PLATFORM_TENANT, next);
+    return removed !== null;
+  }
+
+  /**
+   * Conferência da equipe: tira do Chatwoot quem deixou de ser superadmin
+   * ativo e aponta quem está na conta sem ter sido posto pelo sistema.
+   */
+  async syncPanelStaff() {
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    if (!state?.account_id) {
+      return { removed: [], unknown: [], skipped: 'no_account' as const };
+    }
+    const kit = await this.kit();
+    const result = await kit.provision.syncStaff({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      state,
+      keepKeys: await this.store.listPanelPeople(),
+    });
+    if (result.removed.length) {
+      await this.store.saveState(PLATFORM_TENANT, result.state);
+    }
+    return {
+      removed: result.removed,
+      unknown: result.unknown,
+      skipped: result.skipped,
+    };
+  }
+
+  async readSettings(
+    person: AtendimentoPerson | null,
+    scope: Scope,
+  ): Promise<Answer> {
+    if (!this.canEdit(person, scope)) {
+      return forbidden('Você não pode ver esta parte do robô.');
+    }
+    const kit = await this.kit();
+    const [settings, tools] = await Promise.all([
+      this.platformSettings(),
+      this.declaredTools(),
+    ]);
+    const editable = kit.settings.editableGroups(scope, 'plataforma', settings);
+    return {
+      status: 200,
+      body: {
+        model: 'plataforma',
+        scope,
+        settings,
+        editable,
+        // Os perfis de quem escreve: o cartão "Perfis" mostra um bloco para cada um.
+        profiles: DECLARED_PROFILES,
+        tools: tools.map(({ name, description }) => ({ name, description })),
+        media: await this.mediaSupport(kit, editable, settings),
+      },
+    };
+  }
+
+  /**
+   * O robô consegue ouvir áudio? A tela esconde "Ouvir áudios" quando ele não
+   * tem quem transcreva (o /health dele diz). Sem o endereço do robô neste
+   * ambiente (homolog), não se sabe: null, e a tela mostra tudo.
+   */
+  private async mediaSupport(
+    kit: AtendimentoKit,
+    editable: string[],
+    settings: PlatformSettings,
+  ): Promise<{ audio: boolean | null }> {
+    const botUrl = process.env.SUPPORT_BOT_PUBLIC_URL?.trim();
+    if (!editable.includes('midia') || !botUrl) return { audio: null };
+    return kit.contract.mediaSupport({
+      ai: { ...defaultAi(), ...(settings.ai ?? {}) },
+      botUrl,
+    });
+  }
+
+  async writeSettings(
+    person: AtendimentoPerson | null,
+    scope: Scope,
+    incoming: unknown,
+  ): Promise<Answer> {
+    if (!this.canEdit(person, scope)) {
+      return forbidden('Você não pode mudar esta parte do robô.');
+    }
+    const kit = await this.kit();
+    const declared = (await this.declaredTools()).map((tool) => tool.name);
+    const problems = kit.settings.validateSettings(incoming, {
+      declaredTools: declared,
+      declaredProfiles: DECLARED_PROFILES,
+      scope,
+    });
+    if (problems.length) {
+      return {
+        status: 422,
+        body: {
+          code: 'invalid',
+          message: 'Confira os campos marcados.',
+          problems,
+        },
+      };
+    }
+    const before = await this.platformSettings();
+    await this.store.savePlatformSettings(incoming as PlatformSettings);
+    this.logger.log(`Camada da plataforma do robô salva por ${person.key}.`);
+    const changed =
+      JSON.stringify(before.groups ?? null) !==
+      JSON.stringify((incoming as PlatformSettings).groups ?? null);
+    const aviso = changed ? await this.applyGroups() : null;
+    return { status: 200, body: { ok: true, ...(aviso ? { aviso } : {}) } };
+  }
+
+  /** O que vale para os grupos do WhatsApp: no modelo plataforma, a camada da plataforma. */
+  private async groupsFor() {
+    const kit = await this.kit();
+    return kit.settings.groupSettings({
+      model: 'plataforma',
+      platform: await this.platformSettings(),
+      client: null,
+    });
+  }
+
+  /**
+   * Grupos do WhatsApp (só na rota não oficial): liga ou desliga o repasse dos
+   * grupos no OpenWA conforme a configuração do robô e dá a cada grupo, no
+   * painel, o nome que ele tem no WhatsApp. Roda ao salvar a configuração e na
+   * conferência de 15 minutos, que nomeia os grupos novos.
+   */
+  async syncWhatsappGroups() {
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    if (
+      !state?.account_id ||
+      !(state.inboxes ?? []).some((inbox) => inbox.route === 'nao_oficial')
+    ) {
+      return { skipped: 'no_unofficial' as const };
+    }
+    const kit = await this.kit();
+    const groups = await this.groupsFor();
+    const result = await kit.provision.syncOpenWAGroups({
+      chatwootUrl: env.chatwootUrl(),
+      state,
+      openwaUrl: env.openwaUrl(),
+      openwaApiKey: env.openwaApiKey(),
+      relay: groups.mode !== 'fora',
+    });
+    return { skipped: null, mode: groups.mode, ...result };
+  }
+
+  /** Depois de salvar uma mudança nos grupos: aplica na hora; se o OpenWA não responder, a rotina aplica depois. */
+  private async applyGroups(): Promise<string | null> {
+    try {
+      await this.syncWhatsappGroups();
+      return null;
+    } catch (error) {
+      this.logger.warn(
+        `Grupos do WhatsApp não aplicados ao salvar: ${(error as { code?: string }).code ?? (error as Error).message}`,
+      );
+      return 'A configuração foi salva. A mudança nos grupos vale na próxima conferência, porque o WhatsApp não respondeu agora.';
+    }
+  }
+
+  /** Os grupos da equipe e quem pode entrar neles, para a tela Grupos da equipe. */
+  async teamGroups(person: AtendimentoPerson | null): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden(
+        'Só quem administra o atendimento cuida dos grupos da equipe.',
+      );
+    }
+    const [state, people] = await Promise.all([
+      this.store.loadState(PLATFORM_TENANT),
+      this.store.teamPeople(),
+    ]);
+    return {
+      status: 200,
+      body: {
+        grupos: Object.entries(state?.team_groups ?? {}).map(
+          ([chave, group]) => ({
+            chave,
+            nome: group.name,
+            membros: group.members,
+            etiquetas: group.labels,
+            arquivado: group.archived,
+          }),
+        ),
+        pessoas: people.map(({ key, name }) => ({ chave: key, nome: name })),
+      },
+    };
+  }
+
+  /**
+   * Cria (sem chave) ou muda um grupo da equipe: uma conversa interna no
+   * painel, vista só por quem está nela. Só entra quem pode atender (os
+   * superadmins ativos); quem ainda não abriu o painel entra na equipe agora.
+   */
+  async saveTeamGroup(
+    person: AtendimentoPerson | null,
+    body: {
+      chave?: string;
+      nome?: string;
+      membros?: string[];
+      etiquetas?: string[];
+    },
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode mudar os grupos da equipe.');
+    }
+    const kit = await this.kit();
+    const people = new Map(
+      (await this.store.teamPeople()).map((item) => [item.key, item]),
+    );
+    const members = (Array.isArray(body.membros) ? body.membros : []).filter(
+      (key) => typeof key === 'string' && people.has(key),
+    );
+    let state = await this.ensureAccount();
+    for (const key of members) {
+      if (state.staff?.[key]) continue;
+      const item = people.get(key)!;
+      state = (
+        await kit.provision.ensureStaffUser({
+          chatwootUrl: env.chatwootUrl(),
+          platformToken: env.platformToken(),
+          state,
+          person: { key, email: item.email, name: item.name },
+        })
+      ).state;
+    }
+    await this.store.saveState(PLATFORM_TENANT, state);
+    const chave =
+      (typeof body.chave === 'string' && body.chave.trim()) ||
+      `g-${randomUUID().slice(0, 8)}`;
+    const result = await kit.provision.saveTeamGroup({
+      chatwootUrl: env.chatwootUrl(),
+      state,
+      group: {
+        key: chave,
+        name: typeof body.nome === 'string' ? body.nome : '',
+        members,
+        labels: Array.isArray(body.etiquetas) ? body.etiquetas : [],
+      },
+    });
+    await this.store.saveState(PLATFORM_TENANT, result.state);
+    this.logger.log(`Grupo da equipe ${chave} salvo por ${person.key}.`);
+    return { status: 200, body: { ok: true, chave, fora: result.missing } };
+  }
+
+  /** Arquiva um grupo da equipe: todos saem dele e o histórico fica guardado. */
+  async archiveTeamGroup(
+    person: AtendimentoPerson | null,
+    chave: string,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode mudar os grupos da equipe.');
+    }
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    if (!chave || !state?.team_groups?.[chave]) {
+      return {
+        status: 404,
+        body: { code: 'not_found', message: 'Este grupo não existe.' },
+      };
+    }
+    const kit = await this.kit();
+    const result = await kit.provision.archiveTeamGroup({
+      chatwootUrl: env.chatwootUrl(),
+      state,
+      key: chave,
+    });
+    await this.store.saveState(PLATFORM_TENANT, result.state);
+    this.logger.log(`Grupo da equipe ${chave} arquivado por ${person.key}.`);
+    return { status: 200, body: { ok: true } };
+  }
+
+  /**
+   * A rotina dos grupos da equipe: reabre o grupo que a resolução automática
+   * fechou e tira da lista quem saiu da equipe.
+   */
+  async syncTeamGroups() {
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    if (!state?.team_groups || !state.account_id) {
+      return { skipped: 'no_groups' as const, reopened: [], pruned: [] };
+    }
+    const kit = await this.kit();
+    const result = await kit.provision.syncTeamGroups({
+      chatwootUrl: env.chatwootUrl(),
+      state,
+    });
+    if (result.pruned.length) {
+      // Relê antes de gravar, como na conferência do número: o estado pode ter
+      // mudado (um número conectado, um grupo salvo) enquanto o Chatwoot
+      // respondia. Só os grupos podados mudam, e pela equipe relida.
+      const fresh = (await this.store.loadState(PLATFORM_TENANT)) ?? state;
+      const groups = { ...(fresh.team_groups ?? {}) };
+      for (const key of result.pruned) {
+        const group = groups[key];
+        if (!group) continue;
+        groups[key] = {
+          ...group,
+          members: (group.members ?? []).filter((member) =>
+            Boolean(fresh.staff?.[member]),
+          ),
+        };
+      }
+      await this.store.saveState(PLATFORM_TENANT, {
+        ...fresh,
+        team_groups: groups,
+      });
+    }
+    return {
+      skipped: null,
+      reopened: result.reopened,
+      pruned: result.pruned,
+    };
+  }
+
+  async listSuggestions(
+    person: AtendimentoPerson | null,
+    scope: Scope,
+  ): Promise<Answer> {
+    if (!this.canEdit(person, scope)) {
+      return forbidden('Você não revisa estas sugestões.');
+    }
+    const items = await this.store.listSuggestions({ owner: 'plataforma' });
+    return {
+      status: 200,
+      body: {
+        suggestions: items.map(({ id, q, a, why, at }) => ({
+          id,
+          q,
+          a,
+          why,
+          at,
+          tenant: null,
+        })),
+      },
+    };
+  }
+
+  /** Aprovar põe a pergunta e a resposta, com as edições, no conhecimento. */
+  async decideSuggestion(
+    person: AtendimentoPerson | null,
+    id: string,
+    body: { decisao?: string; q?: string; a?: string },
+  ): Promise<Answer> {
+    if (!['aprovar', 'descartar'].includes(String(body?.decisao))) {
+      return {
+        status: 400,
+        body: {
+          code: 'decision_missing',
+          message: 'Escolha aprovar ou descartar.',
+        },
+      };
+    }
+    const pending = this.canEdit(person, 'plataforma')
+      ? await this.store.listSuggestions({ owner: 'plataforma' })
+      : [];
+    const item = pending.find((suggestion) => suggestion.id === id);
+    if (!item) {
+      return {
+        status: 404,
+        body: { code: 'not_found', message: 'Esta sugestão não existe mais.' },
+      };
+    }
+    if (body.decisao === 'aprovar') {
+      const entry = {
+        q: String(body.q ?? item.q).trim(),
+        a: String(body.a ?? item.a).trim(),
+      };
+      if (!entry.q || !entry.a) {
+        return {
+          status: 422,
+          body: {
+            code: 'invalid',
+            message: 'A pergunta e a resposta precisam de texto.',
+          },
+        };
+      }
+      const platform = await this.platformSettings();
+      const next = {
+        ...platform,
+        knowledge: [...(platform.knowledge ?? []), entry],
+      };
+      const kit = await this.kit();
+      const declared = (await this.declaredTools()).map((tool) => tool.name);
+      const problems = kit.settings.validateSettings(next, {
+        declaredTools: declared,
+        declaredProfiles: DECLARED_PROFILES,
+        scope: 'plataforma',
+      });
+      if (problems.length) {
+        return {
+          status: 422,
+          body: {
+            code: 'invalid',
+            message: problems[0].message,
+            problems,
+          },
+        };
+      }
+      await this.store.savePlatformSettings(next);
+    }
+    await this.store.takeSuggestion(id);
+    return { status: 200, body: { ok: true } };
+  }
+
+  async gaps(
+    person: AtendimentoPerson | null,
+    scope: Scope,
+    days: number,
+  ): Promise<Answer> {
+    if (!this.canEdit(person, scope)) {
+      return forbidden('Você não vê este relatório.');
+    }
+    const kit = await this.kit();
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const events = await this.store.listEvents({ since });
+    return {
+      status: 200,
+      body: {
+        groups: kit.report.summarizeGaps(events, { days }),
+        categories: kit.report.GAP_CATEGORIES,
+      },
+    };
+  }
+
+  async whatsapp(person: AtendimentoPerson | null): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Só quem administra o atendimento conecta o número.');
+    }
+    const kit = await this.kit();
+    const state = (await this.store.loadState(PLATFORM_TENANT)) ?? {};
+    const inboxes = kit.health.currentInboxes(state);
+    if (!inboxes.length) {
+      return {
+        status: 200,
+        body: {
+          connected: false,
+          route: null,
+          status: null,
+          qrCode: null,
+          level: null,
+          findings: [],
+          channels: [],
+          cliente: { inbox_id: null, escolhido: false, numero: null },
+        },
+      };
+    }
+    const contact = await this.customerChannels(kit, state);
+    const seenPhone = (id: number) =>
+      contact.channels.find((item) => item.inbox_id === id)?.phone ?? null;
+    // Um item por canal: o número oficial e o do WhatsApp Web podem estar de pé
+    // ao mesmo tempo. Os campos de cima repetem o canal ligado por último.
+    const channels: Array<Record<string, unknown>> = [];
+    for (const inbox of inboxes) {
+      if (inbox.route === 'oficial') {
+        const report = await kit.health.checkWhatsappHealth({
+          chatwootUrl: env.chatwootUrl(),
+          state,
+          inboxes: [inbox],
+        });
+        const current = report.inboxes[0];
+        channels.push({
+          inbox_id: inbox.id,
+          route: 'oficial',
+          phone: inbox.phone ?? null,
+          connected: current.level !== 'fora',
+          status: null,
+          qrCode: null,
+          level: current.level,
+          findings: current.findings,
+        });
+      } else {
+        const status = await kit.provision.whatsappStatus({
+          openwaUrl: env.openwaUrl(),
+          openwaApiKey: env.openwaApiKey(),
+          sessionId: inbox.session_id,
+        });
+        channels.push({
+          inbox_id: inbox.id,
+          route: 'nao_oficial',
+          // O WhatsApp Web não guarda o número: vem da última conferência.
+          phone: inbox.phone ?? seenPhone(inbox.id),
+          connected: status.status === 'ready',
+          ...status,
+        });
+      }
+    }
+    const latest = { ...channels[channels.length - 1] };
+    delete latest.inbox_id;
+    delete latest.phone;
+    return {
+      status: 200,
+      body: { ...latest, channels, cliente: contact.cliente },
+    };
+  }
+
+  /**
+   * Os canais de pé com o número de cada um, e o que os clientes chamam pelo
+   * sistema: o escolhido pelo superadmin; sem escolha, ou se ele deixou de ser
+   * usado, o único canal ou, com os dois, o oficial.
+   */
+  private async customerChannels(
+    kit: AtendimentoKit,
+    state: SupportState | null,
+  ) {
+    const setting = await this.store.loadCustomerContact();
+    const channels = kit.health.currentInboxes(state).map((inbox) => ({
+      inbox_id: inbox.id,
+      route: inbox.route,
+      phone:
+        whatsappDigits(inbox.phone) ??
+        setting.numeros[String(inbox.id)] ??
+        null,
+    }));
+    const picked = channels.find((item) => item.inbox_id === setting.inbox_id);
+    const chosen =
+      picked ??
+      (channels.length === 1
+        ? channels[0]
+        : (channels.find((item) => item.route === 'oficial') ??
+          channels[channels.length - 1] ??
+          null));
+    return {
+      channels,
+      cliente: {
+        inbox_id: chosen?.inbox_id ?? null,
+        escolhido: Boolean(picked),
+        numero: chosen?.phone ?? null,
+      },
+    };
+  }
+
+  /**
+   * O número que o sistema mostra aos clientes: o botão do WhatsApp, o "?" e
+   * as páginas de conta suspensa e de senha. Rota pública, porque é a linha do
+   * suporte; guardado por um minuto para não ler o banco a cada página.
+   */
+  async customerContact(): Promise<{ whatsapp: string | null }> {
+    const cached = this.contactCache;
+    if (cached && Date.now() - cached.at < CONTACT_CACHE_MS) {
+      return { whatsapp: cached.value };
+    }
+    let value: string | null = null;
+    try {
+      const kit = await this.kit();
+      const state = await this.store.loadState(PLATFORM_TENANT);
+      value = (await this.customerChannels(kit, state)).cliente.numero;
+    } catch (error) {
+      // Sem atendimento configurado neste ambiente, as telas escondem o botão.
+      this.logger.warn(
+        `Número do suporte para os clientes: ${(error as { code?: string }).code ?? (error as Error).message}`,
+      );
+    }
+    this.contactCache = { at: Date.now(), value };
+    return { whatsapp: value };
+  }
+
+  /** Com os dois números ligados, o superadmin escolhe qual os clientes chamam. */
+  async chooseCustomerChannel(
+    person: AtendimentoPerson | null,
+    inboxId: unknown,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode mudar o número.');
+    }
+    const kit = await this.kit();
+    const id = Number(inboxId);
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    if (!kit.health.currentInboxes(state).some((inbox) => inbox.id === id)) {
+      return {
+        status: 409,
+        body: {
+          code: 'inbox_not_connected',
+          message:
+            'Este número não está mais ligado ao atendimento. Atualize a tela.',
+        },
+      };
+    }
+    await this.store.saveCustomerContact({ inbox_id: id });
+    this.contactCache = null;
+    return { status: 200, body: { ok: true } };
+  }
+
+  /** Guarda o número que a conferência viu em cada caixa (o do WhatsApp Web só vem dela). */
+  private async rememberPhones(
+    seen: Array<{ inbox_id: number; phone?: string | null }>,
+  ) {
+    const numeros: Record<string, string> = {};
+    for (const item of seen) {
+      const phone = whatsappDigits(item.phone);
+      if (phone) numeros[String(item.inbox_id)] = phone;
+    }
+    const current = await this.store.loadCustomerContact();
+    const changed = Object.entries(numeros).some(
+      ([id, phone]) => current.numeros[id] !== phone,
+    );
+    if (!changed) return;
+    await this.store.saveCustomerContact({ numeros });
+    this.contactCache = null;
+  }
+
+  /**
+   * Deixa de usar uma rota quando o atendimento tem as duas: o número sai da
+   * tela e da conferência, e o histórico fica no painel.
+   */
+  async retireWhatsapp(
+    person: AtendimentoPerson | null,
+    route: string,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode mudar o número.');
+    }
+    const kit = await this.kit();
+    const state = (await this.store.loadState(PLATFORM_TENANT)) ?? {};
+    let next: SupportState;
+    try {
+      next = kit.provision.retireWhatsappRoute({
+        state,
+        route: route as 'oficial' | 'nao_oficial',
+      });
+    } catch (error) {
+      // O único número, ou uma rota sem número: a tela mostra o que fazer.
+      const { code, fix } = error as { code?: string; fix?: string };
+      return {
+        status: 409,
+        body: {
+          code: code ?? 'error',
+          message: fix ?? 'Não deu para tirar este número agora.',
+        },
+      };
+    }
+    await this.store.saveState(PLATFORM_TENANT, next);
+    // Se era o número dos clientes, eles passam a chamar o que ficou.
+    this.contactCache = null;
+    return { status: 200, body: { ok: true } };
+  }
+
+  /** Ler o QR de novo: retoma a sessão que a caixa já tem, sem criar outra. */
+  async reconnectWhatsapp(person: AtendimentoPerson | null): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode conectar o número.');
+    }
+    const kit = await this.kit();
+    // O canal do WhatsApp Web, também quando o oficial foi ligado depois dele.
+    const inbox = kit.health
+      .currentInboxes(await this.store.loadState(PLATFORM_TENANT))
+      .find((item) => item.route === 'nao_oficial');
+    if (!inbox?.session_id) {
+      return {
+        status: 409,
+        body: {
+          code: 'no_session',
+          message: 'Não há conexão pelo WhatsApp Web para retomar.',
+        },
+      };
+    }
+    const result = await kit.provision.reconnectOpenWA({
+      openwaUrl: env.openwaUrl(),
+      openwaApiKey: env.openwaApiKey(),
+      sessionId: inbox.session_id,
+    });
+    return { status: 200, body: { ok: true, status: result.status } };
+  }
+
+  /**
+   * Conferência do número: lê a sessão do OpenWA, ou a saúde que o Chatwoot
+   * consulta na Meta, e avisa quando o número para, pede atenção ou volta.
+   * Enquanto estiver parado, lembra uma vez por dia. Por dentro, um número que
+   * caiu não mostra erro: o painel só fica vazio.
+   */
+  async checkWhatsapp() {
+    const kit = await this.kit();
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    // Todos os canais de pé: o número oficial e o do WhatsApp Web, quando o
+    // atendimento tem os dois.
+    const inboxes = kit.health.currentInboxes(state);
+    if (!state?.account_id || !inboxes.length) {
+      return { skipped: 'no_inbox' as const, report: null, alerts: [] };
+    }
+    const report = await kit.health.checkWhatsappHealth({
+      chatwootUrl: env.chatwootUrl(),
+      state,
+      inboxes,
+      // Sem exigir as variáveis: faltando, a base devolve o achado para quem
+      // cuida do servidor, em vez de uma rotina que falha sem avisar ninguém.
+      openwa: inboxes.some((inbox) => inbox.route === 'nao_oficial')
+        ? {
+            url: process.env.OPENWA_URL?.trim() ?? '',
+            apiKey: process.env.OPENWA_API_KEY?.trim() ?? '',
+          }
+        : null,
+    });
+    const { alerts, health } = kit.health.healthAlerts({
+      previous: state.health,
+      report,
+    });
+    // Avisa antes de gravar: se o e-mail falhar, o aviso volta na próxima
+    // conferência.
+    if (alerts.length) await this.store.alertWhatsapp(PLATFORM_TENANT, alerts);
+    if (JSON.stringify(health) !== JSON.stringify(state.health ?? {})) {
+      // Relê antes de gravar: a conferência e o e-mail levam segundos, e gravar
+      // o estado lido no começo apagaria um número conectado nesse meio-tempo.
+      const fresh = (await this.store.loadState(PLATFORM_TENANT)) ?? state;
+      await this.store.saveState(PLATFORM_TENANT, { ...fresh, health });
+    }
+    // Por último e sem derrubar a conferência: o aviso e a memória já saíram.
+    await this.rememberPhones(report.inboxes).catch((error) =>
+      this.logger.warn(
+        `Números vistos na conferência não gravados: ${(error as Error).message}`,
+      ),
+    );
+    return { skipped: null, report, alerts };
+  }
+
+  async connectWhatsapp(
+    person: AtendimentoPerson | null,
+    body: Record<string, string>,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode conectar o número.');
+    }
+    if (!body || !['oficial', 'nao_oficial'].includes(body.route)) {
+      return {
+        status: 400,
+        body: { code: 'route_missing', message: 'Escolha a forma de conexão.' },
+      };
+    }
+    const kit = await this.kit();
+    const state = await this.ensureAccount();
+    if (body.route === 'oficial') {
+      const cloud = {
+        phoneNumber: body.phoneNumber,
+        phoneNumberId: body.phoneNumberId,
+        businessAccountId: body.businessAccountId,
+        apiKey: body.apiKey,
+        // A caixa do WhatsApp Web já se chama "WhatsApp": com os dois números,
+        // a equipe distingue as conversas pelo nome da caixa no painel.
+        inboxName: 'WhatsApp oficial',
+      };
+      // O mesmo número de novo é a troca do token: o Chatwoot aceita cada
+      // número uma vez só.
+      const existing = (state.inboxes ?? []).find(
+        (inbox) =>
+          inbox.route === 'oficial' &&
+          kit.phone.samePhone(inbox.phone ?? '', cloud.phoneNumber),
+      );
+      const result = existing
+        ? await kit.provision.updateCloudApi({
+            chatwootUrl: env.chatwootUrl(),
+            state,
+            inboxId: existing.id,
+            cloud,
+          })
+        : await kit.provision.connectCloudApi({
+            chatwootUrl: env.chatwootUrl(),
+            state,
+            cloud,
+          });
+      await this.store.saveState(PLATFORM_TENANT, result.state);
+      this.contactCache = null;
+      return { status: 200, body: { metaWebhook: result.metaWebhook } };
+    }
+    const result = await kit.provision.connectOpenWA({
+      chatwootUrl: env.chatwootUrl(),
+      platformToken: env.platformToken(),
+      state,
+      input: {
+        // Nome novo a cada conexão, porque o OpenWA recusa nome repetido: é
+        // "Conectar outro número". Ler o QR de novo retoma a mesma sessão.
+        sessionName: `atendimento-${PLATFORM_TENANT}-${Date.now().toString(36)}`,
+        relayEmail: `repasse+${PLATFORM_TENANT}@${env.serviceEmailDomain()}`,
+        chatwootPublicUrl: env.chatwootPublicUrl(),
+        openwaUrl: env.openwaUrl(),
+        openwaPublicUrl: env.openwaPublicUrl(),
+        openwaApiKey: env.openwaApiKey(),
+        // Os grupos de que o número participa só chegam ao painel se a
+        // configuração do robô disser o que fazer com eles.
+        relayGroups: (await this.groupsFor()).mode !== 'fora',
+      },
+    });
+    await this.store.saveState(PLATFORM_TENANT, result.state);
+    this.contactCache = null;
+    return { status: 200, body: { ok: true } };
+  }
+
+  /** A configuração que o robô recebe para uma conta do Chatwoot. */
+  private async configFor(accountId: number) {
+    const tenantId = await this.store.tenantByAccount(accountId);
+    if (!tenantId) return null;
+    const [state, platform, tools, kit] = await Promise.all([
+      this.store.loadState(tenantId),
+      this.platformSettings(),
+      this.declaredTools(),
+      this.kit(),
+    ]);
+    if (!state?.bot_token) return null;
+    return {
+      tenantId,
+      config: kit.settings.botConfig({
+        model: 'plataforma',
+        platform,
+        client: null,
+        state,
+        tools,
+        ai: defaultAi(),
+        profiles: DECLARED_PROFILES,
+      }),
+    };
+  }
+
+  /** As rotas que o robô chama, conferidas pela assinatura HMAC. */
+  async botHandler(request: BotRequest): Promise<Answer> {
+    const kit = await this.kit();
+    const tools = await this.declaredTools();
+    const runTool = kit.contract.createToolRunner(tools, {
+      isEnabled: async (accountId, name) => {
+        const found = await this.configFor(accountId);
+        const enabled = found?.config.tools as
+          | Array<{ name: string }>
+          | undefined;
+        return Boolean(enabled?.some((tool) => tool.name === name));
+      },
+    });
+    return kit.contract.handleBotRequest(request, {
+      secret: env.botSecret(),
+      getConfig: async (accountId) =>
+        (await this.configFor(accountId))?.config ?? null,
+      // O perfil de quem escreve, pelo telefone ou pela confirmação por código
+      // nesta conversa. O robô espera 3 s e segue sem perfil.
+      getContact: async (accountId, payload) => {
+        const tenantId = await this.store.tenantByAccount(accountId);
+        if (!tenantId) return null;
+        return this.projectTools.perfilDoContato(kit, payload.contact, {
+          accountId,
+          conversationId: Number(payload.conversation_id),
+        });
+      },
+      runTool,
+      getHistory: async (accountId, conversationId, limit) => {
+        const tenantId = await this.store.tenantByAccount(accountId);
+        const state = tenantId ? await this.store.loadState(tenantId) : null;
+        if (!state) return [];
+        return kit.provision.conversationHistory({
+          chatwootUrl: env.chatwootUrl(),
+          state,
+          conversationId,
+          limit,
+        });
+      },
+      saveEvent: async (accountId, event) => {
+        const tenantId = await this.store.tenantByAccount(accountId);
+        if (tenantId) await this.store.addEvent(tenantId, event);
+      },
+      saveSuggestions: async (accountId, payload) => {
+        const tenantId = await this.store.tenantByAccount(accountId);
+        if (!tenantId) return;
+        const platform = await this.platformSettings();
+        if (platform.learning?.enabled === false) return;
+        const owner = kit.settings.knowledgeOwner('plataforma', platform);
+        await this.store.addSuggestions(
+          (payload.suggestions ?? []).map((suggestion) => ({
+            tenantId,
+            owner,
+            conversationId: payload.conversation_id,
+            q: suggestion.q,
+            a: suggestion.a,
+            why: suggestion.why,
+            at: payload.at,
+          })),
+        );
+      },
+    });
+  }
+}

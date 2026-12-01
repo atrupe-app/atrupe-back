@@ -428,3 +428,192 @@ describe('InvoicyHttpService.updateCompanyNfceCsc', () => {
     expect(service.httpClient.put).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * A empresa que o Atrupe cadastra nasce no Invoicy de produção só com NF-e e
+ * NFS-e (Terabyte e Clapp, 11/2026). Formato real, visto no homolog em
+ * 15/11/2026: o pedido vai com o token da empresa e o módulo "NFCe"; a consulta
+ * lista "NFC-e"; o código de topo é 100 mesmo com o item recusado.
+ */
+describe('InvoicyHttpService.ensureNfceModuleLicensed', () => {
+  const CNPJ = '01327126000138';
+  const registro = (modulos: string[] | undefined) => ({
+    EmpCNPJ: CNPJ,
+    ...(modulos
+      ? {
+          Licenciamento: modulos.map((Modulo) => ({
+            Modulo,
+            Modelo: 'Bilhetagem',
+          })),
+        }
+      : {}),
+  });
+  const consulta = (modulos: string[] | undefined) => [
+    { Codigo: 100, Descricao: 'OK', RetornoConsulta: [registro(modulos)] },
+  ];
+  const aceito = {
+    data: [
+      {
+        Codigo: 100,
+        Descricao: 'Licenciamento processado',
+        Detalhes: [
+          {
+            Acao: 1,
+            Modulo: 'NFCe',
+            Modelo: '1',
+            Codigo: 100,
+            Descricao: 'Licença ativada para o módulo.',
+          },
+        ],
+      },
+    ],
+  };
+
+  const makeService = () => {
+    const service = new InvoicyHttpService(
+      {} as any,
+      { get: jest.fn(() => '') } as any,
+      {} as any,
+    ) as any;
+    service.authenticateForEnvironment = jest
+      .fn()
+      .mockResolvedValue('token-empresa');
+    service.httpClient.post = jest.fn().mockResolvedValue(aceito);
+    jest.spyOn(service.logger, 'error').mockImplementation(() => undefined);
+    jest.spyOn(service.logger, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(service.logger, 'log').mockImplementation(() => undefined);
+    return service;
+  };
+
+  const garantir = (service: any, environment = 'PRODUCAO') =>
+    service.ensureNfceModuleLicensed({
+      companyId: 'company-1',
+      cnpj: '01.327.126/0001-38',
+      environment,
+    });
+
+  it('módulo já licenciado: não pede nada', async () => {
+    const service = makeService();
+    service.consultCompany = jest
+      .fn()
+      .mockResolvedValue(consulta(['NF-e', 'NFC-e', 'NFS-e']));
+
+    await expect(garantir(service)).resolves.toEqual({ solicitado: false });
+    expect(service.httpClient.post).not.toHaveBeenCalled();
+  });
+
+  it('módulo ausente: pede com o token da empresa e confirma na consulta seguinte', async () => {
+    const service = makeService();
+    service.consultCompany = jest
+      .fn()
+      .mockResolvedValueOnce(consulta(['NF-e', 'NFS-e']))
+      .mockResolvedValueOnce(consulta(['NF-e', 'NFC-e', 'NFS-e']));
+
+    await expect(garantir(service)).resolves.toEqual({ solicitado: true });
+
+    expect(service.authenticateForEnvironment).toHaveBeenCalledWith(
+      'company-1',
+      CNPJ,
+      'PRODUCAO',
+      undefined,
+    );
+    const [url, payload, config] = service.httpClient.post.mock.calls[0];
+    expect(url).toBe(
+      'https://apibr.invoicy.com.br/companies?type=licenciamento',
+    );
+    expect(payload).toEqual([
+      {
+        CnpjEmpresa: CNPJ,
+        tpAmb: 1,
+        Acao: 1,
+        Modulo: 'NFCe',
+        Modelo: 1,
+        Autor: 'Atrupe',
+      },
+    ]);
+    expect(config.headers.Authorization).toBe('Bearer token-empresa');
+  });
+
+  it('homologação vai ao host de homologação com tpAmb 2', async () => {
+    const service = makeService();
+    service.consultCompany = jest
+      .fn()
+      .mockResolvedValueOnce(consulta(['NF-e']))
+      .mockResolvedValueOnce(consulta(['NF-e', 'NFC-e']));
+
+    await garantir(service, 'HOMOLOGACAO');
+
+    const [url, payload] = service.httpClient.post.mock.calls[0];
+    expect(url).toBe(
+      'https://apibrhomolog.invoicy.com.br/companies?type=licenciamento',
+    );
+    expect(payload[0].tpAmb).toBe(2);
+  });
+
+  it('item recusado e módulo ainda ausente: falha com o motivo do provedor', async () => {
+    const service = makeService();
+    service.consultCompany = jest.fn().mockResolvedValue(consulta(['NF-e']));
+    service.httpClient.post = jest.fn().mockResolvedValue({
+      data: [
+        {
+          Codigo: 100,
+          Descricao: 'Licenciamento processado',
+          Detalhes: [
+            {
+              Acao: 1,
+              Modulo: 'NFCe',
+              Codigo: 101,
+              Descricao: 'Licença não solicitada. Módulo inválido.',
+            },
+          ],
+        },
+      ],
+    });
+
+    await expect(garantir(service)).rejects.toThrow(
+      'recusou o pedido do módulo NFC-e (Código 101: Licença não solicitada. Módulo inválido.)',
+    );
+  });
+
+  it('pedido aceito, mas módulo fora da consulta seguinte: falha', async () => {
+    const service = makeService();
+    service.consultCompany = jest.fn().mockResolvedValue(consulta(['NF-e']));
+
+    await expect(garantir(service)).rejects.toThrow(
+      'não aparece no cadastro consultado em seguida',
+    );
+  });
+
+  it('token recusado no topo (173) vira motivo da falha', async () => {
+    const service = makeService();
+    service.consultCompany = jest.fn().mockResolvedValue(consulta(['NF-e']));
+    service.httpClient.post = jest.fn().mockResolvedValue({
+      data: [{ Codigo: 173, Descricao: 'Chave de comunicação inválida.' }],
+    });
+
+    await expect(garantir(service)).rejects.toThrow(
+      'Código 173: Chave de comunicação inválida.',
+    );
+  });
+
+  it('consulta sem Licenciamento: segue sem pedir, só registra', async () => {
+    const service = makeService();
+    service.consultCompany = jest.fn().mockResolvedValue(consulta(undefined));
+
+    await expect(garantir(service)).resolves.toEqual({ solicitado: false });
+    expect(service.httpClient.post).not.toHaveBeenCalled();
+    expect(service.logger.warn).toHaveBeenCalled();
+  });
+
+  it('empresa fora do cadastro: falha sem pedir', async () => {
+    const service = makeService();
+    service.consultCompany = jest
+      .fn()
+      .mockResolvedValue([{ Codigo: 100, RetornoConsulta: [] }]);
+
+    await expect(garantir(service)).rejects.toThrow(
+      'não encontrada no cadastro do Invoicy',
+    );
+    expect(service.httpClient.post).not.toHaveBeenCalled();
+  });
+});

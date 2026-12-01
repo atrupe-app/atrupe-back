@@ -58,6 +58,13 @@ import {
 } from './dtos/nfce.dto';
 import { FiscalCredentialResolverService } from '../shared/fiscal-credential-resolver.service';
 import { montarImpostosNfe } from '../utils/nfe-imposto-payload.util';
+import { ipiTributado } from '../utils/imposto-item.util';
+import {
+  ItemDaEmissao,
+  totaisDosItens,
+  valoresDaLinhaParaNota,
+  valoresDoItemNoXml,
+} from '../utils/fiscal-line-values.util';
 import { isRegimeNormal } from '../utils/regime-tributario.util';
 import {
   aliquotasReformaTributaria,
@@ -115,6 +122,15 @@ const NFCE_CAMPOS_DA_TENTATIVA_ZERADOS = {
   invoicyProtocol: null,
 };
 
+/** Item da NFC-e (nomes do DTO) na forma de `valoresDoItemNoXml`. */
+function itemNfceParaXml(item: EmitNfceDto['itens'][number]): ItemDaEmissao {
+  return {
+    quantity: item.quantidade,
+    unitValue: item.valorUnitario,
+    discount: item.valorDesconto,
+  };
+}
+
 @Injectable()
 export class NfceService {
   private readonly logger = new Logger(NfceService.name);
@@ -126,7 +142,90 @@ export class NfceService {
     private readonly fiscalCredentialResolver: FiscalCredentialResolverService,
   ) {}
 
-  async prepareStandalone(companyId: string) {
+  /**
+   * Itens de uma O.S. prontos para a NFC-e.
+   *
+   * A tela montava isso sozinha a partir de `/sale/order/:id` e errava duas
+   * coisas que a emissao por NF-e ja' acertava:
+   *
+   * - os valores do orcamento ficam em CENTAVOS. Um copo de R$ 35,00 chegava
+   *   a' nota como R$ 3.500,00, e o total de R$ 70,00 como R$ 7.000,00.
+   * - a quantidade comercial nao e' a "Qtd. Item" (1), e' a medida do que foi
+   *   vendido (2 un). A tela lia o campo errado e ainda assim exibia o valor
+   *   final das duas pecas, entao nem o proprio resumo fechava.
+   *
+   * Quantidade e valor de documento fiscal nao se calculam no cliente: a
+   * conta e' a mesma de `NfeService.prepareFromOrder`, com o mesmo util.
+   */
+  private async itensDaOrdemParaNfce(
+    companyId: string,
+    orderId: string,
+    config: any,
+  ) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, quotation: { companyId } },
+      include: {
+        quotation: {
+          include: {
+            quotationProduct: {
+              include: {
+                items: true,
+                product: { include: { fiscalData: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!order?.quotation?.quotationProduct?.length) return [];
+
+    return order.quotation.quotationProduct.map((qp: any, index: number) => {
+      const fiscalData = qp.product?.fiscalData;
+      // Unidade cadastrada, valor bruto e desconto em vDesc: a mesma conta da
+      // NF-e (`valoresDaLinhaParaNota`).
+      const linha = valoresDaLinhaParaNota(
+        qp,
+        fiscalData?.commercialUnit ?? null,
+      );
+
+      return {
+        itemNumber: index + 1,
+        productId: qp.productId,
+        productCode: qp.product?.code || '',
+        description: qp.description || qp.product?.name || 'Produto',
+        ncm: fiscalData?.ncm || '',
+        // NFC-e e' venda presencial dentro do estado: CFOP interno sempre.
+        cfop: fiscalData?.cfopInState || config.defaultCfop || '5102',
+        cstIcms: fiscalData?.icmsCst || '',
+        cstIpi: '',
+        cstPis: fiscalData?.pisCst || '',
+        cstCofins: fiscalData?.cofinsCst || '',
+        unit: linha.unit,
+        uCom: linha.unit,
+        ean: fiscalData?.cean || '',
+        ceantrib: '',
+        quantity: linha.quantity,
+        unitValue: linha.unitValue,
+        discount: linha.discount,
+        freight: 0,
+        insurance: 0,
+        totalValue: linha.totalValue,
+        // Para a tela converter a quantidade quando a unidade muda.
+        pieceQuantity: linha.pieceQuantity,
+        measureQuantity: linha.measureQuantity,
+        measureUnit: linha.measureUnit,
+        isService: false,
+        needsConfiguration:
+          !fiscalData?.ncm ||
+          !fiscalData?.icmsCst ||
+          !fiscalData?.pisCst ||
+          !fiscalData?.cofinsCst,
+      };
+    });
+  }
+
+  async prepareStandalone(companyId: string, orderId?: string) {
     const config = await this.invoicyService.getConfig(companyId);
     if (!config) {
       throw new BadRequestException(
@@ -159,6 +258,9 @@ export class NfceService {
       naturezaOperacao: 'Venda de mercadoria',
       informacoesComplementares: config.taxInfoText || '',
       prazoCancelamentoMinutos: config.prazoCancelamentoNfce ?? 30,
+      itens: orderId
+        ? await this.itensDaOrdemParaNfce(companyId, orderId, config)
+        : [],
     };
   }
 
@@ -348,16 +450,10 @@ export class NfceService {
       );
     }
 
-    // Calcular totais
-    const valorProdutos = dto.itens.reduce((acc, item) => {
-      const valorItem = item.quantidade * item.valorUnitario;
-      return acc + valorItem;
-    }, 0);
-    const valorDesconto = dto.itens.reduce(
-      (acc, item) => acc + (item.valorDesconto || 0),
-      0,
+    // Calcular totais pela soma dos itens já arredondados como vão ao XML.
+    const { valorProdutos, valorDesconto, valorTotal } = totaisDosItens(
+      dto.itens.map(itemNfceParaXml),
     );
-    const valorTotal = Number((valorProdutos - valorDesconto).toFixed(2));
 
     if (valorTotal <= 0) {
       throw new BadRequestException(
@@ -371,13 +467,15 @@ export class NfceService {
       0,
     );
 
-    // Validar pagamentos
-    const expectedTroco = Number(
-      Math.max(0, valorPagamentos - valorTotal).toFixed(2),
-    );
+    // Validar pagamentos, em centavos. Sem a tolerância de um centavo que
+    // havia aqui: vNF é a soma dos itens arredondados e pode passar um centavo
+    // da conta da tela, e pagamento menor que vNF a SEFAZ recusa.
+    const centavos = (valor: number) => Math.round(valor * 100);
+    const expectedTroco =
+      Math.max(0, centavos(valorPagamentos) - centavos(valorTotal)) / 100;
     const valorTroco = Number((dto.valorTroco || 0).toFixed(2));
 
-    if (valorPagamentos + 0.01 < valorTotal) {
+    if (centavos(valorPagamentos) < centavos(valorTotal)) {
       throw new BadRequestException(
         'Valor dos pagamentos deve ser igual ou superior ao valor total da NFC-e.',
       );
@@ -409,7 +507,9 @@ export class NfceService {
 
     // Buscar dados fiscais dos produtos (antes da transação)
     const productIds = dto.itens.map((item) => item.productId).filter(Boolean);
-    // Só o cadastro fiscal dos produtos da empresa (o productId vem do corpo)
+    // Escopo por empresa: os productIds vêm do corpo da requisição, e sem o
+    // filtro a venda de um tenant era calculada com o cadastro fiscal de um
+    // produto de outro.
     const fiscalDataList = await this.prisma.productFiscalData.findMany({
       where: { productId: { in: productIds }, product: { companyId } },
     });
@@ -440,10 +540,11 @@ export class NfceService {
             const fiscal: any = item.productId
               ? fiscalDataMap.get(item.productId)
               : undefined;
+            const noXml = valoresDoItemNoXml(itemNfceParaXml(item));
             return {
               valores: {
-                valorProdutos: item.quantidade * item.valorUnitario,
-                desconto: item.valorDesconto,
+                valorProdutos: noXml.valorProduto,
+                desconto: noXml.desconto,
               },
               tributacao: {
                 icmsCst: item.icmsCst || fiscal?.icmsCst || '',
@@ -451,6 +552,7 @@ export class NfceService {
                 icmsRate: fiscal?.icmsRate,
                 icmsReducao: fiscal?.icmsReducao,
                 icmsBaseModality: fiscal?.icmsBaseModality,
+                fcpRate: fiscal?.fcpRate,
                 pisCst: item.pisCst || fiscal?.pisCst,
                 pisRate: fiscal?.pisRate,
                 cofinsCst: item.cofinsCst || fiscal?.cofinsCst,
@@ -479,6 +581,41 @@ export class NfceService {
       );
     }
 
+    /**
+     * IPI tributado no cadastro, em venda que a NFC-e não sabe carregar.
+     *
+     * Este caminho nunca passou `ipiCst` ao cálculo, então o IPI do produto
+     * era descartado em silêncio e a nota saía subdeclarada. Passar a calcular
+     * não resolveria sozinho: o IPI entra em `vNF` (tag W16), e o total da
+     * venda — com o pagamento e o troco já conferidos acima — foi fechado sem
+     * ele; a nota sairia cobrando mais do que o caixa recebeu.
+     *
+     * Então a emissão para e diz o que fazer. A NFC-e é venda presencial no
+     * balcão; quem precisa destacar IPI emite NF-e, onde o total já sai com o
+     * tributo somado.
+     *
+     * A ST não precisa de guarda: o CST dela exige MVA, e sem MVA o cálculo
+     * já barra com a mensagem certa.
+     */
+    if (isRegimeNormal(config.emitCrt)) {
+      const comIpi = dto.itens.find((item) => {
+        const fiscal: any = item.productId
+          ? fiscalDataMap.get(item.productId)
+          : undefined;
+        return ipiTributado(fiscal?.ipiCst) && Number(fiscal?.ipiRate) > 0;
+      });
+
+      if (comIpi) {
+        throw new BadRequestException(
+          `O produto "${comIpi.descricao || comIpi.codigo}" tem IPI tributado ` +
+            'no cadastro, e a NFC-e precisaria somar esse valor ao total da ' +
+            'nota — que o caixa já fechou sem ele. Emita uma NF-e para esta ' +
+            'venda, ou revise o CST de IPI do produto se ele não deveria ter ' +
+            'o tributo.',
+        );
+      }
+    }
+
     return {
       config,
       environment,
@@ -491,7 +628,10 @@ export class NfceService {
       valorProdutos,
       valorDesconto,
       valorTotal,
-      valorTroco,
+      // O troco é o calculado aqui (soma de vPag − vNF), e não o informado,
+      // que a conferência acima aceita com um centavo de folga: o XML, a
+      // linha gravada, o cupom e a prévia mostram o mesmo valor.
+      valorTroco: expectedTroco,
     };
   }
 
@@ -518,6 +658,7 @@ export class NfceService {
       valorProdutos,
       valorDesconto,
       valorTotal,
+      valorTroco,
     } = ctx;
     const reservedNumber = numeracao.numero;
     const series = numeracao.serie;
@@ -616,6 +757,7 @@ export class NfceService {
           const icmsCst = item.icmsCst || fiscalData?.icmsCst || '102';
           const pisCst = item.pisCst || fiscalData?.pisCst || '49';
           const cofinsCst = item.cofinsCst || fiscalData?.cofinsCst || '49';
+          const noXml = valoresDoItemNoXml(itemNfceParaXml(item));
 
           return {
             prod: {
@@ -637,12 +779,17 @@ export class NfceService {
                   ? Number(fiscalData.cfopInState)
                   : 5102,
               uCOM: item.unidade || fiscalData?.commercialUnit || 'UN',
-              qCOM: item.quantidade.toFixed(4),
+              qCOM: noXml.quantidade.toFixed(4),
               vUnCom: item.valorUnitario.toFixed(10),
-              vProd: (item.quantidade * item.valorUnitario).toFixed(2),
+              vProd: noXml.valorProduto.toFixed(2),
               uTrib: item.unidade || fiscalData?.commercialUnit || 'UN',
-              qTrib: item.quantidade.toFixed(4),
+              qTrib: noXml.quantidade.toFixed(4),
               vUnTrib: item.valorUnitario.toFixed(10),
+              // Desconto do item (ver o mesmo trecho da NF-e): sem ele o
+              // total de desconto não batia com a soma dos itens.
+              ...(noXml.desconto > 0
+                ? { vDesc: noXml.desconto.toFixed(2) }
+                : {}),
               indTot: 1,
             },
             imposto: impostosCalculados?.impostos[index] ?? {
@@ -661,10 +808,17 @@ export class NfceService {
         }),
         total: {
           ICMStot: {
+            // Os zeros ficam DENTRO do padrão: espalhados depois do cálculo,
+            // `vIPI_ttlnfe`, `vPIS_ttlnfe` e `vCOFINS_ttlnfe` sobrescreviam os
+            // valores calculados e a nota do Regime Normal ia com os
+            // totalizadores zerados, em desacordo com os itens.
             ...(impostosCalculados?.totais ?? {
               vBC_ttlnfe: '0.00',
               vICMS_ttlnfe: '0.00',
               vBCST_ttlnfe: '0.00',
+              vIPI_ttlnfe: '0.00',
+              vPIS_ttlnfe: '0.00',
+              vCOFINS_ttlnfe: '0.00',
             }),
             vICMSDeson_ttlnfe: '0.00',
             vProd_ttlnfe: valorProdutos.toFixed(2),
@@ -672,9 +826,6 @@ export class NfceService {
             vSeg_ttlnfe: '0.00',
             vDesc_ttlnfe: valorDesconto.toFixed(2),
             vII_ttlnfe: '0.00',
-            vIPI_ttlnfe: '0.00',
-            vPIS_ttlnfe: '0.00',
-            vCOFINS_ttlnfe: '0.00',
             vOutro: '0.00',
             vNF: valorTotal.toFixed(2),
           },
@@ -693,6 +844,9 @@ export class NfceService {
           tPag: pag.tipo,
           vPag: pag.valor.toFixed(2),
         })),
+        // Pagamento maior que a nota exige o troco (rejeição 866 sem ele). O
+        // InvoiCy não calcula: o campo é de entrada, fora do grupo `pag`.
+        ...(valorTroco > 0 ? { vTroco: valorTroco.toFixed(2) } : {}),
         transp: {
           modFrete: '9',
         },

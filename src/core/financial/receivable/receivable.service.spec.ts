@@ -578,7 +578,7 @@ describe('ReceivableService', () => {
         financialType: null,
         installments: [
           { id: 'inst-1', status: 'PENDING', dueDate: new Date('2030-01-01') },
-          { id: 'inst-2', status: 'PAID', dueDate: new Date('2025-01-01') },
+          { id: 'inst-2', status: 'CANCELED', dueDate: new Date('2025-01-01') },
         ],
         client: {},
         nature: {},
@@ -599,6 +599,30 @@ describe('ReceivableService', () => {
       const txArgs = prisma.$transaction.mock.calls[0][0];
       // First item is the installment update, last is the receivable update
       expect(txArgs.length).toBe(2); // 1 PENDING installment + 1 receivable update
+    });
+
+    it('recusa cancelar titulo com parcela ja recebida', async () => {
+      // Receita recebida nao se cancela: o dinheiro entrou e esta no caixa.
+      // Para cancelar, o usuario precisa desfazer o pagamento antes.
+      prisma.receivable.findUnique.mockResolvedValue({
+        id: mockReceivableId,
+        status: 'PENDING',
+        quotationId: null,
+        financialType: null,
+        installments: [
+          { id: 'inst-1', status: 'PENDING', paidAmount: 0 },
+          { id: 'inst-2', status: 'PAID', paidAmount: 5600 },
+        ],
+        client: {},
+        nature: {},
+        subCategory: null,
+      });
+
+      await expect(
+        service.cancel(mockReceivableId, cancelDto as any, mockUserId),
+      ).rejects.toThrow('Desfaça o pagamento antes de cancelar.');
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('should record history when userId provided', async () => {
@@ -891,6 +915,29 @@ describe('ReceivableService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('recusa baixa sem valor recebido', async () => {
+      // A baixa grava a parcela numa transacao e so depois compensa. Com
+      // valor zerado, a parcela ficava PAGA com paidAmount zerado e o
+      // caixa recebia um lancamento de R$ 0,00.
+      prisma.receivableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        receivable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+        },
+      });
+
+      await expect(
+        service.payInstallment(mockInstallmentId, {
+          ...payDto,
+          amount: 0,
+        } as any),
+      ).rejects.toThrow('Informe o valor recebido para dar baixa na parcela.');
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('should throw BadRequestException when nature/category not configured', async () => {
       prisma.receivableInstallment.findFirst.mockResolvedValue({
         id: mockInstallmentId,
@@ -1069,6 +1116,35 @@ describe('ReceivableService', () => {
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(2);
       expect(result.message).toBe('Parcela paga com sucesso.');
+    });
+  });
+
+  describe('compensateInstallment', () => {
+    it('recusa compensar parcela sem pagamento registrado', async () => {
+      // Compensar e a baixa de um pagamento que ja existe. Sem valor, a
+      // parcela virava PAGA com paidAmount zerado e o caixa recebia R$ 0,00.
+      prisma.$transaction.mockImplementation(async (callback) =>
+        callback({
+          receivableInstallment: {
+            findFirst: jest.fn().mockResolvedValue({
+              id: mockInstallmentId,
+              paidAmount: 0,
+              bankAccountId: mockBankAccountId,
+            }),
+            update: jest.fn(),
+          },
+          cashRegister: { findFirst: jest.fn(), update: jest.fn() },
+          transaction: { create: jest.fn() },
+        }),
+      );
+
+      await expect(
+        service.compensateInstallment(mockInstallmentId, {
+          paidDate: '2026-03-15',
+        } as any),
+      ).rejects.toThrow(
+        'Esta parcela não tem pagamento registrado para compensar.',
+      );
     });
   });
 });

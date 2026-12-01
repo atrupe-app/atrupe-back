@@ -56,6 +56,60 @@ export function unitCodeFromKind(unitKind?: string | null): string {
   }
 }
 
+/**
+ * "Unidade comercial" cadastrada no fiscal do produto, no formato de uCom:
+ * maiúsculas ASCII, até 6 caracteres. "m²" vira "M2". Vazio sem cadastro.
+ */
+export function normalizeUnitCode(unit?: string | null): string {
+  const text = (unit || '').split('²').join('2').split('³').join('3');
+  let ascii = '';
+  for (const char of text) {
+    const code = char.charCodeAt(0);
+    if (code > 32 && code < 127) ascii += char;
+  }
+  return ascii.toUpperCase().slice(0, 6);
+}
+
+/**
+ * Grandeza de uma unidade comercial. O que não é unidade de medida conhecida
+ * (UN, PC, CX, KIT…) é contado em peças.
+ */
+export function kindFromUnitCode(unit?: string | null): string {
+  switch (normalizeUnitCode(unit)) {
+    case 'M2':
+    case 'MT2':
+      return 'AREA';
+    case 'M':
+    case 'MT':
+    case 'ML':
+      return 'LENGTH';
+    case 'L':
+    case 'LT':
+      return 'CAPACITY';
+    case 'KG':
+      return 'WEIGHT';
+    case 'KM':
+      return 'DISTANCE';
+    case 'H':
+    case 'HR':
+    case 'HH':
+    case 'HORA':
+      return 'DURATION';
+    // Medidas que a composição não guarda nessa escala (m³, cm, g…): não há
+    // conversão, e usá-las como rótulo de peça faria 4 peças saírem "4 M3".
+    case 'M3':
+    case 'CM':
+    case 'CM2':
+    case 'MM':
+    case 'G':
+    case 'MG':
+    case 'TON':
+      return 'OTHER';
+    default:
+      return 'UNITY';
+  }
+}
+
 /** Medida de UMA peça, na unidade usual. `null` quando falta dimensão. */
 function measurePerPiece(composition: QuotationComposition): number | null {
   switch ((composition.unitKind || '').toUpperCase()) {
@@ -94,6 +148,13 @@ function measurePerPiece(composition: QuotationComposition): number | null {
  * Divergência DELIBERADA da tela: quando falta a dimensão que o tipo exige (um
  * item AREA sem largura), a tela mostra 0 e aqui cai em `UN`. Emitir `qCOM = 0`
  * seria rejeitado pela SEFAZ, e uma nota errada é pior que um número feio.
+ *
+ * `registeredUnit` é a "Unidade comercial" do fiscal do produto, e a nota a
+ * segue (decisão de 15/11/2026): a medida só vira quantidade quando o cadastro
+ * diz a unidade dela (M2 para área). Com UN, a placa de 2,50 × 1,00 m sai
+ * "1 UN × R$ 530", como o cliente vendeu e como o legado emitia — e não
+ * "2,5 M2 × R$ 212", que a GrafK e as contas migradas liam como valor errado.
+ * Sem o argumento vale a regra anterior, que o relatório de vendidos usa.
  */
 /**
  * A unidade comercial do material de venda direta (ORG-1): o item dele não
@@ -123,29 +184,43 @@ export function materialUnitCode(unit?: string | null): string | null {
 export function resolveCommercialQuantity(
   itemQuantity: number | null | undefined,
   compositions: QuotationComposition[] | null | undefined,
+  registeredUnit?: string | null,
   /** A unidade do item sem composição (o material de venda direta) */
   ownUnit?: string | null,
 ): CommercialQuantity {
   const baseQuantity = itemQuantity || 1;
   const items = compositions || [];
 
+  const followsRegistered = registeredUnit !== undefined;
+  const registered = normalizeUnitCode(registeredUnit);
+  const registeredKind = kindFromUnitCode(registered);
+  // Peça leva a unidade cadastrada quando ela é de peça (UN, PC, CX…).
+  const pieceUnit =
+    followsRegistered && registered && registeredKind === 'UNITY'
+      ? registered
+      : 'UN';
+
   if (items.length !== 1) {
-    return { quantity: baseQuantity, unit: (!items.length && ownUnit) || 'UN' };
+    return {
+      quantity: baseQuantity,
+      unit: (!items.length && ownUnit) || pieceUnit,
+    };
   }
 
   const composition = items[0];
   const compositionQuantity =
     composition.quantity || composition.originalQuantity || 1;
   const kind = (composition.unitKind || '').toUpperCase();
+  const pieces = {
+    quantity: baseQuantity * compositionQuantity,
+    unit: pieceUnit,
+  };
 
-  if (!kind || kind === 'UNITY') {
-    return { quantity: baseQuantity * compositionQuantity, unit: 'UN' };
-  }
+  if (!kind || kind === 'UNITY') return pieces;
+  if (followsRegistered && registeredKind !== kind) return pieces;
 
   const perPiece = measurePerPiece(composition);
-  if (perPiece === null || perPiece <= 0) {
-    return { quantity: baseQuantity * compositionQuantity, unit: 'UN' };
-  }
+  if (perPiece === null || perPiece <= 0) return pieces;
 
   return {
     quantity: perPiece * compositionQuantity * baseQuantity,

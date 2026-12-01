@@ -12,6 +12,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
+import { createHash } from 'crypto';
 import {
   FiscalEnvironment,
   NfeStatus,
@@ -32,17 +33,27 @@ import {
 } from '../invoicy/invoicy.types';
 import { fetchCepData } from '../utils/cep.util';
 import { getTPag } from '../utils/payment-method-map';
+import { materialUnitCode } from '../utils/commercial-quantity.util';
 import {
-  materialUnitCode,
-  resolveCommercialQuantity,
-} from '../utils/commercial-quantity.util';
-import { sanitizeInfCpl } from '../utils/fiscal-text.util';
+  arredondar,
+  ratearDescontoDoDocumento,
+  totaisDosItens,
+  totalDoItemNaNota,
+  valoresDaLinhaParaNota,
+  valoresDoItemNoXml,
+} from '../utils/fiscal-line-values.util';
+import {
+  normalizeFiscalStrings,
+  sanitizeFiscalText,
+  sanitizeInfCpl,
+} from '../utils/fiscal-text.util';
 import {
   parseProjectDayBoundary,
   toProjectDateKey,
 } from '../utils/project-date.util';
 import { aliquotaInterestadual as aliquotaInterestadualIcms } from '../utils/icms-interestadual.util';
 import { resolverMva } from '../utils/icms-st.util';
+import { codigosCstDeOutroRegime } from '../utils/icms-cst.util';
 import {
   isOptanteSimples,
   isRegimeNormal,
@@ -194,6 +205,27 @@ export const accessKeyConflictAction = (
       ? 'DUPLICATE'
       : 'CLEAR_OLD';
 
+/**
+ * Versão da regra dos itens gravada no `draftData` (rascunho e tentativa de
+ * emissão). Sem ela, os itens foram montados pela regra anterior a 15/11/2026:
+ * valor unitário do líquido com o desconto abatido outra vez (percentual lido
+ * como reais) e a medida como quantidade mesmo com UN cadastrada.
+ */
+const VERSAO_ITENS_NOTA = 2;
+
+/** JSON com as chaves em ordem: o jsonb do banco não guarda a ordem delas. */
+function jsonCanonico(valor: unknown): string {
+  return JSON.stringify(valor, (_chave, campo) =>
+    campo && typeof campo === 'object' && !Array.isArray(campo)
+      ? Object.fromEntries(
+          Object.entries(campo).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : campo,
+  );
+}
+
 @Injectable()
 export class NfeService {
   private readonly logger = new Logger(NfeService.name);
@@ -298,6 +330,8 @@ export class NfeService {
                 paymentMethod: true,
               },
             },
+            // As parcelas da O.S. viram as duplicatas da nota.
+            quotationInstallment: true,
           },
         },
         deliveryInfo: {
@@ -386,27 +420,26 @@ export class NfeService {
     // Preparar itens da NF-e com dados fiscais completos
     const items = (updatedQuotation || quotation).quotationProduct.map(
       (qp, index) => {
-        const totalValueCents = qp.finalValue || qp.totalValue || 0;
-        const totalValueReais = totalValueCents / 100;
-
-        // Quantidade COMERCIAL: a medida do que foi vendido, nao a "Qtd. Item".
-        const comercial = resolveCommercialQuantity(
-          qp.quantity,
-          qp.items,
-          materialUnitCode(qp.material?.unit),
-        );
-
-        // Sem toFixed(2) de proposito: vProd sai de qCOM x vUnCom no payload,
-        // e o leiaute aceita 10 casas em vUnCom. Arredondar aqui fazia
-        // 14 x 0,04 = 0,56 divergir do total da nota (0,50) e a SEFAZ rejeitar.
-        const unitValue =
-          comercial.quantity > 0 ? totalValueReais / comercial.quantity : 0;
-        const discountReais = (qp.discount || 0) / 100;
         // Sem produto: o do material de venda direta por cima do padrão do
         // emissor; o item montado na hora fica com o padrão (PO, 14/10)
         const fiscalData = qp.productId
           ? qp.product?.fiscalData
           : itemFiscalData(config, qp.material?.fiscal);
+
+        // Quantidade COMERCIAL na unidade cadastrada do produto, valor bruto
+        // e desconto em vDesc. O valor unitario fica sem toFixed(2) de
+        // proposito: vProd sai de qCOM x vUnCom no payload, e o leiaute aceita
+        // 10 casas em vUnCom. Arredondar aqui fazia 14 x 0,04 = 0,56 divergir
+        // do total da nota (0,50) e a SEFAZ rejeitar.
+        const linha = valoresDaLinhaParaNota(
+          qp,
+          fiscalData?.commercialUnit ?? null,
+        );
+        // O material de venda direta não tem composição: a quantidade já
+        // está na unidade dele (ORG-1), e a nota sai nela.
+        const unidade =
+          (!qp.items?.length && materialUnitCode(qp.material?.unit)) ||
+          linha.unit;
 
         const selectedCfop =
           (clientAddress?.state === config.emitUf
@@ -431,16 +464,20 @@ export class NfeService {
           cstIpi: fiscalData?.ipiCst || '',
           cstPis: fiscalData?.pisCst || '',
           cstCofins: fiscalData?.cofinsCst || '',
-          unit: comercial.unit,
+          unit: unidade,
           // A tela exibe `unit`; o payload de emissao le `uCom` (NfeItemDto).
           // Mandar so um dos dois fazia a nota mostrar M2 e sair como UN.
-          uCom: comercial.unit,
-          quantity: comercial.quantity,
-          unitValue,
-          discount: Number(discountReais.toFixed(2)),
+          uCom: unidade,
+          quantity: linha.quantity,
+          unitValue: linha.unitValue,
+          discount: linha.discount,
           freight: 0,
           insurance: 0,
-          totalValue: Number(totalValueReais.toFixed(2)),
+          totalValue: linha.totalValue,
+          // Para a tela converter a quantidade quando a unidade muda.
+          pieceQuantity: linha.pieceQuantity,
+          measureQuantity: linha.measureQuantity,
+          measureUnit: linha.measureUnit,
           isService: qp.product?.isService || !!fiscalData?.isService,
           needsConfiguration:
             !fiscalData?.ncm || fiscalData.ncm.length !== 8 || !selectedCfop,
@@ -448,10 +485,71 @@ export class NfeService {
       },
     );
 
-    // Calcular totais
-    const valorProdutos = items.reduce((acc, item) => acc + item.totalValue, 0);
-    const valorDescontos = items.reduce((acc, item) => acc + item.discount, 0);
-    const valorNota = valorProdutos - valorDescontos;
+    /**
+     * Desconto do DOCUMENTO (o abatimento que o vendedor dá no fechamento da
+     * O.S., guardado em `quotation_payments`) rateado entre os itens.
+     *
+     * A nota só enxergava o desconto de cada item: a O.S. 3316 da INOVAMAIS,
+     * fechada em R$ 30.000, saía com nota de R$ 36.192,60 — imposto sobre uma
+     * venda que não aconteceu. O desconto não pode ir só ao total porque a
+     * SEFAZ confere vNF contra a soma dos itens.
+     */
+    const descontoDoDocumento = arredondar(
+      Math.max(0, quotation.quotationPayment?.discountTotal ?? 0) / 100,
+      2,
+    );
+    // O tipo do item vem do `map` acima; sem dizê-lo, o genérico colapsa para
+    // `ItemParaRateio` e a nota perde descrição, NCM e o resto do cadastro.
+    const itensComDesconto = ratearDescontoDoDocumento<(typeof items)[number]>(
+      items,
+      descontoDoDocumento,
+    );
+
+    // Calcular totais: produtos é o bruto, e o desconto sai uma vez só. Antes
+    // somava o líquido e abatia o desconto de novo.
+    const {
+      valorProdutos,
+      valorDesconto: valorDescontos,
+      valorTotal: valorNota,
+    } = totaisDosItens(itensComDesconto);
+
+    /**
+     * Duplicatas: as parcelas da O.S., que é o que foi combinado com o
+     * comprador e o que a DANFE mostra. A tela tinha o campo e ninguém o
+     * preenchia — nenhuma nota desta conta saiu com cobrança.
+     *
+     * Só entram quando a soma bate com o total da nota: a SEFAZ confere a
+     * soma das duplicatas contra o valor da nota, e trazer parcelas de outro
+     * valor (um acréscimo financeiro, por exemplo) trocaria o campo vazio por
+     * uma rejeição.
+     */
+    const duplicatasDaOrdem = (() => {
+      const parcelas = [
+        ...(quotation.quotationPayment?.quotationInstallment ?? []),
+      ].sort(
+        (a: any, b: any) =>
+          new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
+      );
+      if (!parcelas.length) return [];
+
+      const duplicatas = parcelas.map((parcela: any, indice: number) => ({
+        numero: String(indice + 1).padStart(3, '0'),
+        dataVencimento: toProjectDateKey(new Date(parcela.dueDate)),
+        valor: arredondar((parcela.value || 0) / 100, 2),
+      }));
+
+      /**
+       * Parcela vencida ou vencendo hoje não vira duplicata: a nota sairia
+       * com cobrança de uma venda à vista. A O.S. é aprovada muito antes de
+       * a nota sair — 25.994 das 30.586 O.S. aprovadas da base já têm
+       * parcela vencida —, então trazer a cobrança sem olhar a data troca o
+       * campo vazio por uma rejeição. O porquê está em `duplicatasAPrazo`.
+       */
+      return this.duplicatasQueFecham(
+        this.duplicatasAPrazo(duplicatas, new Date()),
+        valorNota,
+      );
+    })();
 
     // Verificar se já existe NF-e emitida para esta ordem
     const activeEnvironment =
@@ -566,7 +664,7 @@ export class NfeService {
         : null,
 
       // Itens
-      items,
+      items: itensComDesconto,
 
       // Transportadora: pré-preencher com dados do supplier da OS quando deliveryType = CARRIER
       transportadora: (() => {
@@ -646,7 +744,7 @@ export class NfeService {
       },
 
       // Duplicatas
-      duplicatas: [],
+      duplicatas: duplicatasDaOrdem,
 
       // Informações complementares
       informacoesComplementares: config.taxInfoText || '',
@@ -777,11 +875,7 @@ export class NfeService {
       item.itemNumber = index + 1;
     });
 
-    const valorProdutos = items.reduce(
-      (acc, item) => acc + item.unitValue * item.quantity,
-      0,
-    );
-    const valorDesconto = items.reduce((acc, item) => acc + item.discount, 0);
+    const { valorProdutos, valorDesconto } = totaisDosItens(items);
     const valorFrete = items.reduce((acc, item) => acc + item.freight, 0);
     const valorSeguro = items.reduce((acc, item) => acc + item.insurance, 0);
     const valorNota = valorProdutos - valorDesconto + valorFrete + valorSeguro;
@@ -1274,20 +1368,19 @@ export class NfeService {
       }
     }
 
-    const mappedItems = itemsOverride.map((item: any) => {
-      const quantity = item.quantity ?? 0;
-      const unitValue = item.unitValue ?? 0;
-      const discount = item.discount ?? 0;
-      const freight = item.freight ?? 0;
-      const insurance = item.insurance ?? 0;
-      const totalValue = Number(
-        (quantity * unitValue - discount + freight + insurance).toFixed(2),
-      );
-      return {
-        ...item,
-        totalValue: item.totalValue ?? totalValue,
-      };
-    });
+    const mappedItems = itemsOverride.map((item: any) => ({
+      ...item,
+      // Como a nota soma: vProd e vDesc arredondados no item.
+      totalValue:
+        item.totalValue ??
+        totalDoItemNaNota({
+          quantity: item.quantity ?? 0,
+          unitValue: item.unitValue ?? 0,
+          discount: item.discount ?? 0,
+          freight: item.freight ?? 0,
+          insurance: item.insurance ?? 0,
+        }),
+    }));
 
     // Fonte da verdade para a devolução é o que foi REALMENTE transmitido na
     // nota original, não a configuração atual — o emissor padrão e seus
@@ -1537,22 +1630,30 @@ export class NfeService {
     const baseData = await this.prepareStandalone(companyId, clientId);
 
     const emissaoOverride = this.getEmissaoFromDraft(draftData);
-    const itemsOverride = draftData?.items || xmlData?.items || [];
+    const itemsOverride = await this.itensComCstDoRegime(
+      companyId,
+      originalNfe,
+      await this.itensParaReemitir(
+        companyId,
+        originalNfe,
+        draftData,
+        draftData?.items || xmlData?.items || [],
+      ),
+    );
 
-    const mappedItems = itemsOverride.map((item: any) => {
-      const quantity = item.quantity ?? 0;
-      const unitValue = item.unitValue ?? 0;
-      const discount = item.discount ?? 0;
-      const freight = item.freight ?? 0;
-      const insurance = item.insurance ?? 0;
-      const totalValue = Number(
-        (quantity * unitValue - discount + freight + insurance).toFixed(2),
-      );
-      return {
-        ...item,
-        totalValue: item.totalValue ?? totalValue,
-      };
-    });
+    const mappedItems = itemsOverride.map((item: any) => ({
+      ...item,
+      // Como a nota soma: vProd e vDesc arredondados no item.
+      totalValue:
+        item.totalValue ??
+        totalDoItemNaNota({
+          quantity: item.quantity ?? 0,
+          unitValue: item.unitValue ?? 0,
+          discount: item.discount ?? 0,
+          freight: item.freight ?? 0,
+          insurance: item.insurance ?? 0,
+        }),
+    }));
 
     return {
       ...baseData,
@@ -1670,29 +1771,26 @@ export class NfeService {
     // Preparar itens da NF-e (usar totalValue ou finalValue dividido pela quantidade)
     // IMPORTANTE: Valores no banco estão em centavos, dividir por 100 para reais
     const items = quotation.quotationProduct.map((qp) => {
-      const totalValueCents = qp.finalValue || qp.totalValue || 0;
-      const totalValueReais = totalValueCents / 100;
-      // Mesma quantidade comercial do prepare: sem isto a emissao a partir da
-      // ordem e a emissao direta sairiam com quantidades diferentes.
-      const comercial = resolveCommercialQuantity(
-        qp.quantity,
-        qp.items,
-        materialUnitCode(qp.material?.unit),
-      );
-      const unitValue =
-        comercial.quantity > 0 ? totalValueReais / comercial.quantity : 0;
-      const discountReais = (qp.discount || 0) / 100;
       // O item sem produto leva o fiscal dele: o do material por cima do
       // padrão do emissor (PO, 14/10/2026)
       const own = qp.productId
         ? null
         : itemFiscalData(config, qp.material?.fiscal);
+      // Mesma conta do prepare: sem isto a emissao a partir da ordem e a
+      // emissao direta sairiam com quantidades e valores diferentes.
+      const linha = valoresDaLinhaParaNota(
+        qp,
+        (own ?? qp.product?.fiscalData)?.commercialUnit ?? null,
+      );
       return {
         productId: qp.productId,
-        quantity: comercial.quantity,
-        uCom: comercial.unit,
-        unitValue,
-        discount: discountReais,
+        quantity: linha.quantity,
+        // O material de venda direta sai na unidade dele, como no prepare
+        uCom:
+          (!qp.items?.length && materialUnitCode(qp.material?.unit)) ||
+          linha.unit,
+        unitValue: linha.unitValue,
+        discount: linha.discount,
         ...(own && {
           description: qp.description || itemProductName(qp),
           ncm: own.ncm,
@@ -2057,6 +2155,18 @@ export class NfeService {
       throw new BadRequestException('NF-e deve conter ao menos um item');
     }
 
+    // Desconto maior que o valor do item deixa o item (ou a nota) negativo, e
+    // o schema recusa. Barrar aqui, antes de reservar o número, e dizer qual
+    // item: na tela, mudar a quantidade não mexe no desconto já digitado.
+    dto.items.forEach((item, index) => {
+      const { valorProduto, desconto } = valoresDoItemNoXml(item);
+      if (desconto > valorProduto) {
+        throw new BadRequestException(
+          `O desconto do item ${index + 1} (${item.description || item.productCode || 'sem descrição'}) é de R$ ${desconto.toFixed(2)}, maior que o valor dele (R$ ${valorProduto.toFixed(2)}). Ajuste o desconto ou a quantidade.`,
+        );
+      }
+    });
+
     // Validar destinatário
     const isForeign = dto.destPais && dto.destPais !== '1058';
     const cleanCnpjCpf = dto.destCnpjCpf?.replace(/\D/g, '') || '';
@@ -2152,20 +2262,411 @@ export class NfeService {
 
   /**
    * Valores da nota. `vProd` é bruto e o desconto entra só em `vDesc`, porque
-   * a SEFAZ valida vNF = vProd - vDesc + frete + seguro + outros.
+   * a SEFAZ valida vNF = vProd - vDesc + frete + seguro + outros. Os totais
+   * somam os itens já arredondados como vão ao XML (`valoresDoItemNoXml`):
+   * cada total é conferido com a soma dos itens.
    */
   private totaisDaNota(dto: EmitNfeDto) {
+    return totaisDosItens(dto.items);
+  }
+
+  /**
+   * `draftData` de uma tentativa de emissão: o DTO enviado, marcado com a
+   * versão da regra dos itens (ver `itensParaReemitir`).
+   */
+  private draftDataDaEmissao(dto: EmitNfeDto): any {
+    return { ...dto, versaoItens: VERSAO_ITENS_NOTA };
+  }
+
+  /** O.S. de uma nota: as do vínculo (consolidada) ou a da própria linha. */
+  private async ordensDaNota(nfe: {
+    id: string;
+    orderId?: string | null;
+  }): Promise<string[]> {
+    const vinculos = await this.prisma.nfeOrder.findMany({
+      where: { nfeId: nfe.id },
+      select: { orderId: true },
+    });
+    const orderIds = vinculos.map((vinculo) => vinculo.orderId);
+    if (!orderIds.length && nfe.orderId) orderIds.push(nfe.orderId);
+    return [...new Set(orderIds)];
+  }
+
+  /**
+   * Impressão das linhas das O.S. que geram os itens da nota. Muda quando a
+   * O.S. muda o que a nota leva (produto, quantidade, valores, medidas ou
+   * descrição) e não muda num salvamento sem alteração: não entram ids nem
+   * datas, e as linhas são ordenadas pelo conteúdo.
+   */
+  private async impressaoDasLinhas(
+    companyId: string,
+    orderIds: string[],
+  ): Promise<string> {
+    const linhas = orderIds.length
+      ? await this.prisma.quotationProduct.findMany({
+          where: {
+            quotation: { companyId, order: { id: { in: orderIds } } },
+          },
+          select: {
+            productId: true,
+            quantity: true,
+            totalValue: true,
+            finalValue: true,
+            description: true,
+            items: {
+              select: {
+                quantity: true,
+                originalQuantity: true,
+                unitKind: true,
+                width: true,
+                height: true,
+                length: true,
+                volume: true,
+                weight: true,
+                distance: true,
+                duration: true,
+              },
+            },
+          },
+        })
+      : [];
+
+    const conteudo = linhas
+      .map((linha) =>
+        JSON.stringify([
+          linha.productId,
+          linha.quantity,
+          linha.totalValue,
+          linha.finalValue,
+          linha.description,
+          linha.items
+            .map((item) =>
+              JSON.stringify([
+                item.quantity,
+                item.originalQuantity,
+                item.unitKind,
+                item.width,
+                item.height,
+                item.length,
+                item.volume,
+                item.weight,
+                item.distance,
+                item.duration,
+              ]),
+            )
+            .sort(),
+        ]),
+      )
+      .sort();
+
+    return createHash('sha1').update(JSON.stringify(conteudo)).digest('hex');
+  }
+
+  /**
+   * Item do rascunho na forma da tela. O item gravado por PATCH traz o CFOP
+   * como número (é o que o DTO aceita) e a tela trabalha com texto; o total é
+   * sempre refeito pelos valores, e `isService` vem do cadastro atual.
+   */
+  private itemDoRascunhoParaTela(
+    item: any,
+    index: number,
+    itensDaOrdem: any[],
+  ) {
+    // Pelo item da O.S.; o rascunho antigo, sem ele, pelo produto (o item
+    // sem produto não tem productId)
+    const daOrdem = itensDaOrdem.find((preparado) =>
+      item.quotationItemId
+        ? preparado.quotationItemId === item.quotationItemId
+        : preparado.productId === item.productId,
+    );
+
     return {
-      valorProdutos: dto.items.reduce(
-        (acc, item) => acc + item.quantity * item.unitValue,
-        0,
-      ),
-      valorTotal: dto.items.reduce(
-        (acc, item) =>
-          acc + item.quantity * item.unitValue - (item.discount || 0),
-        0,
-      ),
+      ...item,
+      itemNumber: item.itemNumber ?? index + 1,
+      unit: item.unit || item.uCom || 'UN',
+      cfop:
+        item.cfop === undefined || item.cfop === null ? '' : String(item.cfop),
+      // Como a nota soma; a conta crua dava um centavo a menos que o
+      // diálogo e o total ao reabrir (2,5 x R$ 4,01).
+      totalValue: totalDoItemNaNota({
+        quantity: item.quantity ?? 0,
+        unitValue: item.unitValue ?? 0,
+        discount: item.discount ?? 0,
+        freight: item.freight ?? 0,
+        insurance: item.insurance ?? 0,
+      }),
+      isService: daOrdem?.isService ?? item.isService ?? false,
     };
+  }
+
+  /**
+   * Itens que a tela recebe ao reabrir um rascunho de NF-e de O.S.
+   *
+   * O rascunho guardava os itens do dia em que nasceu, e a tela nunca gravava
+   * as edições: reabrir desfazia o que o usuário tinha ajustado (a GrafK
+   * "altera e volta para o valor errado"), e uma O.S. corrigida depois não
+   * chegava à nota. Agora:
+   * - itens editados na tela (PATCH com `items`) ficam enquanto a O.S. não
+   *   mudar depois da edição;
+   * - sem edição, valem os itens da O.S. de agora, com o cadastro fiscal atual;
+   * - rascunho da regra antiga (sem `versaoItens`) é refeito pela O.S.
+   *
+   * Quando vale a O.S., o rascunho é regravado com ela: é o total dele que a
+   * lista de notas mostra. `editados` diz à tela que os itens não são os da
+   * O.S., para ela manter o aviso de valores ajustados à mão; `origem` é a
+   * impressão da O.S. de onde saem os itens, que a tela devolve no PATCH.
+   */
+  private async itensAoReabrirRascunho(
+    companyId: string,
+    draft: { id: string; draftData: unknown; updatedAt?: Date },
+    itensDaOrdem: any[],
+    orderIds: string[],
+  ): Promise<{ itens: any[]; editados: boolean; origem: string }> {
+    const draftData = (draft.draftData as Record<string, any>) || {};
+    const editados =
+      draftData.versaoItens === VERSAO_ITENS_NOTA &&
+      draftData.itensEditados === true &&
+      Array.isArray(draftData.items) &&
+      draftData.items.length > 0;
+
+    const atual = await this.impressaoDasLinhas(companyId, orderIds);
+    const valeAEdicao = editados && atual === draftData.origemItens;
+    const itens: any[] = valeAEdicao ? draftData.items : itensDaOrdem;
+
+    if (!valeAEdicao) {
+      // Conteúdo comparado sem a ordem das chaves: o jsonb não a guarda, e a
+      // comparação direta regravava o rascunho a cada abertura.
+      const desatualizado =
+        draftData.versaoItens !== VERSAO_ITENS_NOTA ||
+        draftData.itensEditados !== false ||
+        draftData.origemItens !== atual ||
+        jsonCanonico(draftData.items) !== jsonCanonico(itensDaOrdem);
+      if (desatualizado) {
+        // Só se o rascunho não mudou desde a leitura: um PATCH de itens
+        // gravado nesse meio-tempo (outra aba) não pode ser desfeito aqui.
+        await this.prisma.nfe.updateMany({
+          where: {
+            id: draft.id,
+            ...(draft.updatedAt ? { updatedAt: draft.updatedAt } : {}),
+          },
+          data: {
+            valorTotal: totaisDosItens(itensDaOrdem).valorTotal,
+            draftData: JSON.parse(
+              JSON.stringify({
+                ...draftData,
+                items: itensDaOrdem,
+                versaoItens: VERSAO_ITENS_NOTA,
+                itensEditados: false,
+                origemItens: atual,
+              }),
+            ),
+          },
+        });
+      }
+    }
+
+    return {
+      itens: itens.map((item, index) =>
+        this.itemDoRascunhoParaTela(item, index, itensDaOrdem),
+      ),
+      editados: valeAEdicao,
+      origem: atual,
+    };
+  }
+
+  /**
+   * Itens para reemitir uma NF-e rejeitada.
+   *
+   * Valem os da tentativa (o que o usuário mandou), com uma exceção: o item
+   * da regra antiga (sem `versaoItens`) cujo desconto veio da O.S. Nele o
+   * valor unitário já era o líquido e o desconto era abatido outra vez —
+   * percentual lido como reais, acréscimo como desconto negativo —, e a SEFAZ
+   * rejeitava pela soma dos descontos. Reemitido agora, passaria cobrando
+   * menos que a venda; por isso os valores dele são refeitos pela O.S.
+   *
+   * O desconto veio da O.S. quando é negativo (só a regra antiga gerava) ou
+   * quando a linha da O.S. tem desconto. Desconto digitado numa linha sem
+   * desconto fica, assim como descrição e dados fiscais da tentativa.
+   */
+  /**
+   * Relê do cadastro o CST de ICMS dos itens cujo código guardado não serve ao
+   * regime do emissor.
+   *
+   * O CST do item vence o do cadastro no cálculo — é o que permite mudar a
+   * tributação de uma operação específica. Mas a tentativa rejeitada guardou o
+   * código que ERA o do cadastro, e "Corrigir e reemitir" existe justamente
+   * para depois de arrumar o cadastro: sem reler, a nota volta a sair com o
+   * CSOSN que o cálculo acabou de recusar, e quem corrigiu os produtos conclui
+   * que a correção não funcionou.
+   *
+   * Troca só o código do outro regime (CSOSN em emissor do Regime Normal, CST
+   * em optante do Simples), que nunca é escolha deliberada: o cálculo o
+   * recusa, e a SEFAZ também. Um CST válido digitado na nota continua valendo.
+   */
+  /**
+   * Duplicatas só valem quando fecham com o total da nota: a SEFAZ confere a
+   * soma contra o valor do documento, e uma cobrança de outro valor troca o
+   * campo vazio por uma rejeição. Vale para as parcelas que vêm da O.S. e
+   * para o rascunho reaberto depois de o usuário mexer nos itens.
+   */
+  private duplicatasQueFecham<T extends { valor?: number | null }>(
+    duplicatas: T[] | undefined | null,
+    totalDaNota: number,
+  ): T[] {
+    const lista = duplicatas ?? [];
+    if (!lista.length) return [];
+    const soma = arredondar(
+      lista.reduce((total, dup) => total + (dup.valor || 0), 0),
+      2,
+    );
+    return soma === arredondar(totalDaNota, 2) ? lista : [];
+  }
+
+  /**
+   * Cobrança só vale quando a nota é mesmo a prazo.
+   *
+   * Duplicata vencendo na data de emissão é pagamento à vista, e a SEFAZ
+   * recusa a nota com a rejeição 853, "Dados de cobrança não devem ser
+   * informados para pagamento à vista" — foi o que barrou a nota 37 da
+   * Criarte e a 6 da GrafK, as duas únicas da base com esse vencimento.
+   * Vencimento já passado cai na rejeição "Data de vencimento da parcela não
+   * informada ou menor que a Data de Emissão". A O.S. é aprovada e
+   * parcelada antes de a nota sair, então as duas datas aparecem sozinhas.
+   *
+   * Ou todas as duplicatas servem, ou nenhuma: tirar só a que vence hoje
+   * deixaria a soma fora do total da nota, que a SEFAZ também confere.
+   */
+  private duplicatasAPrazo<T extends { dataVencimento?: string | null }>(
+    duplicatas: T[] | undefined | null,
+    dataEmissao: Date,
+  ): T[] {
+    const lista = duplicatas ?? [];
+    if (!lista.length) return [];
+
+    const emissao = toProjectDateKey(dataEmissao);
+    const aPrazo = lista.every(
+      (dup) =>
+        !!dup.dataVencimento && dup.dataVencimento.slice(0, 10) > emissao,
+    );
+
+    return aPrazo ? lista : [];
+  }
+
+  private async itensComCstDoRegime(
+    companyId: string,
+    nfe: { invoicyConfigId?: string | null },
+    itens: any[],
+  ): Promise<any[]> {
+    const productIds = [
+      ...new Set(itens.map((item) => item?.productId).filter(Boolean)),
+    ] as string[];
+    if (!productIds.length) return itens;
+
+    // O emissor da tentativa, não o padrão de hoje: a nota pode ter saído por
+    // outro, com regime diferente.
+    const emissor = await this.prisma.invoicyConfig.findFirst({
+      where: nfe.invoicyConfigId
+        ? { id: nfe.invoicyConfigId, companyId }
+        : { companyId, isDefault: true },
+      select: { emitCrt: true },
+    });
+
+    const doOutroRegime = new Set(codigosCstDeOutroRegime(emissor?.emitCrt));
+    const precisaReler = itens.some((item) =>
+      doOutroRegime.has(String(item?.cstIcms ?? '').trim()),
+    );
+    if (!precisaReler) return itens;
+
+    const fiscais = await this.prisma.productFiscalData.findMany({
+      where: { productId: { in: productIds }, product: { companyId } },
+      select: { productId: true, icmsCst: true },
+    });
+    const porProduto = new Map(fiscais.map((f) => [f.productId, f]));
+
+    return itens.map((item) => {
+      const guardado = String(item?.cstIcms ?? '').trim();
+      if (!doOutroRegime.has(guardado)) return item;
+
+      const doCadastro = (
+        porProduto.get(item?.productId)?.icmsCst || ''
+      ).trim();
+      // Cadastro ainda não corrigido: mantém o código e deixa o cálculo barrar
+      // com a mensagem que manda arrumar o produto. Apagar aqui trocaria essa
+      // orientação por um erro de campo vazio.
+      if (!doCadastro || doOutroRegime.has(doCadastro)) return item;
+
+      this.logger.log(
+        `Reemissão: item ${item?.productId} tinha CST ${guardado}, do outro ` +
+          `regime; relido do cadastro como ${doCadastro}.`,
+      );
+      return { ...item, cstIcms: doCadastro };
+    });
+  }
+
+  private async itensParaReemitir(
+    companyId: string,
+    nfe: { id: string; orderId?: string | null },
+    draftData: any,
+    itens: any[],
+  ): Promise<any[]> {
+    const regraAntiga = draftData?.versaoItens !== VERSAO_ITENS_NOTA;
+    const comDesconto = itens.some((item) => Number(item?.discount || 0) !== 0);
+    if (!regraAntiga || !comDesconto) return itens;
+
+    // Na ordem em que a tentativa foi montada (o DTO da consolidada guarda
+    // `orderIds`): o vínculo nfe_orders não tem ordem, e o mesmo produto em
+    // duas O.S. casaria com a linha da O.S. errada.
+    const orderIds: string[] =
+      Array.isArray(draftData?.orderIds) && draftData.orderIds.length
+        ? [...new Set<string>(draftData.orderIds)]
+        : await this.ordensDaNota(nfe);
+    if (!orderIds.length) return itens;
+
+    // O.S. por O.S., sem a checagem da consolidada: um rascunho aberto para
+    // as mesmas O.S. não pode impedir de corrigir a tentativa.
+    const daOrdem: any[] = [];
+    for (const orderId of orderIds) {
+      try {
+        daOrdem.push(
+          ...(await this.prepareFromOrder(companyId, orderId)).items,
+        );
+      } catch (e) {
+        this.logger.warn(
+          `Reemissão da NF-e ${nfe.id} sem refazer os itens pela O.S. ${orderId}: ${e.message}`,
+        );
+        return itens;
+      }
+    }
+
+    // Casa cada item com a linha da O.S. pela ordem dentro do mesmo produto.
+    const porProduto = new Map<string, any[]>();
+    for (const linha of daOrdem) {
+      const lista = porProduto.get(linha.productId) || [];
+      lista.push(linha);
+      porProduto.set(linha.productId, lista);
+    }
+    const usados = new Map<string, number>();
+
+    return itens.map((item) => {
+      const ordem = usados.get(item?.productId) || 0;
+      usados.set(item?.productId, ordem + 1);
+      const linha = porProduto.get(item?.productId)?.[ordem];
+      const descontoDaTentativa = Number(item?.discount || 0);
+      const veioDaOrdem =
+        descontoDaTentativa < 0 ||
+        (descontoDaTentativa > 0 && Number(linha?.discount || 0) > 0);
+      if (!linha || !veioDaOrdem) return item;
+
+      return {
+        ...item,
+        quantity: linha.quantity,
+        unit: linha.unit,
+        uCom: linha.uCom,
+        unitValue: linha.unitValue,
+        discount: linha.discount,
+        totalValue: linha.totalValue,
+      };
+    });
   }
 
   async emit(companyId: string, dto: EmitNfeDto) {
@@ -2223,7 +2724,7 @@ export class NfeService {
             valorTotal,
             motivoRejeicao: null,
             chaveAcesso: null,
-            draftData: dto as any,
+            draftData: this.draftDataDaEmissao(dto),
           },
         });
       }
@@ -2265,7 +2766,7 @@ export class NfeService {
             invoicyConfigId: config.id,
             valorTotal,
             motivoRejeicao: null,
-            draftData: dto as any,
+            draftData: this.draftDataDaEmissao(dto),
           },
         });
       }
@@ -2293,7 +2794,7 @@ export class NfeService {
             valorTotal,
             // Limpar possível mensagem de erro anterior ao tentar emitir novamente
             motivoRejeicao: null,
-            draftData: dto as any,
+            draftData: this.draftDataDaEmissao(dto),
           },
         });
       }
@@ -2312,7 +2813,7 @@ export class NfeService {
           ambiente: environment === 'PRODUCAO' ? 1 : 2,
           invoicyConfigId: config.id,
           valorTotal,
-          draftData: dto as any,
+          draftData: this.draftDataDaEmissao(dto),
         },
       });
     }
@@ -2515,7 +3016,14 @@ export class NfeService {
       destMunFromCep,
     } = ctx;
     const { numero, serie: serieReservada } = numeracao;
-    const { valorProdutos, valorTotal } = this.totaisDaNota(dto);
+    const {
+      valorProdutos,
+      valorDesconto,
+      valorFrete,
+      valorSeguro,
+      valorTotal,
+    } = this.totaisDaNota(dto);
+    const valoresDosItens = dto.items.map((item) => valoresDoItemNoXml(item));
     let emitCmunResolvidoViaCep: string | undefined;
 
     {
@@ -2607,6 +3115,23 @@ export class NfeService {
         );
       }
 
+      /**
+       * Total da nota com os tributos que o destinatário paga por fora.
+       *
+       * `vNF` soma vST, vFCPST e vIPI (tag W16). Enquanto só o Simples emitia,
+       * esses valores eram sempre zero e `valorTotal` servia como vNF; no
+       * Regime Normal, a primeira nota com ST ou IPI sairia com vNF menor que
+       * a soma dos itens e voltaria rejeitada pela SEFAZ.
+       *
+       * O mesmo valor serve a vNF, ao pagamento e à cobrança: a SEFAZ confere
+       * o pagamento contra vNF, e deixar o vPag no total sem os tributos
+       * trocaria uma rejeição por outra.
+       */
+      const valorTotalNota = arredondar(
+        valorTotal + (impostosCalculados?.acrescimosNoTotal ?? 0),
+        2,
+      );
+
       const resolvedCfops = dto.items.map((item) => {
         // Precedência: CFOP do item > CFOP da natureza > default do emissor.
         // O item vence porque um produto pode legitimamente exigir CFOP
@@ -2649,6 +3174,13 @@ export class NfeService {
       };
       const finalidadeNatureza = parseNat(natureza?.finality);
       const presencaNatureza = parseNat(natureza?.consumerPresence);
+
+      /**
+       * Última conferência da cobrança, antes de virar XML. O filtro da O.S.
+       * roda quando a tela monta, e entre montar e transmitir a nota ainda
+       * passam o rascunho guardado dias antes e a duplicata digitada à mão.
+       */
+      const duplicatasDaCobranca = this.duplicatasAPrazo(dto.duplicatas, now);
 
       // Construir payload para o Invoicy
       const invoicyRequest: InvoicyNfeRequest = {
@@ -2703,7 +3235,12 @@ export class NfeService {
             CNPJ_emit: (config.company.cnpj || '').replace(/\D/g, ''),
             xNome: config.company.legalName || '',
             IE: (config.company.stateRegistration || '').replace(/\D/g, ''),
-            IM: config.company.municipalRegistration || undefined,
+            // IM com espaco sobrando (comum em dado migrado) reprovava no
+            // schema; so espacos vira vazio, que tambem reprova, e o campo e
+            // opcional — entao sai do payload.
+            IM:
+              sanitizeFiscalText(config.company.municipalRegistration) ||
+              undefined,
             CRT: config.emitCrt || 1,
             enderEmit: {
               xLgr: config.company.address.street || '',
@@ -2779,12 +3316,28 @@ export class NfeService {
               NCM: (item.ncm || '00000000').replace(/\D/g, ''),
               CFOP: resolvedCfops[index],
               uCOM: item.uCom || 'UN',
-              qCOM: item.quantity.toFixed(4),
+              qCOM: valoresDosItens[index].quantidade.toFixed(4),
               vUnCom: item.unitValue.toFixed(10),
-              vProd: (item.quantity * item.unitValue).toFixed(2),
+              vProd: valoresDosItens[index].valorProduto.toFixed(2),
               uTrib: item.uCom || 'UN', // Usually same as uCom
-              qTrib: item.quantity.toFixed(4),
+              qTrib: valoresDosItens[index].quantidade.toFixed(4),
               vUnTrib: item.unitValue.toFixed(10),
+              // Frete e seguro do item, logo depois de vUnTrib, na ordem do
+              // leiaute. A tela os somava no total e a base do ICMS também,
+              // mas o XML não os levava: a nota saía sem eles.
+              ...(valoresDosItens[index].frete > 0
+                ? { vFrete: valoresDosItens[index].frete.toFixed(2) }
+                : {}),
+              ...(valoresDosItens[index].seguro > 0
+                ? { vSeg: valoresDosItens[index].seguro.toFixed(2) }
+                : {}),
+              // Desconto do item, entre vSeg e vOutro_item como pede o
+              // leiaute. Só o total levava vDesc, e a SEFAZ rejeitava toda nota
+              // com desconto porque o total não batia com a soma dos itens. O
+              // schema não aceita 0.00, por isso o campo só vai com valor.
+              ...(valoresDosItens[index].desconto > 0
+                ? { vDesc: valoresDosItens[index].desconto.toFixed(2) }
+                : {}),
               indTot: 1,
             },
             // Regime Normal usa o imposto calculado; Simples mantém os
@@ -2823,14 +3376,12 @@ export class NfeService {
               }),
               vICMSDeson_ttlnfe: '0.00',
               vProd_ttlnfe: valorProdutos.toFixed(2),
-              vFrete_ttlnfe: '0.00',
-              vSeg_ttlnfe: '0.00',
-              vDesc_ttlnfe: dto.items
-                .reduce((acc, i) => acc + (i.discount || 0), 0)
-                .toFixed(2),
+              vFrete_ttlnfe: valorFrete.toFixed(2),
+              vSeg_ttlnfe: valorSeguro.toFixed(2),
+              vDesc_ttlnfe: valorDesconto.toFixed(2),
               vII_ttlnfe: '0.00',
               vOutro: '0.00',
-              vNF: valorTotal.toFixed(2),
+              vNF: valorTotalNota.toFixed(2),
             },
             // Totalizador da Reforma. `vNFIBScbsIS` e' irmao de ICMStot, nao
             // filho: e' o total COM os novos tributos, que a regra nacional
@@ -2839,7 +3390,7 @@ export class NfeService {
               ? {
                   IBSCBSTot: impostosCalculados.ibsCbsTotais,
                   vNFIBScbsIS: calcularVNFIBScbsIS(
-                    valorTotal,
+                    valorTotalNota,
                     impostosCalculados.ibsCbsTotais,
                   ),
                 }
@@ -2849,7 +3400,9 @@ export class NfeService {
             {
               tPag: dto.pagamento?.forma || '99',
               vPag:
-                dto.pagamento?.forma === '90' ? '0.00' : valorTotal.toFixed(2),
+                dto.pagamento?.forma === '90'
+                  ? '0.00'
+                  : valorTotalNota.toFixed(2),
             },
           ],
           transp: {
@@ -2866,16 +3419,16 @@ export class NfeService {
             return infCpl ? { infAdic: { infCpl } } : {};
           })(),
           // Duplicatas/Cobrança
-          ...(dto.duplicatas && dto.duplicatas.length > 0
+          ...(duplicatasDaCobranca.length > 0
             ? {
                 cobr: {
                   fat: {
                     nFat: numero.toString(),
-                    vOrig: valorTotal.toFixed(2),
+                    vOrig: valorTotalNota.toFixed(2),
                     vDesc: '0.00',
-                    vLiq: valorTotal.toFixed(2),
+                    vLiq: valorTotalNota.toFixed(2),
                   },
-                  dup: dto.duplicatas.map((d) => ({
+                  dup: duplicatasDaCobranca.map((d) => ({
                     nDup: d.numero || '',
                     dVenc: d.dataVencimento || '',
                     vDup: (d.valor || 0).toFixed(2),
@@ -2921,6 +3474,11 @@ export class NfeService {
           'A nota sai como documento de entrada porque os CFOPs dos itens são de entrada.',
         );
       }
+      if (dto.duplicatas?.length && !duplicatasDaCobranca.length) {
+        avisos.push(
+          'A nota sai sem o quadro de cobrança: duplicata que vence na data de emissão, ou antes, é pagamento à vista, e a SEFAZ recusa a nota com os dados de cobrança preenchidos.',
+        );
+      }
       const semGtin = dto.items.filter(
         (item, index) =>
           !!item.ean &&
@@ -2933,12 +3491,17 @@ export class NfeService {
       }
 
       return {
-        invoicyRequest,
+        // Normaliza o payload inteiro: espaco nas pontas e caractere de
+        // controle reprovam no schema da NF-e, e um campo esquecido custa
+        // uma rejeicao ilegivel para o cliente.
+        invoicyRequest: normalizeFiscalStrings(invoicyRequest),
         impostosCalculados,
         resolvedCfops,
         tipoDocumento,
         valorProdutos,
-        valorTotal,
+        // O valor da nota é o vNF transmitido, com ST, FCP-ST e IPI: é o que
+        // a listagem, o financeiro e a DANFE precisam mostrar.
+        valorTotal: valorTotalNota,
         emitCmun,
         emitCmunResolvidoViaCep,
         avisos,
@@ -4037,6 +4600,16 @@ export class NfeService {
     if (existingDraft) {
       const preparedData = await this.prepareFromOrder(companyId, orderId);
       const draftData = (existingDraft.draftData as Record<string, any>) || {};
+      const reaberto = await this.itensAoReabrirRascunho(
+        companyId,
+        existingDraft,
+        preparedData.items,
+        [orderId],
+      );
+
+      // Total dos itens que a tela recebe: com item editado no rascunho, o
+      // total da O.S. não serve.
+      const totaisDoRascunho = totaisDosItens(reaberto.itens);
 
       return {
         ...preparedData,
@@ -4047,31 +4620,43 @@ export class NfeService {
           ? { ...preparedData.emissao, ...draftData.emissao }
           : preparedData.emissao,
         destinatario: draftData.destinatario || preparedData.destinatario,
-        items: (draftData.items || preparedData.items).map((item: any) => {
-          // Pelo item da O.S.; o rascunho antigo, sem ele, pelo produto
-          const preparedItem = preparedData.items.find((pi) =>
-            item.quotationItemId
-              ? pi.quotationItemId === item.quotationItemId
-              : pi.productId === item.productId,
-          );
-          const quantity = item.quantity ?? 0;
-          const unitValue = item.unitValue ?? 0;
-          const discount = item.discount ?? 0;
-          const freight = item.freight ?? 0;
-          const insurance = item.insurance ?? 0;
-          const totalValue = Number(
-            (quantity * unitValue - discount + freight + insurance).toFixed(2),
-          );
-          return {
-            ...item,
-            totalValue: item.totalValue ?? totalValue,
-            isService: preparedItem?.isService || false,
-          };
-        }),
+        items: reaberto.itens,
+        itensEditados: reaberto.editados,
+        origemItens: reaberto.origem,
         transportadora: draftData.transportadora || preparedData.transportadora,
         volumes: draftData.volumes || preparedData.volumes,
-        pagamento: draftData.pagamento || preparedData.pagamento,
-        duplicatas: draftData.duplicatas || preparedData.duplicatas,
+        /**
+         * Forma de pagamento do rascunho, valor sempre o da nota.
+         *
+         * O valor ficava congelado no que o rascunho guardou: um rascunho
+         * aberto antes de a nota passar a descontar o fechamento da O.S.
+         * reabria com R$ 36.192,60 num documento de R$ 30.000, e só o botão
+         * "Sincronizar" arrumava. Não há o que preservar — a emissão monta o
+         * `vPag` com o total da nota, não com este campo.
+         */
+        pagamento: {
+          ...(preparedData.pagamento ?? {}),
+          ...(draftData.pagamento ?? {}),
+          valor: totaisDoRascunho.valorTotal,
+        },
+        /**
+         * Lista vazia não é escolha do usuário: é o que todo rascunho guardou
+         * enquanto o prepare nunca trazia duplicata. Como `[]` é verdadeiro em
+         * JS, ela vencia as parcelas da O.S. e a nota saía sem cobrança.
+         */
+        duplicatas: draftData.duplicatas?.length
+          ? draftData.duplicatas
+          : this.duplicatasQueFecham(
+              preparedData.duplicatas,
+              totaisDoRascunho.valorTotal,
+            ),
+        /** Os totais seguem os itens que a tela recebe, não os da O.S. */
+        totais: {
+          ...preparedData.totais,
+          valorProdutos: totaisDoRascunho.valorProdutos,
+          valorDesconto: totaisDoRascunho.valorDesconto,
+          valorNota: totaisDoRascunho.valorTotal,
+        },
         autXml: draftData.autXml || preparedData.autXml,
         informacoesComplementares:
           draftData.informacoesComplementares ||
@@ -4081,6 +4666,8 @@ export class NfeService {
 
     // Buscar dados preparados
     const preparedData = await this.prepareFromOrder(companyId, orderId);
+    // Impressão da O.S. de onde saem os itens: a tela a devolve no PATCH.
+    const origemItens = await this.impressaoDasLinhas(companyId, [orderId]);
 
     // Criar novo rascunho
     const draft = await this.prisma.nfe.create({
@@ -4103,6 +4690,9 @@ export class NfeService {
             destinatario: preparedData.destinatario,
             emissao: preparedData.emissao,
             items: preparedData.items,
+            versaoItens: VERSAO_ITENS_NOTA,
+            itensEditados: false,
+            origemItens,
             transportadora: preparedData.transportadora,
             volumes: preparedData.volumes,
             pagamento: preparedData.pagamento,
@@ -4125,6 +4715,7 @@ export class NfeService {
       ...preparedData,
       draftId: draft.id,
       isDraft: true,
+      origemItens,
     };
   }
 
@@ -4167,6 +4758,16 @@ export class NfeService {
         existingDraft.id,
       );
       const draftData = (existingDraft.draftData as Record<string, any>) || {};
+      const reaberto = await this.itensAoReabrirRascunho(
+        companyId,
+        existingDraft,
+        preparedData.items,
+        uniqueOrderIds,
+      );
+
+      // Total dos itens que a tela recebe: com item editado no rascunho, o
+      // total da O.S. não serve.
+      const totaisDoRascunho = totaisDosItens(reaberto.itens);
 
       return {
         ...preparedData,
@@ -4176,24 +4777,43 @@ export class NfeService {
           ? { ...preparedData.emissao, ...draftData.emissao }
           : preparedData.emissao,
         destinatario: draftData.destinatario || preparedData.destinatario,
-        items: (draftData.items || preparedData.items).map((item: any) => {
-          const quantity = item.quantity ?? 0;
-          const unitValue = item.unitValue ?? 0;
-          const discount = item.discount ?? 0;
-          const freight = item.freight ?? 0;
-          const insurance = item.insurance ?? 0;
-          const totalValue = Number(
-            (quantity * unitValue - discount + freight + insurance).toFixed(2),
-          );
-          return {
-            ...item,
-            totalValue: item.totalValue ?? totalValue,
-          };
-        }),
+        items: reaberto.itens,
+        itensEditados: reaberto.editados,
+        origemItens: reaberto.origem,
         transportadora: draftData.transportadora || preparedData.transportadora,
         volumes: draftData.volumes || preparedData.volumes,
-        pagamento: draftData.pagamento || preparedData.pagamento,
-        duplicatas: draftData.duplicatas || preparedData.duplicatas,
+        /**
+         * Forma de pagamento do rascunho, valor sempre o da nota.
+         *
+         * O valor ficava congelado no que o rascunho guardou: um rascunho
+         * aberto antes de a nota passar a descontar o fechamento da O.S.
+         * reabria com R$ 36.192,60 num documento de R$ 30.000, e só o botão
+         * "Sincronizar" arrumava. Não há o que preservar — a emissão monta o
+         * `vPag` com o total da nota, não com este campo.
+         */
+        pagamento: {
+          ...(preparedData.pagamento ?? {}),
+          ...(draftData.pagamento ?? {}),
+          valor: totaisDoRascunho.valorTotal,
+        },
+        /**
+         * Lista vazia não é escolha do usuário: é o que todo rascunho guardou
+         * enquanto o prepare nunca trazia duplicata. Como `[]` é verdadeiro em
+         * JS, ela vencia as parcelas da O.S. e a nota saía sem cobrança.
+         */
+        duplicatas: draftData.duplicatas?.length
+          ? draftData.duplicatas
+          : this.duplicatasQueFecham(
+              preparedData.duplicatas,
+              totaisDoRascunho.valorTotal,
+            ),
+        /** Os totais seguem os itens que a tela recebe, não os da O.S. */
+        totais: {
+          ...preparedData.totais,
+          valorProdutos: totaisDoRascunho.valorProdutos,
+          valorDesconto: totaisDoRascunho.valorDesconto,
+          valorNota: totaisDoRascunho.valorTotal,
+        },
         autXml: draftData.autXml || preparedData.autXml,
         informacoesComplementares:
           draftData.informacoesComplementares ||
@@ -4202,6 +4822,11 @@ export class NfeService {
     }
 
     const preparedData = await this.prepareConsolidatedFromOrders(
+      companyId,
+      uniqueOrderIds,
+    );
+    // Impressão das O.S. de onde saem os itens: a tela a devolve no PATCH.
+    const origemItens = await this.impressaoDasLinhas(
       companyId,
       uniqueOrderIds,
     );
@@ -4231,6 +4856,9 @@ export class NfeService {
             emissao: preparedData.emissao,
             destinatario: preparedData.destinatario,
             items: preparedData.items,
+            versaoItens: VERSAO_ITENS_NOTA,
+            itensEditados: false,
+            origemItens,
             transportadora: preparedData.transportadora,
             volumes: preparedData.volumes,
             pagamento: preparedData.pagamento,
@@ -4255,6 +4883,7 @@ export class NfeService {
       ...preparedData,
       draftId: draft.id,
       isDraft: true,
+      origemItens,
     };
   }
 
@@ -4280,6 +4909,24 @@ export class NfeService {
 
     const existingDraftData = (draft.draftData as Record<string, any>) || {};
 
+    // Itens editados na tela ficam no rascunho enquanto a O.S. não mudar
+    // depois da edição (ver itensAoReabrirRascunho). A impressão guardada é a
+    // da O.S. de onde a tela tirou os itens, que ela devolve: com a de agora,
+    // uma aba aberta antes de a O.S. ser corrigida gravaria a edição velha
+    // como se fosse posterior à correção. Sem ela (cliente antigo), a de agora.
+    const marcaDosItens = dto.items
+      ? {
+          versaoItens: VERSAO_ITENS_NOTA,
+          itensEditados: true,
+          origemItens:
+            dto.origemItens ||
+            (await this.impressaoDasLinhas(
+              companyId,
+              await this.ordensDaNota(draft),
+            )),
+        }
+      : {};
+
     // Mesclar dados existentes com novos dados
     const updatedDraftData = {
       ...existingDraftData,
@@ -4291,6 +4938,7 @@ export class NfeService {
       }),
       ...(dto.destinatario && { destinatario: dto.destinatario }),
       ...(dto.items && { items: dto.items }),
+      ...marcaDosItens,
       ...(dto.transportadora && { transportadora: dto.transportadora }),
       ...(dto.volumes && { volumes: dto.volumes }),
       ...(dto.pagamento && { pagamento: dto.pagamento }),
@@ -4305,6 +4953,9 @@ export class NfeService {
       where: { id: draftId },
       data: {
         draftData: JSON.parse(JSON.stringify(updatedDraftData)),
+        // A lista de notas mostra o total do rascunho (mesmo critério da
+        // criação, que soma todos os itens).
+        ...(dto.items && { valorTotal: totaisDosItens(dto.items).valorTotal }),
       },
     });
 
@@ -4846,9 +5497,10 @@ export class NfeService {
       ...new Set(dto.items.map((i) => i.productId).filter(Boolean)),
     ] as string[];
 
-    // Só o cadastro fiscal dos produtos da empresa: o productId do item vem
-    // do corpo e pode ser código livre (nota avulsa), então filtra em vez
-    // de recusar
+    // Escopo por empresa: os productIds vêm do corpo da requisição, e sem o
+    // filtro a nota de um tenant era calculada com o cadastro fiscal (NCM,
+    // CST, alíquota, MVA) de um produto de outro. Filtra em vez de recusar
+    // porque o productId da nota avulsa pode ser código livre.
     const fiscais = productIds.length
       ? await this.prisma.productFiscalData.findMany({
           where: { productId: { in: productIds }, product: { companyId } },
@@ -4921,13 +5573,16 @@ export class NfeService {
       const fiscal: any = item.productId
         ? porProduto.get(item.productId)
         : undefined;
+      // A base do imposto parte dos mesmos vProd, vFrete, vSeg e vDesc que
+      // vão ao XML.
+      const noXml = valoresDoItemNoXml(item);
 
       return {
         valores: {
-          valorProdutos: item.quantity * item.unitValue,
-          frete: item.freight,
-          seguro: item.insurance,
-          desconto: item.discount,
+          valorProdutos: noXml.valorProduto,
+          frete: noXml.frete,
+          seguro: noXml.seguro,
+          desconto: noXml.desconto,
         },
         // O CST do item vence o do cadastro: a emissão pode legitimamente
         // mudar a tributação de uma operação específica.
@@ -4937,6 +5592,7 @@ export class NfeService {
           icmsRate: fiscal?.icmsRate,
           icmsReducao: fiscal?.icmsReducao,
           icmsBaseModality: fiscal?.icmsBaseModality,
+          fcpRate: fiscal?.fcpRate,
           pisCst: item.cstPis || fiscal?.pisCst,
           pisRate: fiscal?.pisRate,
           cofinsCst: item.cstCofins || fiscal?.cofinsCst,
@@ -5022,6 +5678,9 @@ export class NfeService {
     let nfseAvulsasPromise = Promise.resolve([]);
     let nfceAvulsasPromise = Promise.resolve([]);
 
+    // Rascunho de nota avulsa: nao e' documento fiscal, vive em tabela
+    // propria, e aparece aqui para a pessoa achar o que deixou pela metade.
+    let rascunhosPromise = Promise.resolve([] as any[]);
     let ordersCountPromise = Promise.resolve(0);
     let nfeCountPromise = Promise.resolve(0);
     let nfseCountPromise = Promise.resolve(0);
@@ -5108,6 +5767,18 @@ export class NfeService {
               },
             },
           },
+          // Ordem coberta por uma NFS-e consolidada: a nota esta' no vinculo,
+          // nao em `nfses`, que so' guarda a ordem principal.
+          {
+            nfseOrders: {
+              some: {
+                nfse: {
+                  status: NfseStatus.AUTHORIZED,
+                  ambiente: envNfse,
+                },
+              },
+            },
+          },
         ];
       } else if (status === 'EM_DIGITACAO') {
         orderWhere.OR = [
@@ -5137,6 +5808,22 @@ export class NfeService {
               },
             },
           },
+          {
+            nfseOrders: {
+              some: {
+                nfse: {
+                  status: {
+                    in: [
+                      NfseStatus.DRAFT,
+                      NfseStatus.PENDING,
+                      NfseStatus.PROCESSING,
+                    ],
+                  },
+                  ambiente: envNfse,
+                },
+              },
+            },
+          },
         ];
         orderWhere.AND = [
           {
@@ -5162,6 +5849,16 @@ export class NfeService {
               none: {
                 status: NfseStatus.AUTHORIZED,
                 ambiente: envNfse,
+              },
+            },
+          },
+          {
+            nfseOrders: {
+              none: {
+                nfse: {
+                  status: NfseStatus.AUTHORIZED,
+                  ambiente: envNfse,
+                },
               },
             },
           },
@@ -5201,6 +5898,26 @@ export class NfeService {
               },
             },
           },
+          // Sem este `none`, as demais ordens de uma NFS-e consolidada caiam
+          // no filtro de nao emitidas — e a entrada agrupada aparecia ali
+          // dizendo "Emitida".
+          {
+            nfseOrders: {
+              none: {
+                nfse: {
+                  status: {
+                    in: [
+                      NfseStatus.AUTHORIZED,
+                      NfseStatus.DRAFT,
+                      NfseStatus.PENDING,
+                      NfseStatus.PROCESSING,
+                    ],
+                  },
+                  ambiente: envNfse,
+                },
+              },
+            },
+          },
         ];
         orderWhere.status = { not: 'CANCELED' };
       } else if (status === 'CANCELADA') {
@@ -5229,6 +5946,52 @@ export class NfeService {
           {
             nfses: {
               some: { status: NfseStatus.CANCELLED, ambiente: envNfse },
+            },
+          },
+          {
+            nfseOrders: {
+              some: {
+                nfse: { status: NfseStatus.CANCELLED, ambiente: envNfse },
+              },
+            },
+          },
+        ];
+      } else if (status === 'REJEITADA') {
+        /**
+         * Mesma ideia do branch acima, para o pedido cujo documento foi
+         * recusado. Sem este branch o valor caia no fim da cadeia e a lista de
+         * pedidos voltava sem filtro nenhum, enquanto as avulsas vinham
+         * filtradas — duas respostas diferentes para o mesmo seletor.
+         *
+         * `excludedNfeIds` entra aqui pelo mesmo motivo que entra nas avulsas:
+         * sao rejeicoes que ja' ganharam uma versao autorizada depois, com o
+         * mesmo numero e serie. Quem filtra "Rejeitada" procura o que ainda
+         * precisa de atencao, nao o que ja' foi resolvido numa segunda
+         * tentativa. A lista nao cobre NFS-e porque essa deduplicacao so'
+         * existe para NF-e.
+         */
+        const nfeRejeitada: any = {
+          status: NfeStatus.REJECTED,
+          ambiente: envNfe,
+          ...(excludedNfeIds.length > 0
+            ? { id: { notIn: excludedNfeIds } }
+            : {}),
+        };
+        orderWhere.OR = [
+          { nfes: { some: nfeRejeitada } },
+          { nfeOrders: { some: { nfe: nfeRejeitada } } },
+          {
+            nfses: {
+              some: { status: NfseStatus.REJECTED, ambiente: envNfse },
+            },
+          },
+          // Ordem coberta por consolidada, como nos demais filtros: a nota
+          // esta' no vinculo, nao em `nfses`.
+          {
+            nfseOrders: {
+              some: {
+                nfse: { status: NfseStatus.REJECTED, ambiente: envNfse },
+              },
             },
           },
         ];
@@ -5294,6 +6057,14 @@ export class NfeService {
           nfes: true,
           nfeOrders: { include: { nfe: true } },
           nfses: true,
+          // A NFS-e consolidada cobre varias ordens e so' a principal aparece
+          // em `nfses`. O vinculo diz quais ordens a nota cobre, e a contagem
+          // aninhada diz se ela e' consolidada (mais de uma) ou comum.
+          nfseOrders: {
+            include: {
+              nfse: { include: { nfseOrders: { select: { orderId: true } } } },
+            },
+          },
         },
       });
       ordersCountPromise = this.prisma.order.count({ where: orderWhere });
@@ -5386,11 +6157,35 @@ export class NfeService {
       }
     }
 
+    // So' entram quando o filtro de status admite algo ainda nao emitido.
+    const statusAceitaRascunho =
+      status === 'TODOS' || status === 'EM_DIGITACAO';
+    if (
+      statusAceitaRascunho &&
+      (recordType === 'TODOS' || recordType === 'NOTAS_AVULSAS')
+    ) {
+      const docTypesDoRascunho = [
+        ...(includeNfe ? ['NFE'] : []),
+        ...(includeNfse ? ['NFSE'] : []),
+        ...(includeNfce ? ['NFCE'] : []),
+      ];
+      rascunhosPromise = this.prisma.fiscalStandaloneDraft.findMany({
+        where: {
+          companyId,
+          docType: { in: docTypesDoRascunho as any },
+          ...(nfeWhere.createdAt ? { updatedAt: nfeWhere.createdAt } : {}),
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: itemsToFetch,
+      }) as any;
+    }
+
     const [
       orders,
       nfeAvulsas,
       nfseAvulsas,
       nfceAvulsas,
+      rascunhos,
       ordersCount,
       nfeCount,
       nfseCount,
@@ -5400,6 +6195,7 @@ export class NfeService {
       nfeAvulsasPromise,
       nfseAvulsasPromise,
       nfceAvulsasPromise,
+      rascunhosPromise,
       ordersCountPromise,
       nfeCountPromise,
       nfseCountPromise,
@@ -5408,16 +6204,62 @@ export class NfeService {
 
     const unifiedItems = [];
 
+    /**
+     * Uma NFS-e consolidada cobre varias ordens, e a lista mostrava uma linha
+     * por ordem: so' a principal dizia "Emitida", as outras diziam "Nao
+     * emitida", e o valor exibido era o da ordem, nao o da nota. As ordens
+     * cobertas viram uma entrada unica, com o numero da nota, o valor dela e
+     * um unico PDF.
+     *
+     * A desduplicacao vale dentro da requisicao: `itemsToFetch` e' page*limit,
+     * entao toda ordem anterior a' pagina pedida ja' veio junto e a nota e'
+     * vista uma vez so'.
+     */
+    const referenciaDaOrdem = (o: any) =>
+      o.quotation?.series?.code
+        ? `${o.quotation.series.code}-${o.quotation.quotationNumber}`
+        : `OS ${o.quotation?.quotationNumber || ''}`;
+
+    const consolidadasEmitidas = new Set<string>();
+    let ordensAbsorvidas = 0;
+
     for (const o of orders as any[]) {
+      const notaConsolidada = (o.nfseOrders || [])
+        .map((vinculo: any) => vinculo.nfse)
+        .find((n: any) => n && (n.nfseOrders?.length ?? 0) > 1);
+
+      if (notaConsolidada) {
+        ordensAbsorvidas++;
+        if (consolidadasEmitidas.has(notaConsolidada.id)) continue;
+        consolidadasEmitidas.add(notaConsolidada.id);
+
+        const ordensDaNota = notaConsolidada.nfseOrders.length;
+        unifiedItems.push({
+          type: 'NFSE_CONSOLIDADA',
+          id: notaConsolidada.id,
+          // A data e' a da emissao, nao a da ordem: a entrada representa a
+          // nota, e as ordens dela podem ser de dias diferentes.
+          createdAt: notaConsolidada.createdAt,
+          status: notaConsolidada.status,
+          clientName: o.quotation?.client?.name || 'Cliente não identificado',
+          reference: `NFS-e ${notaConsolidada.numero || 's/n'} · ${ordensDaNota} O.S.`,
+          totalValue: notaConsolidada.valorServicos || 0,
+          consolidatedOrderCount: ordensDaNota,
+          nfes: [],
+          nfses: [notaConsolidada],
+          nfse: notaConsolidada,
+          originalData: notaConsolidada,
+        });
+        continue;
+      }
+
       unifiedItems.push({
         type: 'ORDER',
         id: o.id,
         createdAt: o.createdAt,
         status: o.status,
         clientName: o.quotation?.client?.name || 'Cliente não identificado',
-        reference: o.quotation?.series?.code
-          ? `${o.quotation.series.code}-${o.quotation.quotationNumber}`
-          : `OS ${o.quotation?.quotationNumber || ''}`,
+        reference: referenciaDaOrdem(o),
         totalValue: (o.quotation?.totalValue || 0) / 100,
         nfes: [
           ...(o.nfes || []),
@@ -5427,6 +6269,29 @@ export class NfeService {
         nfse: (o.nfses || [])[0] || null,
         originalData: o,
       });
+    }
+
+    // Lista as ordens de cada consolidada que vieram nesta busca, para a tela
+    // mostrar quais O.S. entraram sem precisar de outra chamada.
+    if (consolidadasEmitidas.size > 0) {
+      const ordensPorNota = new Map<string, any[]>();
+      for (const o of orders as any[]) {
+        for (const vinculo of o.nfseOrders || []) {
+          const nota = vinculo.nfse;
+          if (!nota || !consolidadasEmitidas.has(nota.id)) continue;
+          const lista = ordensPorNota.get(nota.id) ?? [];
+          lista.push({
+            id: o.id,
+            reference: referenciaDaOrdem(o),
+            totalValue: (o.quotation?.totalValue || 0) / 100,
+          });
+          ordensPorNota.set(nota.id, lista);
+        }
+      }
+      for (const item of unifiedItems as any[]) {
+        if (item.type !== 'NFSE_CONSOLIDADA') continue;
+        item.consolidatedOrders = ordensPorNota.get(item.id) ?? [];
+      }
     }
 
     for (const n of nfeAvulsas as any[]) {
@@ -5498,6 +6363,27 @@ export class NfeService {
       });
     }
 
+    const rotuloDoDoc: Record<string, string> = {
+      NFE: 'NF-e',
+      NFSE: 'NFS-e',
+      NFCE: 'NFC-e',
+    };
+    for (const r of rascunhos as any[]) {
+      unifiedItems.push({
+        type: 'RASCUNHO_AVULSO',
+        id: r.id,
+        // Ordena pela ultima edicao: e' o que a pessoa quer achar primeiro.
+        createdAt: r.updatedAt,
+        status: 'DRAFT',
+        docType: r.docType,
+        clientName: r.description || 'Sem destinatário',
+        reference: `${rotuloDoDoc[r.docType] || r.docType} avulsa`,
+        totalValue: r.totalValue || 0,
+        nfes: [],
+        originalData: r,
+      });
+    }
+
     unifiedItems.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     const startIndex = (page - 1) * limit;
@@ -5520,8 +6406,12 @@ export class NfeService {
     }
     if (currentGroup) groupedItems.push(currentGroup);
 
+    // Cada consolidada ocupa uma linha no lugar de N ordens; sem descontar,
+    // a paginacao prometia paginas que vinham vazias.
     const totalCount =
-      (ordersCount as number) +
+      Math.max((ordersCount as number) - ordensAbsorvidas, 0) +
+      consolidadasEmitidas.size +
+      (rascunhos as any[]).length +
       (nfeCount as number) +
       (nfseCount as number) +
       (nfceCount as number);

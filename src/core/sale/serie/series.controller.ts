@@ -25,6 +25,8 @@ import { UpdateSaleSeriesDto } from './dto/update-serie.dto';
 import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
+import { TenantGuard } from 'src/core/auth/guards/tenant.guard';
+import { TenantResource } from 'src/core/auth/guards/tenant-resource.decorator';
 import { SeriesFilterDTO } from './dto/series-filter.dto';
 
 /**
@@ -37,7 +39,7 @@ const PERMISSION = 'sales_settings:series';
 @ApiTags('Série de vendas')
 @Controller('sale/series')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard, TenantGuard)
 export class SaleSeriesController {
   constructor(private readonly saleSeriesService: SaleSeriesService) {}
 
@@ -64,6 +66,7 @@ export class SaleSeriesController {
   @ApiParam({ name: 'id', description: 'ID of the sale series' })
   @ApiResponse({ status: 200, description: 'Sale series details' })
   @Get(':id')
+  @TenantResource('saleSeries')
   async findOne(@Req() req, @Param('id') id: string) {
     return await this.saleSeriesService.findOne(id, req.user.companyId);
   }
@@ -72,6 +75,7 @@ export class SaleSeriesController {
   @ApiParam({ name: 'id', description: 'ID of the sale series' })
   @ApiResponse({ status: 200, description: 'Sale series updated successfully' })
   @Patch(':id')
+  @TenantResource('saleSeries')
   @HasPermission('edit', PERMISSION)
   update(
     @Param('id') id: string,
@@ -102,6 +106,7 @@ export class SaleSeriesController {
     description: 'Sale series inactivated successfully',
   })
   @Delete(':id')
+  @TenantResource('saleSeries')
   @HasPermission('edit', PERMISSION)
   remove(@Req() req, @Param('id') id: string) {
     return this.saleSeriesService.remove(id, req.user.companyId);
@@ -111,6 +116,7 @@ export class SaleSeriesController {
   @ApiParam({ name: 'id', description: 'ID of the sale series' })
   @ApiResponse({ status: 200, description: 'Sale series deleted successfully' })
   @Delete('purge/:id')
+  @TenantResource('saleSeries')
   @HasPermission('edit', PERMISSION)
   async purge(@Req() req, @Param('id') id: string) {
     return this.saleSeriesService.removeTrainingSerieData(

@@ -437,6 +437,11 @@ export class NfseService {
       valorDeducoes: 0,
       aliquotaIss: config.aliquotaIss || 0,
       issRetido: false,
+      // Padrão do emissor para o Indicador de Operação. A tela precisa dele
+      // para saber se o cIndOp já está resolvido quando o serviço tem CST
+      // IBS/CBS — sem isso ela pediria um campo que a nota já teria.
+      indicadorOperacaoPadrao:
+        (config as any).indicadorOperacaoNfse?.trim() || null,
     };
   }
 
@@ -1010,9 +1015,12 @@ export class NfseService {
     const { fullDto, uniqueOrderIds, orderCodes } =
       await this.buildNfseDtoFromOrders(companyId, dto);
 
-    const nfse = await this.emit(companyId, fullDto);
+    const nfse = await this.emit(companyId, fullDto, {
+      consolidatedOrderIds: uniqueOrderIds,
+    });
 
-    // Guardar todos os orderIds no draftData para referência
+    // O draftData segue gravado por compatibilidade com o que ja' foi emitido;
+    // quem decide agora e' a tabela de vinculo.
     if (nfse?.id) {
       await this.prisma.nfse.update({
         where: { id: nfse.id },
@@ -1301,11 +1309,82 @@ export class NfseService {
     };
   }
 
-  async emit(companyId: string, dto: EmitNfseDto) {
+  /**
+   * O que a prefeitura passa a exigir quando o grupo IBS/CBS vai na nota.
+   *
+   * Declarado o grupo (CST + classificação), o Ambiente Nacional cobra também
+   * o item da NBS (E0322) e o Indicador de Operação (E0860). Nenhum dos dois
+   * era pedido em lugar nenhum: a Fenix descobriu os dois por tentativa e
+   * erro, uma emissão recusada para cada. Como a recusa só aparece depois de
+   * consumir um número de RPS, é melhor barrar antes de transmitir.
+   *
+   * Vale para quem declara o grupo. Serviço sem CST continua emitindo como
+   * sempre — é o caso da maioria da base hoje.
+   */
+  private bloqueiosDoGrupoIbsCbs(dto: EmitNfseDto, config: any): string[] {
+    if (!(dto.cstIbsCbs && dto.codClassificacao)) return [];
+
+    const bloqueios: string[] = [];
+    const preenchido = (valor?: string | null) => Boolean(valor?.trim());
+
+    // O cIndOp da emissão cai no padrão do emissor; só falta de verdade
+    // quando nenhum dos dois existe.
+    if (!preenchido(dto.cIndOp) && !preenchido(config?.indicadorOperacaoNfse)) {
+      bloqueios.push(
+        'Informe o Indicador de Operação (cIndOp): ele é obrigatório quando o serviço tem CST IBS/CBS. ' +
+          'Preencha em Campos adicionais na emissão ou cadastre o padrão do emissor em Configurações > Nota Fiscal > Reforma Tributária.',
+      );
+    }
+
+    // O payload usa o NBS do item e, sem ele, o do serviço: um item sem NBS
+    // nenhum é o que a prefeitura recusa.
+    const itens = dto.itens ?? [];
+    const todoItemTemNbs =
+      itens.length > 0 && itens.every((item) => preenchido(item.nbs));
+    if (!preenchido(dto.nbs) && !todoItemTemNbs) {
+      bloqueios.push(
+        'Informe o código NBS: ele é obrigatório quando o serviço tem CST IBS/CBS. ' +
+          'Cadastre o NBS em Configurações > Nota Fiscal > Lista de Serviços.',
+      );
+    }
+
+    return bloqueios;
+  }
+
+  /**
+   * `opcoes.consolidatedOrderIds` sao TODAS as ordens cobertas pela nota. O
+   * campo `Nfse.orderId` guarda uma so', e na emissao consolidada as demais
+   * ficavam sem vinculo nenhum: sumiam da listagem como "Nao emitida" e
+   * passavam pela guarda de duplicidade, que le as notas da ordem. O vinculo
+   * e' gravado dentro da mesma transacao do create para nao existir nota
+   * consolidada sem as ordens dela.
+   */
+  async emit(
+    companyId: string,
+    dto: EmitNfseDto,
+    opcoes?: { consolidatedOrderIds?: string[] },
+  ) {
     const { config, environment } = await this.resolveNfseEmissionContext(
       companyId,
       dto,
     );
+
+    // A emissao por uma ordem so' tambem grava o vinculo: assim quem le pode
+    // usar `nfseOrders` como fonte unica, sem combinar com `orderId`.
+    const ordensVinculadas = [
+      ...new Set(
+        (opcoes?.consolidatedOrderIds?.length
+          ? opcoes.consolidatedOrderIds
+          : [dto.orderId]
+        ).filter((id): id is string => Boolean(id)),
+      ),
+    ];
+
+    const bloqueios = this.bloqueiosDoGrupoIbsCbs(dto, config);
+    if (bloqueios.length > 0) {
+      throw new BadRequestException(bloqueios.join(' '));
+    }
+
     const valores = this.computeNfseValores(dto, config);
     const { valorServicos, valorDeducoes, baseCalculo, aliquotaIss, valorIss } =
       valores;
@@ -1327,6 +1406,13 @@ export class NfseService {
             companyId,
             invoicyConfigId: config.id,
             orderId: dto.orderId,
+            ...(ordensVinculadas.length > 0
+              ? {
+                  nfseOrders: {
+                    create: ordensVinculadas.map((orderId) => ({ orderId })),
+                  },
+                }
+              : {}),
             quotationId: dto.quotationId,
             numero: 0, // Será preenchido após retorno da prefeitura
             serie: reserved.rpsSerie,
@@ -1566,6 +1652,7 @@ export class NfseService {
       valorDeducoes,
       regimeEspecial,
       indicadorOperacao,
+      optanteSimples,
       regimeApuracaoIbsCbs,
       valoresIbsCbs,
       omitirAliquotaIss,
@@ -1709,19 +1796,22 @@ export class NfseService {
             // regApIBSCBSSN: 1 = IBS e CBS apurados pelo SN, 2 = CBS pelo SN e
             // IBS regular, 3 = ambos pelo regime regular.
             //
-            // Vai sempre, inclusive fora do Simples (com 3, que e' a situacao
-            // de quem apura tudo pelo regime regular). A v8 condicionava o
-            // campo a "opSimpNac (OptSN) = 2, 3 ou 4", frase ambigua que nos
-            // fez omiti-lo; a **v9 (16/10/2026) removeu essa condicao**, e o
-            // suporte do provedor, no ticket 49872934516, pediu o envio de
-            // finNFSe e regApIBSCBSSN conforme a v9.
+            // So' para optante do Simples, e este vaivem esta' documentado de
+            // proposito para ninguem refazer:
             //
-            // Historico: enviar o campo em 20/10 (Fenix, RPS 106 e 107) fez o
-            // provedor escreve-lo dentro de <regTrib>, onde o schema 1.01 do
-            // ADN so' aceita regApTribSN e regEspTrib — E1235. Se a rejeicao
-            // voltar igual, o problema nao esta' no nosso envio: esta' no
-            // gerador do provedor emitindo campo da NT 009 num DPS 1.01.
-            regApIBSCBSSN: regimeApuracaoIbsCbs,
+            // - v8 do layout condicionava a "opSimpNac (OptSN) = 2, 3 ou 4";
+            // - 23/10: o suporte (ticket 49872934516) mandou enviar conforme a
+            //   v9, que tirou essa condicao — passamos a enviar sempre
+            //   (405d648);
+            // - 23/10, RPS 108: o provedor escreveu <regApIBSCBSSN> dentro de
+            //   <regTrib> e o ADN recusou (E1235, "expected regApTribSN,
+            //   regEspTrib");
+            // - 04/11: o mesmo suporte pediu para remover a tag. Como quem
+            //   monta o DPS e' o gerador deles, remover do nosso RPS e' o que
+            //   faz a tag sumir — e para optante o gerador ja' nao a escrevia
+            //   (as notas da Clapp e da Armazem sao autorizadas mandando o
+            //   campo), entao o corte fica so' fora do Simples.
+            ...(optanteSimples ? { regApIBSCBSSN: regimeApuracaoIbsCbs } : {}),
             // Campos da Reforma Tributária (Layout NFS-e RT v8). Omitidos
             // quando não informados — a nota continua saindo como antes.
             // Todos moram no grupo <IBSCBS> da DPS, que só é válido com
@@ -2000,9 +2090,13 @@ export class NfseService {
       );
     }
 
+    // Os mesmos bloqueios que a emissão aplica: a conferência é onde eles
+    // precisam aparecer, antes de consumir um número de RPS.
+    const bloqueios = this.bloqueiosDoGrupoIbsCbs(dto, config);
+
     return {
-      podeEmitir: true,
-      bloqueios: [],
+      podeEmitir: bloqueios.length === 0,
+      bloqueios,
       avisos,
       documento: {
         modelo: 'NFSE',
@@ -2071,6 +2165,29 @@ export class NfseService {
     return this.preview(companyId, fullDto);
   }
 
+  /**
+   * Nota que impede a ordem de receber outra NFS-e.
+   *
+   * `numero > 0` entra junto com os status ativos porque a prefeitura só
+   * numera o que autorizou: nota numerada é documento fiscal existente mesmo
+   * que o status local diga outra coisa, e sem isso um status errado
+   * desarmava a trava e a O.S. recebia uma segunda nota.
+   *
+   * CANCELLED fica de fora. Nota numerada e depois cancelada é exatamente o
+   * que a mensagem da trava manda fazer ("cancele-a antes de emitir outra"),
+   * e mantê-la bloqueando prendia a ordem para sempre: o cliente cancelava, a
+   * tela continuava mostrando a ordem como "Não emitida" e a emissão seguia
+   * recusada pelo número da nota que já não vale mais.
+   */
+  private nfseQueBloqueiaOrdem() {
+    return {
+      OR: [
+        { status: { in: this.activeNfseStatuses } },
+        { numero: { gt: 0 }, status: { not: NfseStatus.CANCELLED } },
+      ],
+    };
+  }
+
   private orderFiscalInclude() {
     return {
       nfes: {
@@ -2086,17 +2203,16 @@ export class NfseService {
         take: 1,
       },
       nfses: {
-        // `numero > 0` entra junto com os status ativos: a prefeitura so'
-        // numera o que autorizou, entao uma nota numerada e' documento fiscal
-        // existente mesmo que o status local diga outra coisa. Sem isso, um
-        // status errado desarmava a trava e a O.S. recebia uma segunda nota.
-        where: {
-          OR: [
-            { status: { in: this.activeNfseStatuses } },
-            { numero: { gt: 0 } },
-          ],
-        },
+        where: this.nfseQueBloqueiaOrdem(),
         select: { id: true, status: true, numero: true },
+        take: 1,
+      },
+      nfseOrders: {
+        // Ordem coberta por uma NFS-e consolidada: a nota mora no vinculo, nao
+        // em `order.nfses`, que so' enxerga a ordem principal. Sem isto a
+        // guarda liberava uma segunda nota para servico ja' faturado.
+        where: { nfse: this.nfseQueBloqueiaOrdem() },
+        select: { nfse: { select: { id: true, status: true, numero: true } } },
         take: 1,
       },
       nfces: {
@@ -2268,7 +2384,16 @@ export class NfseService {
         );
       }
 
-      const nfseExistente = order.nfses?.[0];
+      // A nota pode estar ligada direto (`orderId`) ou pelo vinculo da
+      // consolidacao; as duas contam como documento ja' existente. A cancelada
+      // nao conta: cancelar e' o que a mensagem da trava manda fazer antes de
+      // emitir de novo (ver nfseQueBloqueiaOrdem). O filtro ja' a deixa de
+      // fora; descarta-la aqui tambem mantem a regra inteira neste ponto, para
+      // quem chegar com a nota sem filtrar.
+      const nfseExistente =
+        [order.nfses?.[0], order.nfseOrders?.[0]?.nfse].find(
+          (nfse) => nfse && nfse.status !== NfseStatus.CANCELLED,
+        ) ?? null;
       if (!nfseExistente) continue;
 
       // Antes dos demais ramos: numero atribuido quer dizer nota registrada
@@ -2419,6 +2544,42 @@ export class NfseService {
       : 'Erro fiscal desconhecido';
   }
 
+  /**
+   * Motivo legível de uma recusa de cancelamento.
+   *
+   * "Não foi possível processar a operação, verifique os dados enviados e
+   * tente novamente." é a frase que o provedor devolve quando o payload não
+   * bate com o layout dele; repassá-la sozinha não diz nada a quem cancelou.
+   * Procura uma mensagem específica no retorno e, não achando, pelo menos
+   * nomeia o código.
+   */
+  private motivoRecusaCancelamento(response: any): string {
+    const generica =
+      'Não foi possível processar a operação, verifique os dados enviados e tente novamente.';
+    const doc = response?.Documentos?.[0];
+    const especifica = [
+      doc?.Situacao?.SitDescricao,
+      doc?.MensagemSefaz?.DscMsg,
+      response?.ErrorInvoicy,
+      response?.Mensagem,
+      response?.Descricao,
+    ]
+      .filter(
+        (mensagem): mensagem is string =>
+          typeof mensagem === 'string' && Boolean(mensagem.trim()),
+      )
+      .map((mensagem) => mensagem.trim())
+      .find((mensagem) => mensagem !== generica);
+
+    const codigo = response?.Codigo ? ` (código ${response.Codigo})` : '';
+    if (especifica) return `Recusado pelo provedor${codigo}: ${especifica}`;
+
+    return (
+      `O provedor recusou o cancelamento${codigo} sem informar o motivo. ` +
+      'A resposta completa ficou no log do servidor.'
+    );
+  }
+
   async cancel(id: string, companyId: string, dto: CancelNfseDto) {
     const nfse = await this.findById(id, companyId);
 
@@ -2434,6 +2595,16 @@ export class NfseService {
       );
     }
 
+    // EveMotivo é C(100) no layout do provedor. Truncar em silêncio mudaria o
+    // texto que fica registrado na prefeitura.
+    if (dto.justificativa.length > 100) {
+      throw new BadRequestException(
+        'A justificativa do cancelamento deve ter no máximo 100 caracteres',
+      );
+    }
+
+    const config = await this.invoicyService.getConfig(companyId);
+
     try {
       this.logger.log(
         `Cancelando NFS-e ${nfse.numero} para empresa ${companyId}`,
@@ -2442,9 +2613,17 @@ export class NfseService {
       // Chamar API do Invoicy para cancelamento de NFS-e
       const invoicyResponses = await this.invoicyApiService.cancelNfse(
         companyId,
-        nfse.numero,
-        nfse.codigoVerificacao,
+        {
+          cnpj: config?.company?.cnpj || '',
+          nfseNumero: nfse.numero,
+          rpsNumero: nfse.rpsNumero,
+          rpsSerie: nfse.rpsSerie,
+          codigoVerificacao: nfse.codigoVerificacao,
+          protocolo: nfse.protocolo,
+          invoicyConfigId: nfse.invoicyConfigId,
+        },
         dto.justificativa,
+        dto.codigoCancelamento || '1',
         nfse.ambiente,
       );
 
@@ -2455,16 +2634,25 @@ export class NfseService {
       }
 
       if (response.Codigo !== INVOICY_SUCCESS_CODES.DOCUMENTS_PROCESSED) {
-        throw new Error(
-          response.Descricao || `Erro Invoicy: código ${response.Codigo}`,
+        // Sem isto, a recusa chegava ao usuário como a frase genérica do
+        // provedor ("verifique os dados enviados") e não sobrava nada no log
+        // para descobrir o motivo.
+        this.logger.warn(
+          `Cancelamento da NFS-e ${nfse.id} recusado pelo provedor: ` +
+            JSON.stringify(response).slice(0, 2000),
         );
+        throw new Error(this.motivoRecusaCancelamento(response));
       }
 
       const doc = response.Documentos?.[0];
       const situacao = doc?.Situacao;
-      const isCancelled = situacao?.SitCodigo === 101; // Cancelamento autorizado
+      const isCancelled = Number(situacao?.SitCodigo) === 101; // Cancelamento autorizado
 
       if (!isCancelled) {
+        this.logger.warn(
+          `Cancelamento da NFS-e ${nfse.id} não efetivado: ` +
+            JSON.stringify(response).slice(0, 2000),
+        );
         throw new Error(
           situacao?.SitDescricao ||
             'Cancelamento não autorizado pela Prefeitura',
@@ -2811,15 +2999,96 @@ export class NfseService {
     };
   }
 
+  /**
+   * Devolve o PDF da NFS-e, em bytes quando o provedor os entrega.
+   *
+   * `pdfUrl` (DocPDFDownload) não é um PDF: é uma página do portal do InvoiCy
+   * (HTML + reCAPTCHA) que monta o download no navegador. Aberta numa aba
+   * criada por script, ela não baixava nada — "Ver PDF" parecia não fazer
+   * efeito nenhum. O link continua indo como último recurso, mas o caminho
+   * normal passa a ser o mesmo da DANFE da NF-e: os bytes vindos do provedor.
+   */
   async getPdfUrl(id: string, companyId: string) {
     const nfse = await this.findById(id, companyId);
+    const pdf = await this.resolveNfsePdf(nfse);
 
-    if (!nfse.pdfUrl) {
-      // TODO: Buscar PDF da API do Invoicy se não estiver armazenado
+    if (!pdf && !nfse.pdfUrl) {
       throw new NotFoundException('PDF não disponível para esta NFS-e');
     }
 
-    return { url: nfse.pdfUrl };
+    return {
+      pdfBase64: pdf ? pdf.toString('base64') : null,
+      url: nfse.pdfUrl || null,
+    };
+  }
+
+  /**
+   * Busca o PDF da nota no provedor (ParmPDFBase64=S) e valida que é um PDF.
+   *
+   * Nunca lança: sem os bytes o chamador ainda tem o link do portal, e um PDF
+   * indisponível não pode derrubar uma operação que deu certo.
+   *
+   * A consulta tem 45s de timeout e ainda tenta de novo quando falha — esperar
+   * tudo isso deixaria o botão "Ver PDF" girando por minutos. Passado o prazo
+   * curto daqui, a resposta vai pelo link e a consulta morre sozinha.
+   */
+  private readonly PDF_LOOKUP_TIMEOUT_MS = 12000;
+
+  private async resolveNfsePdf(nfse: {
+    id: string;
+    companyId: string;
+    rpsNumero: number;
+    rpsSerie: string;
+    ambiente: number;
+    invoicyConfigId?: string | null;
+  }): Promise<Buffer | null> {
+    let timer: NodeJS.Timeout | undefined;
+
+    try {
+      const consulta = this.invoicyApiService.consultNfse(
+        nfse.companyId,
+        nfse.rpsNumero,
+        nfse.rpsNumero,
+        nfse.rpsSerie,
+        nfse.ambiente,
+        nfse.invoicyConfigId ?? undefined,
+        { pdfBase64: true },
+      );
+      // Marca a promessa como tratada: se ela falhar depois do prazo, a falha
+      // não vira unhandled rejection.
+      consulta.catch(() => undefined);
+
+      const responses = await Promise.race([
+        consulta,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), this.PDF_LOOKUP_TIMEOUT_MS);
+        }),
+      ]);
+
+      if (!responses) {
+        this.logger.warn(
+          `Consulta do PDF da NFS-e ${nfse.id} passou de ${this.PDF_LOOKUP_TIMEOUT_MS}ms; ` +
+            'respondendo com o link do portal.',
+        );
+        return null;
+      }
+
+      const base64 = responses?.[0]?.Documentos?.[0]?.DocPDFBase64;
+      if (!base64) return null;
+
+      const pdf = Buffer.from(
+        base64.replace(/^data:application\/pdf;base64,/i, ''),
+        'base64',
+      );
+      return pdf.subarray(0, 5).toString('ascii') === '%PDF-' ? pdf : null;
+    } catch (error) {
+      this.logger.warn(
+        `Nao foi possivel obter o PDF da NFS-e ${nfse.id} no provedor: ${error.message}`,
+      );
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async getXml(id: string, companyId: string) {
@@ -2829,7 +3098,25 @@ export class NfseService {
       throw new NotFoundException('XML não disponível para esta NFS-e');
     }
 
-    return { xml: nfse.xmlRetorno };
+    return { xml: this.decodeXmlRetorno(nfse.xmlRetorno) };
+  }
+
+  /**
+   * O provedor devolve o XML em base64 (`DocXMLBase64`) e é assim que ele fica
+   * gravado em `xmlRetorno`. A API devolvia a string crua, então o arquivo
+   * salvo pelo navegador era base64 com extensão .xml: todo download abria com
+   * "Start tag expected, '<' not found". NF-e e NFC-e decodificam na gravação;
+   * aqui é na leitura, porque as notas já emitidas estão gravadas em base64.
+   *
+   * Tolerante nas duas pontas: XML já em texto passa direto, e conteúdo que
+   * não decodifica para XML volta como veio em vez de virar lixo binário.
+   */
+  private decodeXmlRetorno(valor: string): string {
+    const texto = valor.trim();
+    if (texto.startsWith('<')) return valor;
+
+    const decodificado = Buffer.from(texto, 'base64').toString('utf-8');
+    return decodificado.trimStart().startsWith('<') ? decodificado : valor;
   }
 
   async sendAuthorizedEmail(id: string, companyId: string) {
@@ -2896,6 +3183,19 @@ export class NfseService {
       currency: 'BRL',
     });
 
+    // A ação se chama "Enviar PDF/XML por e-mail" e não anexava nenhum dos
+    // dois: o XML ficava de fora (hasXml fixo em false) e o PDF ia só como
+    // link. O XML segue anexado como na NF-e, já decodificado.
+    const attachments = nfse.xmlRetorno
+      ? [
+          {
+            filename: `NFSe_${nfse.numero}_${nfse.serie}.xml`,
+            content: this.decodeXmlRetorno(nfse.xmlRetorno),
+            contentType: 'application/xml',
+          },
+        ]
+      : [];
+
     await this.mailService.sendEmail(
       recipients,
       `NFS-e ${nfse.numero}/${nfse.serie} autorizada`,
@@ -2909,9 +3209,9 @@ export class NfseService {
         valorTotal,
         danfeUrl: nfse.pdfUrl || '',
         hasDanfe: !!nfse.pdfUrl,
-        hasXml: false,
+        hasXml: attachments.length > 0,
       },
-      [],
+      attachments,
     );
 
     await this.prisma.nfse.update({

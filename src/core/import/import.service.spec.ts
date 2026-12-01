@@ -47,6 +47,7 @@ describe('ImportService CSV parsing', () => {
 describe('ImportService product import', () => {
   let service: ImportService;
   let createdItems: any[];
+  let createdProducts: any[];
 
   const baseRow = {
     codigo: 'TEL',
@@ -57,6 +58,7 @@ describe('ImportService product import', () => {
 
   beforeEach(() => {
     createdItems = [];
+    createdProducts = [];
 
     const prisma = {
       companySector: {
@@ -71,7 +73,10 @@ describe('ImportService product import', () => {
       },
       product: {
         findFirst: jest.fn().mockResolvedValue(null),
-        create: jest.fn().mockResolvedValue({ id: 'prod-1' }),
+        create: jest.fn().mockImplementation(({ data }) => {
+          createdProducts.push(data);
+          return Promise.resolve({ id: 'prod-1' });
+        }),
       },
       defaultUnitOfMeasure: {
         findFirst: jest
@@ -80,7 +85,9 @@ describe('ImportService product import', () => {
             Promise.resolve(
               where.code === 'M2'
                 ? { id: 'uom-m2', kind: 'AREA' }
-                : { id: 'uom-un', kind: 'UNITY' },
+                : where.code === 'UN'
+                  ? { id: 'uom-un', kind: 'UNITY' }
+                  : null,
             ),
           ),
       },
@@ -155,6 +162,40 @@ describe('ImportService product import', () => {
     const [item] = createdItems;
     expect(item.unitCost).toBe(12000);
     expect(item.salePrice).toBe(12000);
+  });
+
+  it('tira o tipo do código quando a tabela de unidades não o tem', async () => {
+    // Em produção a tabela de unidades padrão está vazia: vale o código. "HH"
+    // é a hora do legado e entrava como unidade avulsa.
+    await (service as any).importProduct(
+      { ...baseRow, unidadeMedida: 'HH', valorUnitario: '36,00' },
+      'company-1',
+    );
+
+    const [item] = createdItems;
+    expect(item.unitKind).toBe('DURATION');
+    expect(item.unitCost).toBe(1); // R$ 36,00/hora = 1 centavo por segundo
+    expect(item.salePrice).toBeNull();
+  });
+
+  it('importa inativo o produto fora de linha', async () => {
+    // As vendas antigas apontam para ele, então ele entra — mas fora da
+    // listagem, como estava no legado.
+    await (service as any).importProduct(
+      { ...baseRow, unidadeMedida: 'UN', ativo: 'NAO' },
+      'company-1',
+    );
+
+    expect(createdProducts[0].isActive).toBe(false);
+  });
+
+  it('importa ativo quando a planilha não diz a situação', async () => {
+    await (service as any).importProduct(
+      { ...baseRow, unidadeMedida: 'UN' },
+      'company-1',
+    );
+
+    expect(createdProducts[0].isActive).toBe(true);
   });
 });
 
@@ -938,13 +979,17 @@ describe('ImportService product legacy link', () => {
     );
   };
 
-  const importar = () =>
-    (service as any).importProduct(row, 'company-1', { legacy: true });
+  const importar = (extra: Record<string, string> = {}) =>
+    (service as any).importProduct({ ...row, ...extra }, 'company-1', {
+      legacy: true,
+    });
 
   it('acha o produto da migração pelo código do legado, mesmo com o código trocado', async () => {
     // O cliente renomeou o código depois da carga anterior. Sem o vínculo, a
     // carga criava de novo e estourava a chave (companyId, legacyId).
-    buildService([{ id: 'prod-1', code: 'TEL-NOVO', legacyId: 'TEL' }]);
+    buildService([
+      { id: 'prod-1', code: 'TEL-NOVO', legacyId: 'TEL', isImported: true },
+    ]);
 
     await importar();
 
@@ -952,6 +997,46 @@ describe('ImportService product legacy link', () => {
     expect(prisma.product.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'prod-1' } }),
     );
+  });
+
+  it('a recarga não sobrescreve o produto que uma carga anterior adotou', async () => {
+    // Na Terabyte, o "Banner" de exemplo da conta foi adotado para o "Banner"
+    // do legado. A adoção só grava o vínculo; a recarga também não pode trocar
+    // nome, setor, unidade e preço pelos do legado.
+    buildService([
+      { id: 'prod-conta', code: 'BANNER', legacyId: 'TEL', isImported: false },
+    ]);
+
+    await importar({ ativo: 'NAO' });
+
+    expect(prisma.product.create).not.toHaveBeenCalled();
+    expect(prisma.product.update).not.toHaveBeenCalled();
+    expect(prisma.productItem.create).not.toHaveBeenCalled();
+  });
+
+  it('a recarga leva a situação do legado ao produto que a migração criou', async () => {
+    buildService([
+      { id: 'prod-1', code: 'TEL', legacyId: 'TEL', isImported: true },
+    ]);
+
+    await importar({ ativo: 'NAO' });
+
+    expect(prisma.product.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isActive: false }),
+      }),
+    );
+  });
+
+  it('sem a coluna de situação, a recarga não mexe nela', async () => {
+    buildService([
+      { id: 'prod-1', code: 'TEL', legacyId: 'TEL', isImported: true },
+    ]);
+
+    await importar();
+
+    const [[{ data }]] = prisma.product.update.mock.calls;
+    expect(data).not.toHaveProperty('isActive');
   });
 
   it('adota o produto do cliente que tem o mesmo código, sem tocar nele', async () => {
@@ -1147,5 +1232,329 @@ describe('ImportService refresh of migrated sales', () => {
     ]);
 
     expect(total).toBe(65000);
+  });
+});
+
+/**
+ * Linhas de venda migradas. A carga de orçamento sempre gravou a unidade do
+ * produto na linha; a de O.S. não gravava, e a tela lia a taxa por mm² como
+ * preço da peça. E a quantidade ia na linha, com a composição em 1, ao
+ * contrário da tela: o modal de edição do produto de uma composição lê só a
+ * da composição, e ao salvar gravava o total dividido pela quantidade.
+ */
+describe('ImportService migrated sale lines', () => {
+  const linhaDoLegado = {
+    NumeroVenda: '10',
+    Serie: '1',
+    DataVenda: '2026-01-10',
+    ClienteCodigoLegado: '5',
+    VendedorCodigoLegado: '2',
+    ProdutoCodigo: 'BAN06',
+    ProdutoNome: 'BANNER',
+    // 2 peças de 1,00 × 0,50 m por R$ 60,00 (R$ 60,00/m²).
+    ItemLargura: '1,000',
+    ItemComprimento: '0,500',
+    Quantidade: '2',
+    ValorUnitario: '30,00',
+    ValorTotal: '60,00',
+    Desconto: '',
+    StatusOrdem: 'FINISHED',
+  };
+
+  const itemDoProduto = (id: string) => ({
+    id,
+    name: 'BANNER',
+    unitKind: 'AREA',
+    width: null,
+    height: null,
+    length: null,
+    weight: null,
+    volume: null,
+    distance: null,
+    duration: null,
+  });
+
+  /** Banco de mentira: leitura volta vazia, gravação devolve um registro. */
+  const montar = (itensDoProduto: any[]) => {
+    const linhas: any[] = [];
+    const composicoes: any[] = [];
+
+    const model = (name: string) =>
+      new Proxy(
+        {},
+        {
+          get: (_target, method: string) => {
+            if (name === 'product' && method === 'findUnique') {
+              return jest.fn().mockResolvedValue({
+                id: 'prod-1',
+                name: 'BANNER',
+                technicalDescription: null,
+                items: itensDoProduto,
+              });
+            }
+            if (name === 'quotationProduct' && method === 'create') {
+              return jest.fn().mockImplementation(({ data }) => {
+                linhas.push(data);
+                return Promise.resolve({ id: 'linha-1' });
+              });
+            }
+            if (name === 'quotationProductItem' && method === 'create') {
+              return jest.fn().mockImplementation(({ data }) => {
+                composicoes.push(data);
+                return Promise.resolve({ id: 'composicao-1' });
+              });
+            }
+            if (method === 'findMany' || method === 'groupBy') {
+              return jest.fn().mockResolvedValue([]);
+            }
+            if (method === 'count') return jest.fn().mockResolvedValue(0);
+            if (method.startsWith('find')) {
+              return jest.fn().mockResolvedValue(null);
+            }
+            return jest.fn().mockResolvedValue({ id: `${name}-1` });
+          },
+        },
+      );
+
+    const prisma: any = new Proxy(
+      {},
+      {
+        get: (_target, name: string) =>
+          name === '$transaction'
+            ? (arg: any) =>
+                Array.isArray(arg) ? Promise.all(arg) : arg(prisma)
+            : model(name),
+      },
+    );
+
+    const internals = new ImportService(prisma, {} as any, {} as any) as any;
+    jest.spyOn(internals, 'buildClientIndex').mockResolvedValue({});
+    jest.spyOn(internals, 'buildPaymentConditionIndex').mockResolvedValue({});
+    jest
+      .spyOn(internals, 'resolveImportSeries')
+      .mockResolvedValue({ id: 'serie-1', code: '1' });
+    jest
+      .spyOn(internals, 'resolveClient')
+      .mockReturnValue({ id: 'cliente-1', name: 'Cliente' });
+    jest
+      .spyOn(internals, 'findSeller')
+      .mockResolvedValue({ id: 'vendedor-1', name: 'Vendedor' });
+    jest.spyOn(internals, 'resolvePaymentCondition').mockReturnValue(null);
+
+    return { internals, linhas, composicoes };
+  };
+
+  it('grava na linha da O.S. a unidade do produto, como no orçamento', async () => {
+    const { internals, composicoes } = montar([itemDoProduto('item-1')]);
+
+    await internals.importOrders([linhaDoLegado], 'company-1', {
+      skipReceivable: true,
+    });
+
+    expect(composicoes).toHaveLength(1);
+    expect(composicoes[0].unitKind).toBe('AREA');
+    // A medida total é a área vezes a quantidade: o total não muda.
+    expect(composicoes[0].unitCost * 1000 * 500 * 2).toBeCloseTo(6000, 6);
+  });
+
+  it('na O.S., põe a quantidade na composição, como a tela', async () => {
+    const { internals, linhas, composicoes } = montar([
+      itemDoProduto('item-1'),
+    ]);
+
+    await internals.importOrders([linhaDoLegado], 'company-1', {
+      skipReceivable: true,
+    });
+
+    expect(linhas[0].quantity).toBe(1);
+    expect(composicoes[0]).toMatchObject({ quantity: 2, originalQuantity: 2 });
+  });
+
+  it('no orçamento, põe a quantidade na composição, como a tela', async () => {
+    const { internals, linhas, composicoes } = montar([
+      itemDoProduto('item-1'),
+    ]);
+
+    await internals.importQuotations(
+      [{ ...linhaDoLegado, Status: 'OPEN' }],
+      'company-1',
+    );
+
+    expect(linhas[0].quantity).toBe(1);
+    expect(composicoes[0]).toMatchObject({
+      quantity: 2,
+      originalQuantity: 2,
+      unitKind: 'AREA',
+    });
+    expect(composicoes[0].unitCost * 1000 * 500 * 2).toBeCloseTo(6000, 6);
+  });
+
+  it('no produto composto, a quantidade fica na linha', async () => {
+    // A tela também grava assim: o modal do composto multiplica as duas.
+    const { internals, linhas, composicoes } = montar([
+      itemDoProduto('item-1'),
+      itemDoProduto('item-2'),
+    ]);
+
+    await internals.importOrders([linhaDoLegado], 'company-1', {
+      skipReceivable: true,
+    });
+
+    expect(linhas[0].quantity).toBe(2);
+    expect(composicoes.map((c) => c.quantity)).toEqual([1, 1]);
+  });
+});
+
+/**
+ * Financeiro migrado: a outra parte do lançamento. Só o cliente era
+ * traduzido, e só na receita — despesa de fornecedor sem documento e toda a
+ * folha entravam sem ninguém, e o Fluxo financeiro mostrava linhas sem nome.
+ */
+describe('ImportService financeiro: cliente, fornecedor e colaborador', () => {
+  let service: ImportService;
+  let payables: any[];
+  let receivables: any[];
+
+  const linha = (over: Record<string, string> = {}) => ({
+    Tipo: 'DESPESA',
+    Descricao: 'FOLHA #188 - 09/2026 - SALÁRIO [2715]',
+    Referencia: 'FOLHA #188',
+    DataReferencia: '2026-09-30',
+    ValorTotal: '1500.00',
+    QuantidadeParcelas: '1',
+    Parcela: '1',
+    DataVencimento: '2026-10-05',
+    ValorParcela: '1500.00',
+    Status: 'PENDENTE',
+    ...over,
+  });
+
+  beforeEach(() => {
+    payables = [];
+    receivables = [];
+    const prisma = {
+      client: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { id: 'cli-1', legacyId: '482', cpf: null, cnpj: null },
+          ]),
+      },
+      supplier: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 'for-1', legacyId: '57' }]),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      employee: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 'col-1', legacyId: '12' }]),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      paymentCondition: { findMany: jest.fn().mockResolvedValue([]) },
+      nature: { findFirst: jest.fn().mockResolvedValue(null) },
+      subCategory: { findFirst: jest.fn().mockResolvedValue(null) },
+      bankAccount: { findFirst: jest.fn().mockResolvedValue(null) },
+      payable: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(({ data }) => {
+          payables.push(data);
+          return Promise.resolve({ id: `pay-${payables.length}`, ...data });
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      payableInstallment: { create: jest.fn().mockResolvedValue({}) },
+      receivable: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(({ data }) => {
+          receivables.push(data);
+          return Promise.resolve({ id: `rec-${receivables.length}`, ...data });
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      receivableInstallment: { create: jest.fn().mockResolvedValue({}) },
+    };
+    service = new ImportService(prisma as any, {} as any, {} as any);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const importar = (rows: any[]) =>
+    (service as any).importFinancial(rows, 'company-1');
+
+  it('folha aponta para o colaborador pelo código do legado', async () => {
+    await importar([linha({ ColaboradorCodigoLegado: '12' })]);
+
+    expect(payables[0]).toMatchObject({
+      employeeId: 'col-1',
+      supplierId: null,
+      clientId: null,
+    });
+  });
+
+  it('despesa de fornecedor sem documento liga pelo código do legado', async () => {
+    await importar([
+      linha({
+        Descricao: 'Lona 440g [903]',
+        FornecedorCodigoLegado: '57',
+        ClienteCodigoLegado: '482',
+      }),
+    ]);
+
+    // A entidade é cliente e fornecedor: na despesa vale o fornecedor.
+    expect(payables[0]).toMatchObject({ supplierId: 'for-1', clientId: null });
+  });
+
+  it('despesa de quem é só cliente (estorno) fica no cliente', async () => {
+    await importar([
+      linha({ Descricao: 'Estorno [904]', ClienteCodigoLegado: '482' }),
+    ]);
+
+    expect(payables[0]).toMatchObject({ clientId: 'cli-1', supplierId: null });
+  });
+
+  it('receita de quem é só fornecedor fica no fornecedor', async () => {
+    await importar([
+      linha({
+        Tipo: 'RECEITA',
+        Descricao: 'Devolução [905]',
+        FornecedorCodigoLegado: '57',
+      }),
+    ]);
+
+    expect(receivables[0]).toMatchObject({
+      supplierId: 'for-1',
+      clientId: null,
+    });
+  });
+
+  it('código do legado sem cadastro falha a linha com o motivo', async () => {
+    const resultado = await importar([
+      linha({ ColaboradorCodigoLegado: '999' }),
+    ]);
+
+    expect(payables).toHaveLength(0);
+    expect(JSON.stringify(resultado)).toContain(
+      "Colaborador com código legado '999' não encontrado",
+    );
+  });
+
+  it('despesas distintas sem ninguém não viram uma só', async () => {
+    // Mesmo valor e mesma data: só a descrição as separa.
+    await importar([
+      linha({ Descricao: 'Tarifa [906]' }),
+      linha({ Descricao: 'Tarifa [907]' }),
+    ]);
+
+    const busca = (service as any).prisma.payable.findFirst.mock.calls;
+    expect(busca[0][0].where.description).toBe('Tarifa [906]');
+    expect(busca[1][0].where.description).toBe('Tarifa [907]');
+    expect(payables).toHaveLength(2);
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Despesa sem cliente, fornecedor ou colaborador'),
+    );
   });
 });
