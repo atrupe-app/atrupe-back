@@ -1896,5 +1896,108 @@ describe('QuotationWorkflowService', () => {
 
       expect(result).toBeDefined();
     });
+
+    describe('entrega e faturamento separados (Maicol, 01/12/2026)', () => {
+      const tx = {
+        deliverySchedule: { update: jest.fn() },
+        quotationInstallment: { update: jest.fn() },
+        quotationPayment: { update: jest.fn() },
+        receivable: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      const sale = (scheduleStatus: string, approvedAt: string) => ({
+        id: mockQuotationId,
+        status: 'APPROVED',
+        approvedAt: new Date(approvedAt),
+        createdAt: new Date(approvedAt),
+        client: { blockClient: false },
+        company: {},
+        deliveryInfo: {
+          deliverySchedule: { id: 'agenda-1', status: scheduleStatus },
+        },
+        quotationPayment: {
+          billing: 'ON_DELIVERY',
+          downPaymentDueDate: null,
+          quotationInstallment: [
+            { id: 'parcela-1', dueDate: new Date('2026-12-01T15:00:00Z') },
+          ],
+        },
+      });
+
+      beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-12-11T15:00:00Z'));
+        Object.values(tx).forEach((model) =>
+          Object.values(model).forEach((fn) => (fn as jest.Mock).mockClear()),
+        );
+        // A primeira transação confere se já há financeiro; a segunda fatura
+        prisma.$transaction
+          .mockResolvedValueOnce({ receivables: [], payables: [] })
+          .mockImplementationOnce((run) => run(tx));
+        mockFinancialService.generateReceivableFromQuotation.mockResolvedValue({
+          id: 'titulo-1',
+        });
+        mockFinancialService.generatePayableFromQuotation.mockResolvedValue(
+          null,
+        );
+      });
+      afterEach(() => jest.useRealTimers());
+
+      it('faturar antes de entregar não tira o serviço da entrega', async () => {
+        prisma.quotation.findUnique.mockResolvedValue(
+          sale('DELIVERING', '2026-12-11T12:00:00Z'),
+        );
+
+        await service.billQuotation(mockQuotationId);
+
+        expect(tx.deliverySchedule.update).not.toHaveBeenCalled();
+        expect(
+          mockFinancialService.generateReceivableFromQuotation,
+        ).toHaveBeenCalled();
+      });
+
+      it('faturar o serviço já entregue encerra (vai a Finalizados)', async () => {
+        prisma.quotation.findUnique.mockResolvedValue(
+          sale('FINISHED', '2026-12-11T12:00:00Z'),
+        );
+
+        await service.billQuotation(mockQuotationId);
+
+        expect(tx.deliverySchedule.update).toHaveBeenCalledWith({
+          where: { id: 'agenda-1' },
+          data: { status: 'DONE' },
+        });
+      });
+
+      it('os vencimentos andam os dias passados desde a aprovação', async () => {
+        // Aprovada em 01/12, faturada em 11/12: dez dias
+        prisma.quotation.findUnique.mockResolvedValue(
+          sale('FINISHED', '2026-12-01T12:00:00Z'),
+        );
+
+        await service.billQuotation(mockQuotationId);
+
+        expect(tx.quotationInstallment.update).toHaveBeenCalledWith({
+          where: { id: 'parcela-1' },
+          data: { dueDate: new Date('2026-12-11T15:00:00Z') },
+        });
+        // O título nasce com a data nova
+        const billed =
+          mockFinancialService.generateReceivableFromQuotation.mock.calls.at(
+            -1,
+          )[0];
+        expect(billed.quotationPayment.quotationInstallment[0].dueDate).toEqual(
+          new Date('2026-12-11T15:00:00Z'),
+        );
+      });
+
+      it('faturada no dia da aprovação, as datas ficam como estão', async () => {
+        prisma.quotation.findUnique.mockResolvedValue(
+          sale('FINISHED', '2026-12-11T12:00:00Z'),
+        );
+
+        await service.billQuotation(mockQuotationId);
+
+        expect(tx.quotationInstallment.update).not.toHaveBeenCalled();
+      });
+    });
   });
 });

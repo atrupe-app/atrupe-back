@@ -57,6 +57,10 @@ import {
 import { ProductionProjectService } from '../../production/production-project.service';
 import { snapshotStages } from './item-origin';
 import {
+  addProjectDays,
+  daysBetweenProjectDays,
+} from '../../fiscal/utils/project-date.util';
+import {
   QUICK_SALE_ALREADY_SENT,
   CASH_FRONT_NOT_IN_PLAN,
   CHARGES_AT_SALE,
@@ -1482,20 +1486,62 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       );
     }
 
+    // Os vencimentos foram calculados no orçamento. No faturamento feito
+    // depois (série "Faturar na entrega"), as parcelas andam os dias que se
+    // passaram desde a aprovação: sem isso, a venda faturada um mês depois
+    // nascia com a parcela já vencendo (Maicol, 01/12/2026)
+    const shiftDays = daysBetweenProjectDays(
+      quotation.approvedAt ?? quotation.createdAt,
+      new Date(),
+    );
+
     return await this.prisma.$transaction(
       async (prisma) => {
-        if (quotation.deliveryInfo?.deliverySchedule) {
+        // Entregar e faturar são coisas separadas (Maicol, 01/12/2026): o
+        // faturamento só encerra o serviço que já foi entregue (está em "A
+        // faturar"). Faturado antes, ele segue na aba em que está e vai a
+        // Finalizados quando a entrega for concluída. Antes, faturar tirava o
+        // serviço da lista de entregas sem a entrega ter acontecido
+        const schedule = quotation.deliveryInfo?.deliverySchedule;
+        if (schedule?.status === 'FINISHED') {
           await prisma.deliverySchedule.update({
-            where: { id: quotation.deliveryInfo.deliverySchedule.id },
+            where: { id: schedule.id },
             data: { status: 'DONE' },
           });
+        }
+
+        const held = await this.heldReceivableTypes(quotationId, prisma);
+        // Com título de pendência já gerado, as datas ficam como estão
+        if (shiftDays > 0 && held.length === 0) {
+          const payment = quotation.quotationPayment;
+          for (const installment of payment.quotationInstallment ?? []) {
+            if (!installment.dueDate) continue;
+            installment.dueDate = addProjectDays(
+              installment.dueDate,
+              shiftDays,
+            );
+            await prisma.quotationInstallment.update({
+              where: { id: installment.id },
+              data: { dueDate: installment.dueDate },
+            });
+          }
+          if (payment.downPaymentDueDate) {
+            payment.downPaymentDueDate = addProjectDays(
+              payment.downPaymentDueDate,
+              shiftDays,
+            );
+            await prisma.quotationPayment.update({
+              where: { quotationId },
+              data: { downPaymentDueDate: payment.downPaymentDueDate },
+            });
+          }
         }
 
         let receivable = null;
         if (quotation.quotationPayment.billing !== 'NO_INVOICE') {
           receivable = await this.generateRestOfReceivables(
             quotation,
-            await this.heldReceivableTypes(quotationId, prisma),
+            held,
             prisma,
           );
         }

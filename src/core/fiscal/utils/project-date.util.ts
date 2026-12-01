@@ -72,3 +72,18 @@ export function toProjectTimeKey(date: Date): string {
     hourCycle: 'h23',
   }).format(date);
 }
+
+/**
+ * Quantos dias de calendário, no fuso da operação, vão de um instante a
+ * outro. Zero no mesmo dia; nunca negativo.
+ */
+export function daysBetweenProjectDays(from: Date, to: Date): number {
+  const start = Date.parse(`${toProjectDateKey(from)}T00:00:00Z`);
+  const end = Date.parse(`${toProjectDateKey(to)}T00:00:00Z`);
+  return Math.max(0, Math.round((end - start) / 86_400_000));
+}
+
+/** O mesmo horário, tantos dias depois. */
+export function addProjectDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * 86_400_000);
+}
