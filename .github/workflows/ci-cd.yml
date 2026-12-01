@@ -22,9 +22,18 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - run: npm run build
-      # Com 2 CPUs o jest roda tudo num processo só e o heap estoura com as
-      # ~250 suítes (14/10/2026): dois workers, reciclados ao passar de 1 GB
-      - run: npm run test -- --maxWorkers=2 --workerIdleMemoryLimit=1024MB
+      # Os tipos do projeto inteiro, specs incluídos (o build não checa os
+      # specs). Pede 1,8 GB de heap (01/12/2026), e o padrão do runner é 2 GB.
+      - run: node node_modules/typescript/bin/tsc --noEmit --incremental false
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+      # Os testes sem checar tipos, porque o passo acima já checa. Com a
+      # checagem, cada worker do ts-jest montava o programa inteiro: passou de
+      # 2 GB depois da junção do main (01/12/2026), e com o worker reciclado a
+      # cada suíte a rodada levava de 36 a 76 minutos. Dois workers, reciclados
+      # ao passar de 1 GB, como desde 14/10/2026.
+      - run: |
+          node node_modules/jest/bin/jest.js --passWithNoTests --maxWorkers=2 --workerIdleMemoryLimit=1024MB --transform '{"^.+[.](t|j)s$":["ts-jest",{"tsconfig":{"isolatedModules":true}}]}'
 
   # Schema sem migration derruba a API: o Prisma passa a ler uma coluna que o
   # banco não tem, e o deploy sai como sucesso. Este job gera, num Postgres
