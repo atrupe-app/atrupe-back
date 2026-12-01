@@ -143,6 +143,7 @@ model Company {
   productionProjects     ProductionProject[]
   productionCalendar     ProductionCalendar?
   quickSaleSettings      QuickSaleSettings?
+  salesGoals             SalesGoal[]
   cashFronts             CashFront[]
   pendingSales           PendingSale[]
   stockItems             StockItem[]
@@ -569,6 +570,8 @@ model Employee {
   productionTasks        ProductionTask[]        @relation("ProductionTaskAssignee")
   /// As saídas em que dirige (veículos, fase 1)
   drivenTrips            ProductionTrip[]
+  /// A meta mensal de vendas do vendedor (01/12/2026)
+  salesGoal              SalesGoal?
 
   @@unique([companyId, legacyId])
   @@map("employees")
@@ -6108,4 +6111,22 @@ enum OrderRedoStatus {
   REJECTED
   /// A execução parou no meio; o motivo fica em failReason
   FAILED
+}
+
+/// A meta mensal de vendas de cada vendedor (Maicol, 01/12/2026). Sem linha,
+/// a base é o resultado dele (svc/report/sales-goal.ts). A meta da empresa é
+/// a soma das metas dos vendedores.
+model SalesGoal {
+  id          String   @id @default(uuid())
+  companyId   String
+  employeeId  String   @unique
+  /// Reais por mês
+  value       Float
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+  company     Company  @relation(fields: [companyId], references: [id])
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("sales_goals")
 }

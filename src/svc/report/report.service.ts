@@ -1217,6 +1217,54 @@ export class ReportService {
       .slice(0, limit);
   }
 
+  /**
+   * O vendido por vendedor e por mês (AAAA-MM, no horário de São Paulo),
+   * para a meta de vendas: a mesma conta de "Vendas por vendedor", com as
+   * vendas aprovadas no intervalo e fora as canceladas.
+   */
+  async getMonthlySalesBySeller(
+    companyId: string,
+    range: { start: Date; end: Date; sellerId?: string },
+  ): Promise<{ sellerId: string; month: string; sold: number }[]> {
+    const orders = await this.prisma.order.findMany({
+      where: {
+        status: { not: 'CANCELED' },
+        quotation: {
+          companyId,
+          ...(range.sellerId && { sellerId: range.sellerId }),
+          approvedAt: { gte: range.start, lte: range.end },
+        },
+      },
+      select: {
+        quotation: {
+          select: {
+            sellerId: true,
+            approvedAt: true,
+            ...this.quotationValueSelect,
+          },
+        },
+      },
+    });
+
+    const totals = new Map<
+      string,
+      { sellerId: string; month: string; sold: number }
+    >();
+    for (const { quotation } of orders) {
+      if (!quotation.sellerId || !quotation.approvedAt) continue;
+      const month = toProjectDateKey(quotation.approvedAt).slice(0, 7);
+      const key = `${quotation.sellerId}|${month}`;
+      const row = totals.get(key) ?? {
+        sellerId: quotation.sellerId,
+        month,
+        sold: 0,
+      };
+      row.sold += this.computeQuotationCompositeValue(quotation);
+      totals.set(key, row);
+    }
+    return [...totals.values()];
+  }
+
   async getSalesTableData(
     companyId: string,
     filters: SalesReportFilterDto,
