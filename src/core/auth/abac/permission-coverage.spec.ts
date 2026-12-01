@@ -95,6 +95,12 @@ const ROTAS_LIVRES: Record<string, string> = {
 
 const CONTROLLERS_SEM_PERMISSAO: Record<string, string> = {
   AppController: 'saúde da API',
+  AtendimentoController:
+    'superadmin (SystemAdminGuard): o atendimento é da Atrupe, não de uma conta',
+  AtendimentoContatoController:
+    'número do WhatsApp do suporte, público: a página de senha e a de conta suspensa também o mostram',
+  AtendimentoRoboController:
+    'robô do atendimento: assinatura HMAC com SUPPORT_BOT_SECRET, sem sessão',
   AccountResetController: 'superadmin (zerar dados da conta)',
   AcademyController: 'conteúdo de ajuda; a escrita é do superadmin',
   CompanyStorageController:
