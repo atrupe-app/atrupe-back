@@ -373,6 +373,31 @@ describe('DeliveryScheduleService', () => {
       expect(capturedStatus).toBe('FINISHED');
     });
 
+    it('grava na venda a data da entrega, que o painel inicial conta', async () => {
+      prisma.deliverySchedule.findUnique.mockResolvedValue({
+        id: mockDeliveryId,
+        order: { id: mockOrderId },
+        quotation: { id: mockQuotationId, receivable: [] },
+      });
+
+      const orderUpdate = jest.fn().mockResolvedValue({});
+      prisma.$transaction.mockImplementation(async (callback) =>
+        callback({
+          deliverySchedule: { update: jest.fn().mockResolvedValue({}) },
+          order: { update: orderUpdate },
+        }),
+      );
+
+      const before = Date.now();
+      await service.finishDeliverySchedule(mockDeliveryId);
+
+      const { where, data } = orderUpdate.mock.calls[0][0];
+      expect(where).toEqual({ id: mockOrderId });
+      expect(data.status).toBe('FINISHED');
+      expect(data.deliveredAt).toBeInstanceOf(Date);
+      expect(data.deliveredAt.getTime()).toBeGreaterThanOrEqual(before);
+    });
+
     it('should throw NotFoundException when delivery schedule not found', async () => {
       prisma.deliverySchedule.findUnique.mockResolvedValue(null);
 

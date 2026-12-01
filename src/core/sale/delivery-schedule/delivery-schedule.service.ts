@@ -620,9 +620,12 @@ export class DeliveryScheduleService {
             data: { status: status },
           });
 
+          // A data da entrega: o painel inicial conta por ela as entregues do
+          // mês e as vendas entregues sem recebimento (01/12/2026). Até aqui
+          // só a importação do legado gravava o campo
           await prisma.order.update({
             where: { id: deliverySchedule.order.id },
-            data: { status: 'FINISHED' },
+            data: { status: 'FINISHED', deliveredAt: new Date() },
           });
         } catch (error) {
           throw new InternalServerErrorException(
