@@ -263,9 +263,12 @@ export class DeliveryScheduleService {
       const deliveriesWithFinancial = await Promise.all(
         deliveries.map(async (delivery) => {
           let getData = null;
+          // Pelo orçamento: a busca é por `quotationId`. Ia o id do título, a
+          // busca não achava nada e o "Editar parcelas" da agenda não abria
+          // (Start atualizado 01/12/2026, item 1)
           if (delivery.order?.quotation?.receivable?.[0]) {
             getData = await this.getFinancialDataById(
-              delivery.order.quotation.receivable[0].id,
+              delivery.order.quotation.id,
             );
           }
           const date = delivery.createdAt.toISOString().split('T')[0];

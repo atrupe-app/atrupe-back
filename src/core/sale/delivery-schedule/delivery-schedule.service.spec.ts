@@ -196,6 +196,39 @@ describe('DeliveryScheduleService', () => {
       ]);
     });
 
+    it('a venda faturada traz as parcelas, buscadas pelo orçamento', async () => {
+      prisma.deliverySchedule.findMany.mockResolvedValue([
+        {
+          id: mockDeliveryId,
+          createdAt: new Date('2026-12-01T12:00:00Z'),
+          productionStages: [],
+          order: {
+            id: mockOrderId,
+            quotation: {
+              id: mockQuotationId,
+              receivable: [{ id: 'titulo-1' }],
+              quotationProduct: [],
+            },
+          },
+        },
+      ]);
+      prisma.deliverySchedule.count.mockResolvedValue(1);
+      const financial = jest
+        .spyOn(service, 'getFinancialDataById')
+        .mockResolvedValue({ id: 'titulo-1' } as any);
+
+      const result = await service.findAll(query as any);
+
+      // Pelo id do orçamento: com o id do título a busca voltava vazia e o
+      // "Editar parcelas" da agenda não abria
+      expect(financial).toHaveBeenCalledWith(mockQuotationId);
+      const [delivery] = result.data[0].deliveries as any[];
+      expect(delivery.financial).toEqual({
+        billed: true,
+        data: { id: 'titulo-1' },
+      });
+    });
+
     it('sem setor, não filtra pelas etapas', async () => {
       prisma.deliverySchedule.findMany.mockResolvedValue([]);
       prisma.deliverySchedule.count.mockResolvedValue(0);

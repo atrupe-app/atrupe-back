@@ -729,6 +729,23 @@ describe('QuotationCrudService', () => {
       prisma.quotationPayment.update.mockResolvedValue({});
     });
 
+    it('a cópia nasce com o faturamento da série, não com "Faturar no pedido"', async () => {
+      prisma.saleSeries.update.mockResolvedValue({
+        currentBudgetNumber: 102,
+        billing: 'ON_DELIVERY',
+      });
+
+      await service.duplicate(mockQuotationId, {});
+
+      expect(prisma.saleSeries.update.mock.calls[0][0].select).toEqual({
+        currentBudgetNumber: true,
+        billing: true,
+      });
+      expect(prisma.quotationPayment.create.mock.calls[0][0].data.billing).toBe(
+        'ON_DELIVERY',
+      );
+    });
+
     it('should read the original products and items ordered by createdAt', async () => {
       await service.duplicate(mockQuotationId, {});
 

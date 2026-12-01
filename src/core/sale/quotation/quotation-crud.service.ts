@@ -1165,7 +1165,7 @@ export class QuotationCrudService {
     const updatedSerie = await this.prisma.saleSeries.update({
       where: { id: quotation.seriesId },
       data: { currentBudgetNumber: { increment: 1 } },
-      select: { currentBudgetNumber: true },
+      select: { currentBudgetNumber: true, billing: true },
     });
 
     const createDto: CreateQuotationDto = {
@@ -1206,6 +1206,12 @@ export class QuotationCrudService {
           paymentConditionId: quotation.quotationPayment.paymentConditionId,
           totalValue: quotation.quotationPayment.totalValue,
           finalValue: quotation.quotationPayment.finalValue,
+          // O faturamento é da série (VR-5), como no orçamento novo. Sem
+          // ele a cópia nascia "Faturar no pedido" em qualquer série: a da
+          // série "Faturar na entrega" gerava a parcela ao aprovar e ia
+          // direto para Finalizados na agenda (Start atualizado 01/12/2026,
+          // item 3)
+          billing: updatedSerie.billing,
         },
       });
     } catch (error) {
