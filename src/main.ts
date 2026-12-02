@@ -1,7 +1,13 @@
 import 'dotenv/config';
 // import 'reflect-metadata';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import {
+  scheduledJobsEnabled,
+  stopScheduledJobs,
+} from './shared/utils/scheduled-jobs';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './filters/http-exception.filter';
 import { ConfigService } from '@nestjs/config';
@@ -57,6 +63,18 @@ async function bootstrap() {
     document.tags.sort((a, b) => a.name.localeCompare(b.name));
 
     SwaggerModule.setup('doc', app, document);
+  }
+
+  // API da versão beta: as rotinas agendadas já rodam na API de sempre, no
+  // mesmo banco, e aqui param (ver shared/utils/scheduled-jobs). O init
+  // registra e liga as rotinas; elas param antes de a API aceitar requisição.
+  if (!scheduledJobsEnabled(config.get<string>('SCHEDULED_JOBS_ENABLED'))) {
+    await app.init();
+    const stopped = stopScheduledJobs(app.get(SchedulerRegistry));
+    Logger.warn(
+      `Rotinas agendadas desligadas (SCHEDULED_JOBS_ENABLED=false): ${stopped} paradas.`,
+      'Bootstrap',
+    );
   }
 
   await app.listen(port || 5000);

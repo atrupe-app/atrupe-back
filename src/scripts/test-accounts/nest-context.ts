@@ -13,6 +13,7 @@ import { SystemSettingsService } from '../../core/system-settings/system-setting
 import { UserRegistrationService } from '../../core/user/user-registration.service';
 import type { AsaasEnvironmentState } from './guard';
 import type { TestAccountDeps } from './test-accounts';
+import { stopScheduledJobs } from '../../shared/utils/scheduled-jobs';
 
 /**
  * O contexto da API (sem HTTP) com os serviços que o script usa. Fica num
@@ -26,15 +27,8 @@ export interface TestAccountsContext {
   close: () => Promise<void>;
 }
 
-/**
- * O contexto registra as rotinas agendadas da API (cron de cobrança, etc.).
- * Elas já rodam no container da API: aqui ficam paradas.
- */
-function stopScheduledJobs(registry: SchedulerRegistry) {
-  registry.getCronJobs().forEach((job) => job.stop());
-  registry.getIntervals().forEach((name) => registry.deleteInterval(name));
-  registry.getTimeouts().forEach((name) => registry.deleteTimeout(name));
-}
+// O contexto registra as rotinas agendadas da API (cron de cobrança, etc.).
+// Elas já rodam no container da API: aqui ficam paradas (stopScheduledJobs).
 
 export async function openTestAccountsContext(): Promise<TestAccountsContext> {
   const app = await NestFactory.createApplicationContext(AppModule, {
