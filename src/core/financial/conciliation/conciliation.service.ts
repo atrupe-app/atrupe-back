@@ -25,6 +25,7 @@ import {
 } from './dto/conciliation.dto';
 
 import { rankByName, usefulMemoKey } from './conciliation-name';
+import { decideMatch } from './conciliation-decision';
 
 type Tx = Prisma.TransactionClient;
 
@@ -34,8 +35,7 @@ const bad = (message: string): never => {
 
 const LINE_NOT_FOUND = 'Linha do extrato não encontrada';
 
-/** Até 3 dias úteis o casamento é automático; até 10 dias, só sugestão. */
-const AUTO_DAYS = 3;
+/** Até 3 dias úteis o sistema reconhece; até 10 dias, só sugere. */
 const SUGGEST_DAYS = 10;
 
 const addDays = (day: string, days: number) => {
@@ -75,7 +75,9 @@ const signed = (type: TransactionType, amount: number) =>
 /**
  * A conciliação com o extrato (CX-6): o OFX importado não duplica (FITID);
  * cada linha casa com o lançamento do sistema pelo valor e pela data (até 3
- * dias úteis, sozinho; acima disso, sugestão); o que casou vira realizado;
+ * dias úteis e com par único, o sistema reconhece; acima disso, sugere);
+ * nada é baixado sozinho: a parcela reconhecida vira realizada quando a
+ * pessoa confirma (revisão de 17/11/2026, decisão 5);
  * o que sobra fica em duas listas, e a linha que só está no extrato vira
  * lançamento na própria tela. O depósito da operadora liquida o cartão, com
  * a diferença na taxa.
@@ -491,46 +493,48 @@ export class ConciliationService {
       const best = options[0]?.candidate;
       if (!best) continue;
       pool.splice(pool.indexOf(best), 1);
-      // O nome ou a memória que passou por cima da data mais perto fica como
-      // sugestão: quem confere é a pessoa, não a baixa automática
-      const overrodeDate =
-        options[0].reason !== null && best !== byDate[0]?.candidate;
-      const automatic =
-        !overrodeDate && businessDaysBetween(best.day, day) <= AUTO_DAYS;
+      // Nada é baixado sozinho (revisão de 17/11/2026, decisão 5): a parcela
+      // com par único e até 3 dias úteis fica reconhecida, e a baixa só sai
+      // na confirmação. Com mais de um par, ou com o nome ou a memória por
+      // cima da data mais perto, é só sugestão. O lançamento já realizado
+      // não tem baixa a fazer: reconhecido, casa de vez
+      const decision = decideMatch({
+        kind: best.kind,
+        pairs: options.length,
+        overrodeDate:
+          options[0].reason !== null && best !== byDate[0]?.candidate,
+        businessDays: businessDaysBetween(best.day, day),
+        reason: options[0].reason,
+      });
+      const matchedNow = decision.status === 'MATCHED';
       await this.prisma.$transaction(async (tx) => {
-        const transactionId =
-          automatic && best.kind !== 'transaction'
-            ? await this.realize(tx, best.kind, best.id, bankAccountId, day)
-            : best.kind === 'transaction'
-              ? best.id
-              : null;
         await tx.bankStatementLine.update({
           where: { id: line.id },
           data: {
-            status: automatic ? 'MATCHED' : 'SUGGESTED',
-            matchReason: options[0].reason,
-            transactionId,
+            status: decision.status,
+            matchReason: decision.reason,
+            transactionId: best.kind === 'transaction' ? best.id : null,
             receivableInstallmentId:
-              !automatic && best.kind === 'receivable' ? best.id : null,
+              decision.keepInstallment && best.kind === 'receivable'
+                ? best.id
+                : null,
             payableInstallmentId:
-              !automatic && best.kind === 'payable' ? best.id : null,
-            ...(automatic
+              decision.keepInstallment && best.kind === 'payable'
+                ? best.id
+                : null,
+            ...(matchedNow
               ? { matchedAt: new Date(), matchedByName: actor.name }
               : {}),
           },
         });
-        // A baixa automática só ensina a memória quando não havia dúvida (um
-        // título só): com dois do mesmo valor, quem ensina é a pessoa
-        if (automatic && options.length === 1) {
+        // A memória só aprende sem dúvida (um par só, casado de vez); a
+        // parcela reconhecida ensina quando a pessoa confirma
+        if (decision.remember) {
           await this.remember(tx, companyId, line.memo, best);
         }
       });
-      if (automatic) matched++;
+      if (matchedNow) matched++;
       else suggested++;
-      // O título "⚠️ Pendência" realizado pelo extrato libera a venda (PA-6)
-      if (automatic && best.kind === 'receivable') {
-        await releaseHeldSales(this.moduleRef, this.prisma, [best.id]);
-      }
     }
     return {
       matched,
@@ -572,6 +576,38 @@ export class ConciliationService {
         })
       : [];
     const names = new Map(linkedRows.map((row) => [row.id, row.description]));
+    // A parcela reconhecida ou sugerida, ainda não baixada: o nome dela na
+    // linha, para a pessoa saber o que vai confirmar
+    const receivableIds = lines
+      .map((line) => line.receivableInstallmentId)
+      .filter((id): id is string => !!id);
+    const payableIds = lines
+      .map((line) => line.payableInstallmentId)
+      .filter((id): id is string => !!id);
+    const [receivableRows, payableRows] = await Promise.all([
+      receivableIds.length
+        ? this.prisma.receivableInstallment.findMany({
+            where: { id: { in: receivableIds } },
+            select: { id: true, receivable: { select: { description: true } } },
+          })
+        : [],
+      payableIds.length
+        ? this.prisma.payableInstallment.findMany({
+            where: { id: { in: payableIds } },
+            select: { id: true, payable: { select: { description: true } } },
+          })
+        : [],
+    ]);
+    const installmentNames = new Map<string, string>([
+      ...receivableRows.map(
+        (row) =>
+          [row.id, `Previsto · ${row.receivable?.description ?? ''}`] as const,
+      ),
+      ...payableRows.map(
+        (row) =>
+          [row.id, `Previsto · ${row.payable?.description ?? ''}`] as const,
+      ),
+    ]);
     const pool = (await this.candidates(account.id, from, to)).filter(
       (row) => row.day >= from && row.day <= to,
     );
@@ -603,7 +639,9 @@ export class ConciliationService {
         payableInstallmentId: line.payableInstallmentId,
         matchedWith: line.transactionId
           ? (names.get(line.transactionId) ?? null)
-          : null,
+          : (installmentNames.get(
+              line.receivableInstallmentId ?? line.payableInstallmentId ?? '',
+            ) ?? null),
         matchedBy: line.matchedByName,
         // Reconhecida pelo histórico (MEMORY) ou pelo nome (NAME)
         reason: line.matchReason,

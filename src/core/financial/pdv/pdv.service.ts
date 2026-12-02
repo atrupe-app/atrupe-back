@@ -524,7 +524,13 @@ export class PdvService {
     const saleRows = saleIds.length
       ? await this.prisma.pendingSale.findMany({
           where: { id: { in: saleIds }, companyId: user.companyId },
-          select: { id: true, quotationId: true, total: true, paid: true },
+          select: {
+            id: true,
+            quotationId: true,
+            total: true,
+            paid: true,
+            quotation: { select: { clientId: true } },
+          },
         })
       : [];
     const saleQuotations = new Map(
@@ -549,6 +555,8 @@ export class PdvService {
           row.id,
           {
             paidInFull: row.paid >= row.total,
+            // O cliente da venda, para a NFC-e já sair com o CPF dele (02/12)
+            clientId: row.quotation?.clientId ?? null,
             nfce: nfce
               ? { id: nfce.id, status: nfce.status, numero: nfce.numero }
               : null,
