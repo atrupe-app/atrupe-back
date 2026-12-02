@@ -1428,6 +1428,16 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       existingFinancials.receivables.length > 0 ||
       existingFinancials.payables.length > 0
     ) {
+      // Já faturada: o serviço entregue ("A faturar") vai a Finalizados. A
+      // agenda só reconhece a venda faturada pelo título, e a série "Sem
+      // lançamento" não gera título: faturada antes da entrega, ela volta a
+      // "A faturar" ao concluir a entrega. Com a comissão ou o frete já
+      // lançados, o segundo "Faturar" parava aqui e o serviço ficava preso
+      // na aba (01/12/2026)
+      await this.prisma.deliverySchedule.updateMany({
+        where: { quotationId, status: 'FINISHED' },
+        data: { status: 'DONE' },
+      });
       this.logger.log(
         `Financials already exist for quotation ${quotationId}. Skipping bill creation.`,
       );

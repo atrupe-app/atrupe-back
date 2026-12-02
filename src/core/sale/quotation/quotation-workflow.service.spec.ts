@@ -111,6 +111,7 @@ const createMockPrismaService = () => ({
   deliverySchedule: {
     create: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
     count: jest.fn(),
   },
   receivable: {
@@ -1895,6 +1896,23 @@ describe('QuotationWorkflowService', () => {
       const result = await service.billQuotation(mockQuotationId);
 
       expect(result).toBeDefined();
+    });
+
+    it('já faturada, a venda em "A faturar" vai a Finalizados', async () => {
+      // A série "Sem lançamento" faturada antes da entrega: sem título, a
+      // agenda volta a "A faturar" ao concluir, e a comissão já foi lançada
+      prisma.$transaction.mockResolvedValue({
+        receivables: [],
+        payables: [{ id: 'comissao-1' }],
+      });
+
+      const result = await service.billQuotation(mockQuotationId);
+
+      expect(prisma.deliverySchedule.updateMany).toHaveBeenCalledWith({
+        where: { quotationId: mockQuotationId, status: 'FINISHED' },
+        data: { status: 'DONE' },
+      });
+      expect(result.receivable).toBeNull();
     });
 
     describe('entrega e faturamento separados (Maicol, 01/12/2026)', () => {
