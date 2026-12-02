@@ -245,6 +245,9 @@ export class AuthService {
               logo: employee.company.logoUrl,
               favicon: employee.company.favIconUrl,
               logoDark: employee.company.logoDarkUrl,
+              // A cor da marca: o front pinta o sistema com ela já na página
+              // que o servidor entrega, sem piscar o laranja (02/12/2026)
+              theme: employee.company.theme ?? null,
               subscription: subscription,
               // O frontend lia este campo e sempre recebia false: nunca era enviado.
               subscriptionActive: companySession?.plan.active ?? false,

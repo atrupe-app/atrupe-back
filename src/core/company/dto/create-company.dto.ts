@@ -1,4 +1,11 @@
-import { IsOptional, ValidateNested, IsBoolean } from 'class-validator';
+import {
+  IsOptional,
+  ValidateNested,
+  IsBoolean,
+  IsInt,
+  Min,
+  Matches,
+} from 'class-validator';
 import { IsCnpj } from '../../../helpers/validators/cnpj';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
@@ -139,6 +146,44 @@ export class CreateGeneralInfoDto {
   municipalRegistration?: string;
 }
 
+/** `#RRGGBB`, em maiúsculas, como o front grava. */
+const THEME_HEX = /^#[0-9A-F]{6}$/;
+/**
+ * Os fundos do motor (`marca`, `solido`, `malha`, `padrao`) ou um cinza
+ * (`cz-...`, src/lib/theme/grays.ts do front). Um cinza novo não pede
+ * mudança aqui; o front troca o que não conhece por `marca`.
+ */
+const THEME_BACKGROUND = /^(marca|solido|malha|padrao|cz-[a-z0-9-]{1,40})$/;
+
+/**
+ * A cor da marca (whitelabel), contrato em docs/backend/pendencias.md do
+ * front. Só as entradas: os tons saem delas e da versão do motor (engine).
+ */
+export class CompanyThemeDto {
+  @IsInt()
+  @Min(1)
+  @ApiProperty({ description: 'Versão do motor de tons', example: 1 })
+  engine: number;
+
+  @Matches(THEME_HEX, { message: 'brand deve ser #RRGGBB em maiúsculas' })
+  @ApiProperty({ description: 'Cor da marca', example: '#1D3F9E' })
+  brand: string;
+
+  @IsOptional()
+  @Matches(THEME_HEX, { message: 'accent deve ser #RRGGBB em maiúsculas' })
+  @ApiProperty({
+    description: 'Cor de apoio (a segunda cor do logo), ou null',
+    required: false,
+    nullable: true,
+    example: null,
+  })
+  accent?: string | null;
+
+  @Matches(THEME_BACKGROUND, { message: 'background inválido' })
+  @ApiProperty({ description: 'Fundo da área de trabalho', example: 'marca' })
+  background: string;
+}
+
 export class CreatePersonalizationDto {
   @IsOptional()
   @ApiProperty({
@@ -179,6 +224,19 @@ export class CreatePersonalizationDto {
     example: 'Agradecemos a preferência!',
   })
   textsAfterItems?: string;
+
+  // Sem cor (o laranja da Atrupe) o front não manda o campo; para apagar a
+  // cor salva, manda null
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CompanyThemeDto)
+  @ApiProperty({
+    description: 'Cor da marca; null apaga a cor salva',
+    required: false,
+    nullable: true,
+    type: () => CompanyThemeDto,
+  })
+  theme?: CompanyThemeDto | null;
 }
 
 export class CreateSocialNetworksDto {

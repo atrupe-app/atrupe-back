@@ -7,6 +7,7 @@ import {
 import { SECTORS_WITH_BASE_PRODUCTS } from 'src/seeds/company-base-products';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
+import { companyThemeData } from './company-theme';
 import { BusinessLinesDto } from './dto/business-lines.dto';
 import { PlugService } from '../../svc/plug/plug.service';
 import {
@@ -261,6 +262,7 @@ export class CompanyService {
             logoUrl: personalization?.logoUrl,
             favIconUrl: personalization?.favIconUrl,
             logoDarkUrl: personalization?.logoDarkUrl,
+            theme: companyThemeData(personalization?.theme),
             textBeforeItems: 'Segue abaixo conforme sua solicitação:',
             textAfterItems:
               '1) Crédito e condição de pagamento sujeito à aprovação;\n2) Impressos c/ alta exigência colorimétrica exige-se prova de cor;\n3) Não nos responsabilizamos por características e especificações dos projetos gráficos fornecidos pelo cliente;\n4) Prazo de entrega são previsões que poderão se alterar e modificar de acordo com o andamento do processo produtivo;\n5) Não aceitamos cancelamentos de pedidos após iniciado o processo de produção;',
@@ -610,6 +612,7 @@ export class CompanyService {
           logoUrl: personalization?.logoUrl,
           favIconUrl: personalization?.favIconUrl,
           logoDarkUrl: personalization?.logoDarkUrl,
+          theme: companyThemeData(personalization?.theme),
           textBeforeItems:
             personalization?.textsBeforeItems ||
             'Segue abaixo conforme sua solicitação:',
@@ -895,6 +898,7 @@ export class CompanyService {
       logoUrl: personalization?.logoUrl,
       favIconUrl: personalization?.favIconUrl,
       logoDarkUrl: personalization?.logoDarkUrl,
+      theme: companyThemeData(personalization?.theme),
       textBeforeItems: personalization?.textsBeforeItems,
       textAfterItems: personalization?.textsAfterItems,
       // Social networks fields
@@ -2123,6 +2127,7 @@ export class CompanyService {
         logoUrl: company.logoUrl,
         favIconUrl: company.favIconUrl,
         logoDarkUrl: company.logoDarkUrl,
+        theme: company.theme ?? null,
         textsBeforeItems: company.textBeforeItems,
         textsAfterItems: company.textAfterItems,
       },

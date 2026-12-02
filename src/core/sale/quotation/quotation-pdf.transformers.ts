@@ -128,6 +128,8 @@ type QuotationPdfRaw = {
     mobile: string | null;
     siteUrl: string | null;
     logoUrl: string | null;
+    /** A cor da marca (JSON); ausente em dados montados à mão */
+    theme?: unknown;
     textBeforeItems: string | null;
     textAfterItems: string | null;
     instagram: string | null;
@@ -151,6 +153,8 @@ type QuotationPdfRaw = {
     mobile: string | null;
     siteUrl: string | null;
     logoUrl: string | null;
+    /** A cor da marca (JSON); ausente em dados montados à mão */
+    theme?: unknown;
     textBeforeItems: string | null;
     textAfterItems: string | null;
     instagram: string | null;
@@ -280,6 +284,9 @@ export function transformPdfCompany(
         }
       : null,
     logo: company.logoUrl,
+    // A cor da emissora, que o front põe na faixa do cabeçalho. A emissora
+    // sem cor sai sem faixa, como o front já fazia (src/lib/theme/document.ts)
+    theme: company.theme ?? null,
     textBeforeItems: proposalText(
       series?.textBeforeItems,
       company.textBeforeItems,

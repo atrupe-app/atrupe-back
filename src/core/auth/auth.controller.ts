@@ -76,6 +76,12 @@ export class AuthController {
           logo: 'url-da-logo',
           favicon: 'url-do-favicon',
           logoDark: 'url-da-logo-para-tema-escuro',
+          theme: {
+            engine: 1,
+            brand: '#1D3F9E',
+            accent: null,
+            background: 'marca',
+          },
           subscription: 'LITE',
           trialEndsAt: null,
           features: [

@@ -54,6 +54,8 @@ export interface AuthEmployee {
     logoUrl?: string | null;
     favIconUrl?: string | null;
     logoDarkUrl?: string | null;
+    /** A cor da marca (JSON, ver company-theme.ts) */
+    theme?: unknown;
     blockLevel?: string | null;
   };
 }
@@ -87,6 +89,8 @@ export interface LoginResponse {
     logo?: string | null;
     favicon?: string | null;
     logoDark?: string | null;
+    /** A cor da marca (JSON, ver company/company-theme.ts) */
+    theme?: unknown;
     subscription: string;
     /** Há assinatura paga ativa (contratação registrada). */
     subscriptionActive?: boolean;

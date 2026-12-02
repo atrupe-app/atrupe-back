@@ -25,6 +25,9 @@ model Company {
   favIconUrl             String?
   logoUrl                String?
   logoDarkUrl            String? // logo para o tema escuro da plataforma
+  // Cor da marca (whitelabel): só as entradas do motor de tons do front,
+  // { engine, brand, accent, background }. Sem ela, vale o laranja da Atrupe
+  theme                  Json?
   mobile                 String?
   phone                  String?
   siteUrl                String?
