@@ -563,6 +563,10 @@ export class DeliveryScheduleService {
           paymentDate: installment.paidDate,
           installmentNumber: installment.installmentNumber,
           receivableDescription: receivable.description,
+          // O "Receber" da agenda abre a janela de baixa do financeiro, que
+          // começa pela forma da parcela, como no Fluxo financeiro
+          // (01/12/2026)
+          paymentCondition: installment.paymentCondition,
         })),
       )
       .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime());

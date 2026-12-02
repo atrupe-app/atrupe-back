@@ -478,6 +478,7 @@ describe('DeliveryScheduleService', () => {
               dueDate: new Date('2026-04-01'),
               paidDate: null,
               installmentNumber: 2,
+              paymentCondition: { id: 'pc-pix', name: 'Pix' },
             },
           ],
         },
@@ -518,6 +519,11 @@ describe('DeliveryScheduleService', () => {
       // Installments sorted by dueDate
       expect(result.installments[0].id).toBe('inst-3'); // earliest dueDate
       expect(result.installments[2].id).toBe('inst-2'); // latest dueDate
+      // A forma da parcela vai junto: o "Receber" da agenda começa por ela
+      expect(result.installments[2].paymentCondition).toEqual({
+        id: 'pc-pix',
+        name: 'Pix',
+      });
     });
 
     it('should handle receivables with null amounts', async () => {
