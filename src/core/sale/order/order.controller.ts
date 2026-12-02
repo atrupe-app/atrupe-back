@@ -1,5 +1,4 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { MoneyFields } from 'src/core/auth/abac/money-fields.decorator';
@@ -44,10 +43,6 @@ const UUID_ROUTE = ':id([0-9a-fA-F-]{36})';
 @ApiTags('Ordem de serviço')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(`sale/${RESOURCE}`)
 export class OrderController {
   constructor(
@@ -270,8 +265,7 @@ export class OrderController {
 
   @Delete(':id')
   @HasPermission('delete', 'sale:order')
-  // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
+  // Sem uso no front e destrutiva
   @UseGuards(TenantGuard)
   @TenantResource('order', 'id', 'quotation')
   @ApiOperation({ summary: 'Remove uma ordem de serviço pelo ID' })

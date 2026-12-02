@@ -24,7 +24,6 @@ import { PrismaService } from 'nestjs-prisma';
 import { JwtAuthGuard } from '../../auth/guards/jwt.guard';
 import { PermissionsGuard } from '../../auth/abac/permissions.guard';
 import { HasPermission } from '../../auth/abac/has-permission.decorator';
-import { ObservePermissions } from '../../auth/abac/observe-permissions.decorator';
 import { ValuesOnly } from '../../auth/abac/money-fields.decorator';
 import { FeatureGuard } from '../../plan/guards/feature.guard';
 import { RequiresFeature } from '../../plan/decorators/requires-feature.decorator';
@@ -49,8 +48,6 @@ const UUID = new ParseUUIDPipe({ version: '4' });
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('cash_control')
 @ApiBearerAuth()
-// Rotas novas: a permissão já recusa
-@ObservePermissions(false)
 @ValuesOnly()
 @Controller('financial/conciliation')
 export class ConciliationController {

@@ -79,6 +79,7 @@ const ROTAS_LIVRES: Record<string, string> = {
   'UnitOfMeasureController.getCompanyUnitDefaults': APOIO,
   'UnitOfMeasureController.getCompanyDefaultUnits': APOIO,
   'UnitOfMeasureController.getVariantsByKind': APOIO,
+  'UnitOfMeasureController.getVariantsByKindWithDefaults': APOIO,
   'UnitOfMeasureController.findByKind': APOIO,
   'UnitOfMeasureController.findOne': APOIO,
   'UserController.create': SEM_LOGIN,

@@ -1,6 +1,5 @@
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Post,
@@ -22,10 +21,6 @@ import { TenantGuard } from 'src/core/auth/guards/tenant.guard';
 import { TenantResource } from 'src/core/auth/guards/tenant-resource.decorator';
 
 @ApiTags('Import')
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller('import')
 @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
 export class ImportController {

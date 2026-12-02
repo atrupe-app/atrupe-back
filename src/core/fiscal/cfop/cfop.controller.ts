@@ -1,6 +1,5 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -27,10 +26,6 @@ import { TenantResource } from 'src/core/auth/guards/tenant-resource.decorator';
 @ApiTags('Fiscal - CFOPs')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller('fiscal/cfops')
 export class CfopController {
   constructor(private readonly cfopService: CfopService) {}

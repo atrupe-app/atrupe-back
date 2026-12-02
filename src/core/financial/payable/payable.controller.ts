@@ -1,4 +1,3 @@
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -111,7 +110,6 @@ export class PayableController {
     { action: 'view', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('payable')
   @ApiOperation({ summary: 'Obtém uma conta a pagar pelo ID' })
   @ApiParam({
@@ -207,7 +205,6 @@ export class PayableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('payable')
   @ApiResponse({
     status: 200,
@@ -299,7 +296,6 @@ export class PayableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('payable')
   @ApiOperation({
     summary: 'Desfaz o cancelamento de uma conta a pagar',
@@ -470,7 +466,6 @@ export class PayableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('payable')
   @ApiOperation({ summary: 'Atualiza a observação de uma conta a pagar' })
   @ApiParam({ name: 'id', required: true, description: 'ID da conta a pagar' })

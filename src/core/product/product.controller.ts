@@ -1,4 +1,3 @@
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -226,7 +225,6 @@ export class ProductController {
   // Rota nova: a permissão já recusa, fora do modo observar da classe
   @Post('bulk-structure')
   @HasPermission('edit', 'product_settings:products')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Define o tipo de vários produtos de uma vez' })
   async bulkStructure(@Req() req, @Body() dto: BulkStructureDto) {
     // A Gráfica pede o papel, que é do plano e do que a empresa faz
@@ -288,7 +286,6 @@ export class ProductController {
   @Post('import-csv')
   @HasPermission('create', 'product_settings:products')
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Import products from CSV file' })
   @ApiResponse({ status: 200, description: 'Products imported successfully' })

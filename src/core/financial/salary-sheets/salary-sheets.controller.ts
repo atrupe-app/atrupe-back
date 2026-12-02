@@ -1,6 +1,5 @@
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Body,
   Controller,
@@ -45,10 +44,6 @@ const GROUP = 'financial';
 // alterados e estornados pelo id
 @UseGuards(JwtAuthGuard, PermissionsGuard, TenantGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 // Tudo aqui é valor: sem values:values:view a rota é recusada (por
 // enquanto só observa, ver ValuesVisibilityInterceptor)
 @ValuesOnly()

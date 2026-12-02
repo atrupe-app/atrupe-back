@@ -24,7 +24,6 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { PermissionsGuard } from '../auth/abac/permissions.guard';
 import { HasPermission } from '../auth/abac/has-permission.decorator';
-import { ObservePermissions } from '../auth/abac/observe-permissions.decorator';
 import { MoneyFields } from '../auth/abac/money-fields.decorator';
 import { AbacService } from '../auth/abac/abac.service';
 import { canViewValues } from '../auth/abac/values-visibility.interceptor';
@@ -49,8 +48,6 @@ const UUID = new ParseUUIDPipe({ version: '4' });
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('stock_control')
 @ApiBearerAuth()
-// Rotas novas: a permissão já recusa
-@ObservePermissions(false)
 @Controller('stock')
 export class StockController {
   constructor(
@@ -112,7 +109,6 @@ export class StockController {
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('invoice_entry')
 @ApiBearerAuth()
-@ObservePermissions(false)
 @Controller('stock/invoice-entry')
 export class InvoiceEntryController {
   constructor(

@@ -1,7 +1,6 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { ValuesOnly } from 'src/core/auth/abac/money-fields.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Post,
@@ -57,10 +56,6 @@ const GROUP = 'financial';
 @UseGuards(JwtAuthGuard, FeatureGuard, TenantGuard, PermissionsGuard)
 @RequiresFeature('cash_control')
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 // Tudo aqui é valor: sem values:values:view a rota é recusada (por
 // enquanto só observa, ver ValuesVisibilityInterceptor)
 @ValuesOnly()
@@ -83,7 +78,6 @@ export class CashControlController {
 
   @Post('')
   @HasPermission('create', 'financial:cash_control')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Abre o caixa da conta num dia (FC-14)' })
   async openDay(@Req() req, @Body() dto: CashDayOpenDto) {
     return this.cashDay.open(
@@ -95,7 +89,6 @@ export class CashControlController {
 
   @Post(':id/adjustment')
   @HasPermission('edit', 'financial:cash_control')
-  @ObservePermissions(false)
   @TenantResource('cashRegister')
   @ApiOperation({ summary: 'Ajuste com motivo e plano de contas (CX-5)' })
   async adjust(
@@ -113,7 +106,6 @@ export class CashControlController {
 
   @Post(':id/close')
   @HasPermission('edit', 'financial:cash_control')
-  @ObservePermissions(false)
   @TenantResource('cashRegister')
   @ApiOperation({ summary: 'Fecha o dia com a contagem ou o extrato' })
   async closeDay(
@@ -132,7 +124,6 @@ export class CashControlController {
   @Post(':id/reopen')
   // Reabrir tem chave própria e restrita (ALT-7, decisão do PO)
   @HasPermission('edit', 'financial:cash_control_reopen')
-  @ObservePermissions(false)
   @TenantResource('cashRegister')
   @ApiOperation({ summary: 'Reabre o caixa fechado com motivo' })
   async reopenDay(
@@ -150,7 +141,6 @@ export class CashControlController {
 
   @Post(':id/movement/:movementId/approve')
   @HasPermission('edit', 'financial:cash_control')
-  @ObservePermissions(false)
   @TenantResource('cashRegister')
   @ApiOperation({ summary: 'Aprova o valor que chegou da frente de caixa' })
   async approveMovement(
@@ -175,7 +165,6 @@ export class CashControlController {
   }
   @Post('open')
   @HasPermission('create', 'financial:cash_control')
-  @ObservePermissions(false)
   async openCashRegister(
     @Req() req,
     @Body() createCashRegisterDto: CreateCashRegisterDto,
@@ -186,7 +175,6 @@ export class CashControlController {
 
   @Patch('close/:cashRegisterId')
   @HasPermission('edit', 'financial:cash_control')
-  @ObservePermissions(false)
   @TenantResource('cashRegister', 'cashRegisterId')
   async closeCashRegister(
     @Param('cashRegisterId') cashRegisterId: string,
@@ -244,7 +232,6 @@ export class CashControlController {
 
   @Patch(':cashRegisterId')
   @HasPermission('edit', 'financial:cash_control')
-  @ObservePermissions(false)
   @TenantResource('cashRegister', 'cashRegisterId')
   async editCashRegister(
     @Param('cashRegisterId') cashRegisterId: string,
@@ -256,7 +243,6 @@ export class CashControlController {
 
   @Post('transfer')
   @HasPermission('create', 'financial:cash_control')
-  @ObservePermissions(false)
   async transferFunds(@Req() req, @Body() dto: CashTransferDto) {
     // O corpo novo (fromId/toId, centavos) faz o par ligado (CX-2)
     if (dto.fromId || dto.toId) {
@@ -275,7 +261,6 @@ export class CashControlController {
   @Post('reopen/:id')
   // A mesma chave restrita da rota nova (ALT-7)
   @HasPermission('edit', 'financial:cash_control_reopen')
-  @ObservePermissions(false)
   @TenantResource('cashRegister')
   async reopenCashRegister(@Req() req, @Param('id') id: string) {
     return this.cashControlService.reopenCashRegister(id);

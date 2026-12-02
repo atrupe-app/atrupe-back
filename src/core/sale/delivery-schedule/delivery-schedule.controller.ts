@@ -1,5 +1,4 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import {
   NotFoundException,
@@ -35,10 +34,6 @@ const RESOURCE = 'delivery-schedule';
 // agendamento estavam abertas.
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(`sale/${RESOURCE}`)
 export class DeliveryScheduleController {
   constructor(
@@ -162,8 +157,7 @@ export class DeliveryScheduleController {
 
   @Delete(':id')
   @HasPermission('delete', 'production:delivery_schedule')
-  // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
+  // Sem uso no front e destrutiva
   @ApiOperation({ summary: 'Excluir um agendamento de entrega' })
   async remove(@Req() req, @Param('id') id: string) {
     await this.assertOwnership(id, req.user.companyId);

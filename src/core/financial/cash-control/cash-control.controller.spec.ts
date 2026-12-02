@@ -36,7 +36,8 @@ describe('CashControlController', () => {
 
   // As rotas antigas ficam para o front de produção, mas recusam: antes, em
   // modo de observação, nem pediam a chave, e reabrir contornava a chave
-  // restrita da rota nova (revisão de 23/10/2026)
+  // restrita da rota nova (revisão de 23/10/2026). Desde 02/12/2026 nenhuma
+  // rota observa: recusar é o padrão, sem marca na rota
   it.each([
     ['openCashRegister', 'create', 'financial:cash_control'],
     ['closeCashRegister', 'edit', 'financial:cash_control'],
@@ -50,7 +51,12 @@ describe('CashControlController', () => {
       action,
       resource,
     });
-    expect(Reflect.getMetadata(OBSERVE_PERMISSIONS_KEY, handler)).toBe(false);
+    expect(Reflect.getMetadata(OBSERVE_PERMISSIONS_KEY, handler)).not.toBe(
+      true,
+    );
+    expect(
+      Reflect.getMetadata(OBSERVE_PERMISSIONS_KEY, CashControlController),
+    ).not.toBe(true);
   });
 
   it('a transferência confere as contas com a empresa da sessão', async () => {

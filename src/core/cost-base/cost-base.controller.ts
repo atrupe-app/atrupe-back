@@ -14,7 +14,6 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AbacService } from '../auth/abac/abac.service';
 import { HasPermission } from '../auth/abac/has-permission.decorator';
-import { ObservePermissions } from '../auth/abac/observe-permissions.decorator';
 import {
   PermissionsGuard,
   permissionDenied,
@@ -224,7 +223,6 @@ export class CostBaseController {
   // Rotas novas: a permissão já recusa
   @Get('comparison/settings')
   @HasPermission('view', BASE)
-  @ObservePermissions(false)
   @ApiOperation({
     summary: 'As contas do material e do custo financeiro no comparativo',
   })
@@ -235,7 +233,6 @@ export class CostBaseController {
 
   @Patch('comparison/settings')
   @HasPermission('edit', BASE)
-  @ObservePermissions(false)
   @ApiOperation({
     summary: 'Escolhe as contas do material e do custo financeiro',
   })

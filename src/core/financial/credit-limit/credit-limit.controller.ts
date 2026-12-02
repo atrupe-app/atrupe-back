@@ -1,6 +1,5 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -25,10 +24,6 @@ const GROUP = 'financial';
 @ApiTags('Limite de Credito')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(`${GROUP}/${RESOURCE}`)
 export class CreditLimitController {
   constructor(private readonly creditLimitService: CreditLimitService) {}

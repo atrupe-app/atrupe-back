@@ -1,4 +1,3 @@
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { cutPlan } from '../../assembly/cut-plan';
 import { explainPrice } from '../../assembly/price-explanation';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
@@ -131,10 +130,6 @@ const lineFeatures = (dto: ItemLineDto) =>
 @ApiTags('Orçamentos')
 @UseGuards(JwtAuthGuard, BlockLevelGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(`sale/${RESOURCE}`)
 export class QuotationController {
   private readonly logger = new Logger(QuotationController.name);
@@ -296,7 +291,6 @@ export class QuotationController {
   // Cria a venda rápida com os padrões da configuração (ALT-22, VR-1, VR-2)
   @Post('quick-sale')
   @HasPermission('create', 'sale:quotation')
-  @ObservePermissions(false)
   @RequireUnblocked()
   @ApiOperation({ summary: 'Cria a venda rápida com os padrões (ALT-22)' })
   async createQuickSale(@Req() req) {
@@ -314,7 +308,6 @@ export class QuotationController {
     { action: 'create', resource: 'sale:order' },
     { action: 'edit', resource: 'sale:quotation' },
   )
-  @ObservePermissions(false)
   @RequireUnblocked()
   @MoneyFields('total', 'paid', 'amount')
   @ApiOperation({ summary: 'Cobra a venda na hora e aprova (VR-5)' })
@@ -339,7 +332,6 @@ export class QuotationController {
   // 15 s): rota leve, sem o resto do orçamento
   @Get(':id/cash-status')
   @HasPermission('view', 'sale:quotation')
-  @ObservePermissions(false)
   @MoneyFields('total', 'paid', 'amount')
   @ApiOperation({ summary: 'A situação da venda no caixa (FC-11)' })
   @ApiParam({ name: 'id', description: 'ID do orçamento' })
@@ -741,7 +733,6 @@ export class QuotationController {
   @Post(':id/item/:itemId/line/preview')
   @HttpCode(200)
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'O preço da linha antes de gravar' })
   async previewItemLine(
     @Param('id') id: string,
@@ -764,7 +755,6 @@ export class QuotationController {
 
   @Post(':id/item/:itemId/line')
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Acrescenta uma linha ao item' })
   async addItemLine(
     @Param('id') id: string,
@@ -793,7 +783,6 @@ export class QuotationController {
   @Post(':id/add-outsourced/preview')
   @HttpCode(200)
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'O preço sugerido do terceirizado avulso' })
   async previewOutsourcedItem(
     @Param('id') id: string,
@@ -814,7 +803,6 @@ export class QuotationController {
 
   @Post(':id/add-outsourced')
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Lança um serviço terceirizado como item' })
   async addOutsourcedItem(
     @Param('id') id: string,
@@ -837,7 +825,6 @@ export class QuotationController {
   // e lançando de novo
   @Get(':id/outsourced/:itemId')
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'O terceirizado avulso, para editar' })
   async getOutsourcedItem(
     @Param('id') id: string,
@@ -854,7 +841,6 @@ export class QuotationController {
 
   @Patch(':id/outsourced/:itemId')
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Altera o terceirizado avulso' })
   async updateOutsourcedItem(
     @Param('id') id: string,
@@ -895,7 +881,6 @@ export class QuotationController {
 
   @Get(':id/result')
   @HasPermission('view', 'sale:quotation_result')
-  @ObservePermissions(false)
   @ValuesOnly()
   @ApiOperation({ summary: 'O resultado previsto da venda' })
   async getResult(@Param('id') id: string, @Req() req) {
@@ -905,7 +890,6 @@ export class QuotationController {
 
   @Get(':id/result/export')
   @HasPermission('export', 'sale:quotation_result')
-  @ObservePermissions(false)
   @ValuesOnly()
   @ApiOperation({ summary: 'O resultado previsto em PDF identificado' })
   async exportResult(
@@ -946,7 +930,6 @@ export class QuotationController {
   // Retirar uma linha de dentro do registro é editar o registro
   @Delete(':id/item/:itemId/line/:lineId')
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Retira uma linha do item' })
   async removeItemLine(
     @Param('id') id: string,
@@ -1190,7 +1173,6 @@ export class QuotationController {
   // corpo, o próximo contato, o lembrete e o marcador
   @Post(':id/contact')
   @HasPermission('edit', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Registra um contato da negociação (CRM-1)' })
   @ApiParam({ name: 'id', description: 'ID do orçamento' })
   async registerContact(
@@ -1217,7 +1199,6 @@ export class QuotationController {
   // A linha do tempo da negociação: contatos e eventos juntos (CRM-1)
   @Get(':id/contacts')
   @HasPermission('view', 'sale:quotation')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Contatos e eventos do orçamento (CRM-1)' })
   @ApiParam({ name: 'id', description: 'ID do orçamento' })
   async contacts(@Param('id') id: string, @Req() req) {
@@ -1340,7 +1321,11 @@ export class QuotationController {
   // permitidas, limite): concluir só avisa, a aprovação recusa (PO, 14/10)
   @Get(':id/credit')
   @MoneyFields(...CREDIT_MONEY_FIELDS)
-  @HasPermission('view', 'sale:quotation')
+  // Quem fatura pela Agenda de entrega também confere o crédito
+  @HasAnyPermission(
+    { action: 'view', resource: 'sale:quotation' },
+    { action: 'edit', resource: 'production:delivery_schedule' },
+  )
   @ApiOperation({ summary: 'Conferência de crédito do orçamento' })
   async credit(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
@@ -1480,8 +1465,7 @@ export class QuotationController {
   }
   @Delete('delete-imported')
   @HasPermission('delete', 'sale:quotation')
-  // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
+  // Sem uso no front e destrutiva
   @ApiOperation({
     summary: 'Deleta todos os orçamentos importados para uma empresa',
   })
@@ -1562,7 +1546,6 @@ export class QuotationController {
     { action: 'view', resource: 'sale:quotation' },
     { action: 'view', resource: 'sale:order' },
   )
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Por que o preço mudou desde a última venda' })
   async priceExplanation(@Param('itemId') itemId: string, @Req() req) {
     if (!isUUID(itemId, '4')) {
@@ -1660,7 +1643,6 @@ export class QuotationController {
     { action: 'view', resource: 'sale:order' },
     { action: 'view', resource: 'production:delivery_schedule' },
   )
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'As peças a cortar de cada item da venda' })
   async cutPlan(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {

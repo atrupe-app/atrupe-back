@@ -1,5 +1,4 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import {
@@ -37,10 +36,6 @@ import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
 const RESOURCE = 'company';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(RESOURCE)
 @ApiTags('Empresa')
 export class CompanyController {
@@ -113,7 +108,6 @@ export class CompanyController {
   // Rota nova: a permissão já recusa, fora do modo observar da classe
   @Patch('business-lines')
   @HasPermission('edit', 'company_settings:company')
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Liga ou desliga gráfica e locação na empresa' })
   saveBusinessLines(@Req() req, @Body() dto: BusinessLinesDto) {
     return this.companyService.saveBusinessLines(req.user.companyId, dto);
@@ -193,7 +187,6 @@ export class CompanyController {
   @Delete(':id')
   @HasPermission('delete', 'company_settings:company')
   // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Remove uma empresa pelo ID' })
   @ApiParam({ name: 'id', required: true, description: 'ID da empresa' })
   @ApiResponse({

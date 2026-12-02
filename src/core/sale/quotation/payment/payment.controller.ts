@@ -1,5 +1,4 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { MoneyFields } from 'src/core/auth/abac/money-fields.decorator';
@@ -41,10 +40,6 @@ const RESOURCE = 'quotation/payment';
 @ApiTags('Informações de pagamento do orçamento')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(`sale/${RESOURCE}`)
 export class PaymentController {
   constructor(
@@ -172,8 +167,7 @@ export class PaymentController {
 
   @Patch('commission/:quotationId')
   @HasPermission('edit', 'sales_settings:seller_profile')
-  // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
+  // Sem uso no front e destrutiva
   async updateCommission(
     @Param('quotationId') quotationId: string,
     @Body() updateCommissionDto: UpdateCommissionDto,

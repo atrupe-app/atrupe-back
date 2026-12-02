@@ -14,7 +14,6 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PrismaService } from 'nestjs-prisma';
 import { HasPermission } from '../../auth/abac/has-permission.decorator';
 import { MoneyFields } from '../../auth/abac/money-fields.decorator';
-import { ObservePermissions } from '../../auth/abac/observe-permissions.decorator';
 import { PermissionsGuard } from '../../auth/abac/permissions.guard';
 import { JwtAuthGuard } from '../../auth/guards/jwt.guard';
 import { actorOfUser } from '../../financial/cash-control/cash-ledger';
@@ -53,7 +52,6 @@ const LOT = 'stock:lot';
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('purchasing')
 @ApiBearerAuth()
-@ObservePermissions(false)
 @Controller('stock/purchase')
 export class PurchasingController {
   constructor(
@@ -255,7 +253,6 @@ export class PurchasingController {
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('purchasing')
 @ApiBearerAuth()
-@ObservePermissions(false)
 @Controller('stock/lot')
 export class StockLotController {
   constructor(

@@ -1,4 +1,3 @@
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Body,
   Controller,
@@ -96,7 +95,6 @@ export class UserController {
     { action: 'edit', resource: 'company_settings:users' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @ApiOperation({ summary: 'Cria um novo usário a partir de um funcionário' })
   @ApiResponse({
     status: 201,

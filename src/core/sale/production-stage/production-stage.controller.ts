@@ -1,7 +1,6 @@
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -38,10 +37,6 @@ const actorOf = (req: any): StageActor => ({
 @ApiTags('Estágios de produção - Agenda de entrega')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(`sale/${RESOURCE}`)
 export class ProductionStageController {
   constructor(
@@ -62,11 +57,9 @@ export class ProductionStageController {
     return this.productionStageService.findAll(req.user.companyId);
   }
 
-  // A lista de trabalhos do LITE (área 9 §4.16): antes de ':id'. Rota nova:
-  // a permissão já recusa, fora do modo observar da classe
+  // A lista de trabalhos do LITE (área 9 §4.16): antes de ':id'
   @Get('work-list')
   @HasPermission('view', 'production:delivery_schedule')
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_production_stages')
   @ApiOperation({ summary: 'Os trabalhos dos setores (lista do LITE)' })
@@ -102,8 +95,6 @@ export class ProductionStageController {
 
   @Patch('item/:id')
   @HasPermission('edit', 'production:delivery_schedule')
-  // Rota nova (§4.7): a permissão já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_stage_status_change')
   @ApiOperation({
@@ -122,11 +113,9 @@ export class ProductionStageController {
     );
   }
 
-  // Concluir tudo de uma vez (gerencial, §4.7): chave própria no cargo, que
-  // já recusa (rota nova, fora do modo observar da classe)
+  // Concluir tudo de uma vez (gerencial, §4.7): chave própria no cargo
   @Post('finish-all')
   @HasPermission('edit', 'production:delivery_schedule_finish_all')
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_stage_status_change')
   @ApiOperation({
@@ -140,11 +129,9 @@ export class ProductionStageController {
     );
   }
 
-  // O ícone livre acrescentado no pedido (área 9 §4.16). Rota nova: a
-  // permissão já recusa, fora do modo observar da classe
+  // O ícone livre acrescentado no pedido (área 9 §4.16)
   @Post('schedule/:id/stage')
   @HasPermission('edit', 'production:delivery_schedule')
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_stage_status_change')
   @ApiOperation({ summary: 'Acrescentar um setor ao fluxo do pedido' })
@@ -180,7 +167,6 @@ export class ProductionStageController {
   )
   // Tirar o ícone do pedido (§4.16): a permissão já recusa, fora do modo
   // observar da classe
-  @ObservePermissions(false)
   // Mudar o status das etapas na agenda é recurso de plano.
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_stage_status_change')

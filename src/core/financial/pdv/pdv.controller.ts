@@ -14,7 +14,6 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt.guard';
 import { PermissionsGuard } from '../../auth/abac/permissions.guard';
 import { HasPermission } from '../../auth/abac/has-permission.decorator';
-import { ObservePermissions } from '../../auth/abac/observe-permissions.decorator';
 import { AbacService } from '../../auth/abac/abac.service';
 import { FeatureGuard } from '../../plan/guards/feature.guard';
 import { RequiresFeature } from '../../plan/decorators/requires-feature.decorator';
@@ -42,7 +41,6 @@ const UUID = new ParseUUIDPipe({ version: '4' });
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('pdv_screen')
 @ApiBearerAuth()
-@ObservePermissions(false)
 @Controller('financial/pdv')
 export class PdvController {
   constructor(

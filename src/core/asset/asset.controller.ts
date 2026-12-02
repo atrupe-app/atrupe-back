@@ -19,7 +19,6 @@ import { HasAnyPermission } from '../auth/abac/has-any-permission.decorator';
 import { HasPermission } from '../auth/abac/has-permission.decorator';
 import { MoneyFields } from '../auth/abac/money-fields.decorator';
 import { ASSET_MONEY_FIELDS } from '../auth/abac/money-fields';
-import { ObservePermissions } from '../auth/abac/observe-permissions.decorator';
 import {
   PermissionsGuard,
   permissionDenied,
@@ -319,7 +318,6 @@ export class AssetController {
   // quem vê o patrimônio); gravar e apagar seguem as escritas do bem
   @Get(':id/readings')
   @HasPermission('view', BASE)
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Leituras do contador do bem' })
   readings(
     @Req() req,
@@ -331,7 +329,6 @@ export class AssetController {
 
   @Post(':id/readings')
   @HasPermission('edit', BASE)
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Grava o que o contador do bem marcava no dia' })
   async addReading(
     @Req() req,
@@ -345,7 +342,6 @@ export class AssetController {
   @Delete(':id/readings/:readingId')
   @HttpCode(204)
   @HasPermission('edit', BASE)
-  @ObservePermissions(false)
   @ApiOperation({ summary: 'Apaga uma leitura do contador' })
   async removeReading(
     @Req() req,

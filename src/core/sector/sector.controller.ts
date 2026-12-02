@@ -1,5 +1,4 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   PermissionsGuard,
   permissionDenied,
@@ -54,10 +53,6 @@ const SECTOR_MONEY_FIELDS = new Set(['hourCost', 'hourSale']);
 @ApiTags('Setores')
 @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller(RESOURCE)
 export class SectorController {
   constructor(
@@ -122,7 +117,6 @@ export class SectorController {
   // Rota nova: a permissão já recusa, fora do modo observar da classe
   @Post('production-setup')
   @HasPermission('edit', 'company_settings:sectors')
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('product_production_stages')
   @ApiOperation({ summary: 'Grava os setores de produção da empresa' })
@@ -134,7 +128,6 @@ export class SectorController {
   // ativado com a lista de produtos dele, e este aviso só marca como feita
   @Post('production-setup/done')
   @HasPermission('edit', 'company_settings:sectors')
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('product_production_stages')
   @ApiOperation({ summary: 'Marca a etapa dos setores de produção como feita' })
@@ -145,7 +138,6 @@ export class SectorController {
   // Rota nova: a permissão já recusa, fora do modo observar da classe
   @Post('order')
   @HasPermission('edit', 'company_settings:sectors')
-  @ObservePermissions(false)
   @UseGuards(FeatureGuard)
   @RequiresFeature('sectors_configuration')
   @ApiOperation({ summary: 'Grava a ordem dos setores' })
@@ -208,7 +200,6 @@ export class SectorController {
   // Rota nova: a permissão já recusa, fora do modo observar da classe
   @Post(':id/activate')
   @HasPermission('edit', 'company_settings:sectors')
-  @ObservePermissions(false)
   @TenantResource('companySector')
   @UseGuards(FeatureGuard)
   @RequiresFeature('sectors_configuration')
@@ -269,7 +260,6 @@ export class SectorController {
   @Delete(':id')
   @HasPermission('delete', 'company_settings:sectors')
   // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
   @TenantResource('companySector')
   @UseGuards(FeatureGuard)
   @RequiresFeature('sectors_configuration')

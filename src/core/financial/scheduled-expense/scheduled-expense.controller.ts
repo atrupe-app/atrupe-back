@@ -1,6 +1,5 @@
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import { ValuesOnly } from 'src/core/auth/abac/money-fields.decorator';
 import {
@@ -38,10 +37,6 @@ const GROUP = 'financial';
 @ApiTags('Despesas Fixas')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 // Tudo aqui é valor: sem values:values:view a rota é recusada (por
 // enquanto só observa, ver ValuesVisibilityInterceptor)
 @ValuesOnly()
@@ -323,8 +318,7 @@ export class ScheduledExpenseController {
 
   @Delete(':id')
   @HasPermission('delete', 'financial_settings:fixed_expenses')
-  // Sem uso no front e destrutiva: já recusa, sem passar pelo modo observar
-  @ObservePermissions(false)
+  // Sem uso no front e destrutiva
   @ApiOperation({ summary: 'Remove uma despesa fixa pelo ID' })
   @ApiParam({
     name: 'id',

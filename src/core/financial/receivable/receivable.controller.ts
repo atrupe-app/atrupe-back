@@ -1,4 +1,3 @@
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -174,7 +173,6 @@ export class ReceivableController {
     { action: 'view', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('receivable')
   @ApiOperation({ summary: 'Obtém uma conta a receber pelo ID' })
   @ApiParam({
@@ -270,7 +268,6 @@ export class ReceivableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('receivable')
   @ApiResponse({
     status: 200,
@@ -362,7 +359,6 @@ export class ReceivableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('receivable')
   @ApiOperation({
     summary: 'Desfaz o cancelamento de uma conta a receber',
@@ -557,7 +553,6 @@ export class ReceivableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   // Chave nova numa rota que estava livre: observar antes de recusar
-  @ObservePermissions()
   @TenantResource('receivable')
   @ApiOperation({ summary: 'Atualiza a observação de uma conta a receber' })
   @ApiParam({

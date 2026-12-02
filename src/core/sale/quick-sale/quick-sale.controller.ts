@@ -4,7 +4,6 @@ import { JwtAuthGuard } from '../../auth/guards/jwt.guard';
 import { PermissionsGuard } from '../../auth/abac/permissions.guard';
 import { HasPermission } from '../../auth/abac/has-permission.decorator';
 import { HasAnyPermission } from '../../auth/abac/has-any-permission.decorator';
-import { ObservePermissions } from '../../auth/abac/observe-permissions.decorator';
 import { FeatureGuard } from '../../plan/guards/feature.guard';
 import { RequiresFeature } from '../../plan/decorators/requires-feature.decorator';
 import { QuickSaleService } from './quick-sale.service';
@@ -15,8 +14,6 @@ import { QuickSaleSettingsDto } from './dto/quick-sale.dto';
 @UseGuards(JwtAuthGuard, FeatureGuard, PermissionsGuard)
 @RequiresFeature('quotation_quick_sale')
 @ApiBearerAuth()
-// Rotas novas: a permissão já recusa
-@ObservePermissions(false)
 @Controller('sale/quick-sale')
 export class QuickSaleController {
   constructor(private readonly quickSale: QuickSaleService) {}

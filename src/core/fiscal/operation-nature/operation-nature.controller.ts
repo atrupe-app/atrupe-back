@@ -1,6 +1,5 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
-import { ObservePermissions } from 'src/core/auth/abac/observe-permissions.decorator';
 import {
   Controller,
   Get,
@@ -30,10 +29,6 @@ import { TenantResource } from 'src/core/auth/guards/tenant-resource.decorator';
 @ApiTags('Fiscal - Naturezas de Operação')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, TenantGuard, PermissionsGuard)
-// Permissão no endpoint em modo observar (Fase 2): a recusa vai para o log
-// sem recusar, até a semana de log limpo; handler com
-// @ObservePermissions(false) já recusa.
-@ObservePermissions()
 @Controller('fiscal/naturezas') // Note: Path updated as per plan
 export class OperationNatureController {
   constructor(private readonly service: OperationNatureService) {}
