@@ -133,10 +133,12 @@ export class SalariesService {
           id: employee.id,
           name: employee.name,
           avatarUrl: employee.avatarUrl,
-          sectorId: employee.sector.id,
-          roleId: employee.role.id,
-          sectorName: employee.sector.name,
-          roleName: employee.role.name,
+          // Colaborador sem setor ou cargo também entra na lista: antes, um
+          // só deles derrubava a tela inteira com 400 (ensaio do beta, 02/12/2026)
+          sectorId: employee.sector?.id ?? null,
+          roleId: employee.role?.id ?? null,
+          sectorName: employee.sector?.name ?? null,
+          roleName: employee.role?.name ?? null,
           items: sortedItems,
         };
       });

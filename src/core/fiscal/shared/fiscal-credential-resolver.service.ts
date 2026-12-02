@@ -310,18 +310,26 @@ export class FiscalCredentialResolverService {
    * a config já foi buscada, evitando round-trips desnecessários.
    *
    * Precedência: activeEnvironment → environment legado → ambiente legado → HOMOLOGACAO
+   *
+   * Sem emissor configurado (config nula), vale o mesmo padrão: HOMOLOGACAO.
+   * A listagem de notas chega aqui com a empresa que ainda não configurou o
+   * fiscal, e antes dava 500 (ensaio do beta, 02/12/2026).
    */
   resolveEnvironmentFromConfig(
-    config: {
-      activeEnvironment?: string | null;
-      activeEnvironmentNfe?: string | null;
-      activeEnvironmentNfse?: string | null;
-      activeEnvironmentNfce?: string | null;
-      environment?: string | null;
-      ambiente?: number | null;
-    },
+    config:
+      | {
+          activeEnvironment?: string | null;
+          activeEnvironmentNfe?: string | null;
+          activeEnvironmentNfse?: string | null;
+          activeEnvironmentNfce?: string | null;
+          environment?: string | null;
+          ambiente?: number | null;
+        }
+      | null
+      | undefined,
     docType?: 'NFE' | 'NFSE' | 'NFCE',
   ): FiscalEnvironment {
+    if (!config) return FiscalEnvironment.HOMOLOGACAO;
     if (docType === 'NFE' && config.activeEnvironmentNfe)
       return config.activeEnvironmentNfe as FiscalEnvironment;
     if (docType === 'NFSE' && config.activeEnvironmentNfse)
