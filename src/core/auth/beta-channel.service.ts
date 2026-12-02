@@ -26,6 +26,15 @@ export interface BetaCompanyEntry {
   by: string | null;
 }
 
+export interface BetaCompanyStatus {
+  enabled: boolean;
+  since: string | null;
+  /** Esta API é a do beta. */
+  betaApi: boolean;
+  /** A versão beta está no ar (BETA_OPEN), e a chave pode ser ligada. */
+  betaOpen: boolean;
+}
+
 interface BetaSettingValue {
   companies: Record<string, BetaCompanyEntry>;
 }
@@ -55,6 +64,15 @@ export class BetaChannelService {
   }
 
   /**
+   * A versão beta está no ar? Até a API de sempre ter `BETA_OPEN=true`, não se
+   * põe empresa no beta: ela seria levada a um endereço que ainda não existe.
+   * Tirar, sempre se pode.
+   */
+  isBetaOpen(): boolean {
+    return this.isBetaApi() || process.env.BETA_OPEN === 'true';
+  }
+
+  /**
    * Recusa a empresa que não pertence a esta API. Sem empresa (administrador
    * do sistema, token sem empresa) não há o que conferir.
    */
@@ -79,6 +97,7 @@ export class BetaChannelService {
   /** As empresas no beta, com nome, para o Super Admin. */
   async list(): Promise<{
     betaApi: boolean;
+    betaOpen: boolean;
     companies: Array<BetaCompanyEntry & { companyId: string; name: string }>;
   }> {
     const value = await this.read();
@@ -93,6 +112,7 @@ export class BetaChannelService {
 
     return {
       betaApi: this.isBetaApi(),
+      betaOpen: this.isBetaOpen(),
       companies: ids
         .map((companyId) => ({
           companyId,
@@ -104,14 +124,13 @@ export class BetaChannelService {
   }
 
   /** Se a empresa está no beta, e desde quando. */
-  async status(
-    companyId: string,
-  ): Promise<{ enabled: boolean; since: string | null; betaApi: boolean }> {
+  async status(companyId: string): Promise<BetaCompanyStatus> {
     const entry = (await this.read()).companies[companyId];
     return {
       enabled: !!entry,
       since: entry?.since ?? null,
       betaApi: this.isBetaApi(),
+      betaOpen: this.isBetaOpen(),
     };
   }
 
@@ -120,12 +139,19 @@ export class BetaChannelService {
     companyId: string,
     enabled: boolean,
     byUserId: string | null,
-  ): Promise<{ enabled: boolean; since: string | null; betaApi: boolean }> {
+  ): Promise<BetaCompanyStatus> {
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
       select: { id: true },
     });
     if (!company) throw new NotFoundException('Empresa não encontrada.');
+    if (enabled && !this.isBetaOpen()) {
+      throw new ConflictException({
+        code: 'BETA_NOT_OPEN',
+        message:
+          'A versão beta ainda não está no ar. A empresa só pode passar para ela depois da abertura (BETA_OPEN).',
+      });
+    }
 
     const value = await this.read();
     if (enabled && !value.companies[companyId]) {

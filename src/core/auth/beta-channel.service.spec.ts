@@ -44,10 +44,15 @@ async function codeOf(promise: Promise<unknown>): Promise<string | null> {
 }
 
 describe('BetaChannelService', () => {
-  const original = process.env.BETA_CHANNEL;
+  const original = {
+    BETA_CHANNEL: process.env.BETA_CHANNEL,
+    BETA_OPEN: process.env.BETA_OPEN,
+  };
   afterEach(() => {
-    if (original === undefined) delete process.env.BETA_CHANNEL;
-    else process.env.BETA_CHANNEL = original;
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 
   describe('na API de sempre', () => {
@@ -126,7 +131,31 @@ describe('BetaChannelService', () => {
   });
 
   describe('setCompany', () => {
-    beforeEach(() => delete process.env.BETA_CHANNEL);
+    beforeEach(() => {
+      delete process.env.BETA_CHANNEL;
+      process.env.BETA_OPEN = 'true';
+    });
+
+    it('antes da abertura do beta, não põe empresa nele', async () => {
+      delete process.env.BETA_OPEN;
+      const { prisma } = prismaWith(beta([]));
+      const service = new BetaChannelService(prisma as any);
+
+      expect(await codeOf(service.setCompany('c-1', true, 'adm'))).toBe(
+        'BETA_NOT_OPEN',
+      );
+      expect(prisma.systemSetting.upsert).not.toHaveBeenCalled();
+    });
+
+    it('antes da abertura, tirar a empresa continua valendo', async () => {
+      delete process.env.BETA_OPEN;
+      const { prisma } = prismaWith(beta(['c-1']));
+      const service = new BetaChannelService(prisma as any);
+
+      expect((await service.setCompany('c-1', false, 'adm')).enabled).toBe(
+        false,
+      );
+    });
 
     it('põe a empresa no beta e a recusa vale na hora', async () => {
       const { prisma, state } = prismaWith(beta([]));
@@ -160,7 +189,12 @@ describe('BetaChannelService', () => {
 
       const status = await service.setCompany('c-1', false, 'adm');
 
-      expect(status).toEqual({ enabled: false, since: null, betaApi: false });
+      expect(status).toEqual({
+        enabled: false,
+        since: null,
+        betaApi: false,
+        betaOpen: true,
+      });
       expect(Object.keys((state.value as any).companies)).toEqual(['c-2']);
       expect(await codeOf(service.assertChannel('c-1'))).toBeNull();
     });
@@ -177,11 +211,14 @@ describe('BetaChannelService', () => {
   });
 
   it('lista as empresas do beta com o nome', async () => {
+    delete process.env.BETA_CHANNEL;
+    delete process.env.BETA_OPEN;
     const { prisma } = prismaWith(beta(['c-1']));
     const service = new BetaChannelService(prisma as any);
 
     expect(await service.list()).toEqual({
       betaApi: false,
+      betaOpen: false,
       companies: [
         {
           companyId: 'c-1',
