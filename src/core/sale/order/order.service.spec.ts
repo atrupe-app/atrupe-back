@@ -350,25 +350,61 @@ describe('OrderService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('recusa cancelar O.S. com parcela ja recebida', async () => {
-      // A O.S. cancela os titulos em cascata, entao e por aqui que o
-      // cancelamento sumia com dinheiro ja recebido - 8 dos 11 casos
-      // achados em producao tinham a O.S. cancelada.
+    it('cancela a O.S. com parcela recebida: a paga fica paga, a em aberto é cancelada (ALT-7)', async () => {
+      prisma.receivableInstallment.count.mockResolvedValue(2);
+      prisma.payableInstallment.count.mockResolvedValue(0);
+      prisma.receivable.findMany.mockResolvedValue([
+        {
+          id: 'recv-1',
+          installments: [
+            { status: 'PAID', paidAmount: 100000 },
+            { status: 'PENDING', paidAmount: 0 },
+          ],
+        },
+      ]);
+      prisma.payable.findMany.mockResolvedValue([]);
+      prisma.receivableInstallment.updateMany.mockResolvedValue({ count: 1 });
+      prisma.receivable.update.mockResolvedValue({});
+      prisma.deliverySchedule.updateMany.mockResolvedValue({ count: 1 });
+      prisma.order.update.mockResolvedValue({
+        id: mockOrderId,
+        status: OrderStatus.CANCELED,
+      });
+
+      const result = await service.cancelOrder(mockOrderId, {}, mockSellerId);
+
+      expect(prisma.receivableInstallment.updateMany).toHaveBeenCalledWith({
+        where: {
+          receivableId: 'recv-1',
+          status: { in: ['PENDING', 'OVERDUE'] },
+        },
+        data: { status: 'CANCELED' },
+      });
+      expect(prisma.receivable.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'recv-1' },
+          data: expect.objectContaining({ status: 'PAID' }),
+        }),
+      );
+      expect(result.canceledInstallments.receivables).toBe(1);
+      expect(result.keptInstallments.receivables).toBe(1);
+    });
+
+    it('recusa cancelar O.S. com parcela em aberto já paga em parte', async () => {
+      // Cancelar a parcela inteira apagaria do financeiro o que já entrou
       prisma.receivableInstallment.count.mockResolvedValue(1);
       prisma.payableInstallment.count.mockResolvedValue(0);
       prisma.receivable.findMany.mockResolvedValue([
         {
           id: 'recv-1',
-          installments: [{ status: 'PAID', paidAmount: 5600 }],
+          installments: [{ status: 'PENDING', paidAmount: 5600 }],
         },
       ]);
       prisma.payable.findMany.mockResolvedValue([]);
 
       await expect(
         service.cancelOrder(mockOrderId, {}, mockSellerId),
-      ).rejects.toThrow(
-        'Desfaça o pagamento no Fluxo financeiro antes de cancelar.',
-      );
+      ).rejects.toThrow('Receba o restante ou desfaça o pagamento');
 
       expect(prisma.order.update).not.toHaveBeenCalled();
     });

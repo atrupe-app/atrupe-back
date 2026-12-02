@@ -67,6 +67,9 @@ export interface OrderGroup {
  * parcela paga ou provisionada, o título fica (pago, ou provisionado); sem
  * nada recebido, cancelado.
  */
+// A parcela que o cancelamento da O.S. cancela
+const OPEN_STATUSES: string[] = ['PENDING', 'OVERDUE'];
+
 const settledStatus = (installments: { status: string }[]) => {
   const kept = installments.filter(
     (row) => row.status === 'PAID' || row.status === 'PROVISIONED',
@@ -760,21 +763,23 @@ export class OrderService {
           }),
         ]);
 
-        // A O.S. cancela os titulos dela em cascata, entao vale a mesma
-        // regra: receita recebida (ou despesa paga) nao se cancela sem
-        // antes desfazer o pagamento. Sem isso o cancelamento da O.S.
-        // virava a porta dos fundos para sumir com dinheiro do caixa.
-        const comPagamento = [
-          ...receivables.flatMap((r) => parcelasComPagamento(r.installments)),
-          ...payables.flatMap((p) => parcelasComPagamento(p.installments)),
-        ];
-        if (comPagamento.length > 0) {
-          const total = comPagamento.reduce(
-            (soma, parcela) => soma + (parcela.paidAmount ?? 0),
-            0,
-          );
+        // Cancelar a O.S. não cancela o que foi pago (ALT-7; GP-51, Maicol,
+        // 23/11/2026): a parcela paga fica paga, e só a que está em aberto,
+        // sem nada recebido, é cancelada. A parcela em aberto com parte já
+        // recebida não se divide: cancelá-la apagaria do financeiro o que
+        // entrou, então ela pede antes receber o resto ou desfazer o
+        // pagamento.
+        const parciais = [
+          ...receivables.flatMap((r) => r.installments),
+          ...payables.flatMap((p) => p.installments),
+        ].filter(
+          (parcela) =>
+            OPEN_STATUSES.includes(parcela.status) &&
+            parcelasComPagamento([parcela]).length > 0,
+        );
+        if (parciais.length > 0) {
           throw new BadRequestException(
-            `Não é possível cancelar a O.S.: há ${comPagamento.length} parcela(s) com pagamento registrado (R$ ${(total / 100).toFixed(2)}). Desfaça o pagamento no Fluxo financeiro antes de cancelar.`,
+            `Não é possível cancelar a O.S.: há ${parciais.length} parcela(s) em aberto com parte do valor já paga. Receba o restante ou desfaça o pagamento no Fluxo financeiro antes de cancelar.`,
           );
         }
 
