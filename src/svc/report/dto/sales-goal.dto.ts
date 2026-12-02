@@ -26,7 +26,7 @@ export class SalesGoalItemDto {
   @IsString()
   employeeId: string;
 
-  /** Reais por mês; nulo ou zero volta para a base pelo resultado */
+  /** Centavos por mês, como as vendas; nulo ou zero volta para a base pelo resultado */
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Meta inválida' })
   @Min(0, { message: 'A meta não pode ser negativa' })
