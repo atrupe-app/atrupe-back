@@ -2,15 +2,18 @@ process.env.JWT_SECRET = 'test-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { LocalStrategy } from './local.strategy';
 import { AuthService } from '../auth.service';
+import { BetaChannelService } from '../beta-channel.service';
 
 describe('LocalStrategy', () => {
   let strategy: LocalStrategy;
   let authService: jest.Mocked<Pick<AuthService, 'validateUser'>>;
+  let betaChannel: { assertChannel: jest.Mock };
 
   beforeEach(async () => {
+    betaChannel = { assertChannel: jest.fn().mockResolvedValue(undefined) };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LocalStrategy,
@@ -18,11 +21,48 @@ describe('LocalStrategy', () => {
           provide: AuthService,
           useValue: { validateUser: jest.fn() },
         },
+        { provide: BetaChannelService, useValue: betaChannel },
       ],
     }).compile();
 
     strategy = module.get<LocalStrategy>(LocalStrategy);
     authService = module.get(AuthService);
+  });
+
+  it('confere a versão pela primeira empresa do usuário', async () => {
+    const user = {
+      id: 'u-1',
+      email: 'user@test.com',
+      employee: [{ company: { id: 'c-1' } }],
+    };
+    (authService.validateUser as jest.Mock).mockResolvedValue(user);
+
+    await strategy.validate('user@test.com', 'senha123');
+
+    expect(betaChannel.assertChannel).toHaveBeenCalledWith('c-1');
+  });
+
+  it('recusa a entrada na versão errada', async () => {
+    (authService.validateUser as jest.Mock).mockResolvedValue({
+      id: 'u-1',
+      employee: [{ company: { id: 'c-1' } }],
+    });
+    betaChannel.assertChannel.mockRejectedValue(
+      new ConflictException({ code: 'WRONG_CHANNEL_BETA' }),
+    );
+
+    await expect(strategy.validate('user@test.com', 'senha')).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('com a senha errada não diz nada sobre a versão', async () => {
+    (authService.validateUser as jest.Mock).mockResolvedValue(null);
+
+    await expect(strategy.validate('user@test.com', 'x')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(betaChannel.assertChannel).not.toHaveBeenCalled();
   });
 
   it('deve estar definido', () => {

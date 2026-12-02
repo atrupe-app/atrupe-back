@@ -2115,6 +2115,10 @@ enum BiilingKind {
   ON_DELIVERY
   ON_CHECKOUT
   NO_INVOICE
+  ON_SALE
+  /// Só na série (LITE, 01/12/2026): o vendedor define na venda se fatura no
+  /// pedido ou na entrega. O orçamento guarda a escolha, nunca este valor
+  SELLER_CHOICE
 }
 
 enum SendToProductionKind {
@@ -2128,6 +2132,8 @@ enum ProductionStatusKind {
 
 enum QuotationStatus {
   APPROVED
+  /// Aprovada à espera do pagamento antecipado (PA-4): não é O.S. ainda
+  PENDING_PAYMENT
   OPEN
   CLOSED
   CANCELED
@@ -2256,6 +2262,9 @@ enum UnitKind {
   DURATION
   UNITY
   AREA
+  /// A folha (Papéis no LITE, 13/10/2026): A4, A3, SRA3, A3+ e
+  /// personalizada; vendida por folha, como a unidade
+  SHEET
 }
 
 enum FinancialType {
@@ -2264,6 +2273,7 @@ enum FinancialType {
   COMMISSION // Comissão da venda (payable)
   DELIVERY // Entrega da venda (payable)
   ADVANCE // Adiantamento de salário (payable)
+  OUTSOURCED // Terceirizado avulso da venda (payable, T-3)
 }
 
 enum ExpenseSource {
