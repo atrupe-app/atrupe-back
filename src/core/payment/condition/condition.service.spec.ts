@@ -100,4 +100,26 @@ describe('ConditionService: isolamento por empresa', () => {
       where: { paymentConditionId: 'pc-1' },
     });
   });
+
+  it('reactivate reativa a condição da empresa', async () => {
+    prisma.paymentCondition.findFirst.mockResolvedValue({ id: 'pc-1' });
+    prisma.paymentCondition.update.mockResolvedValue({
+      id: 'pc-1',
+      isActive: true,
+    });
+    await service.reactivate('pc-1', 'c-1');
+    expect(prisma.paymentCondition.update).toHaveBeenCalledWith({
+      where: { id: 'pc-1' },
+      data: { isActive: true },
+      select: { id: true, isActive: true },
+    });
+  });
+
+  it('reactivate não mexe na condição de outra empresa', async () => {
+    prisma.paymentCondition.findFirst.mockResolvedValue(null);
+    await expect(service.reactivate('pc-9', 'c-1')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(prisma.paymentCondition.update).not.toHaveBeenCalled();
+  });
 });

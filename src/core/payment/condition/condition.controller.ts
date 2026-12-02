@@ -225,6 +225,18 @@ export class ConditionController {
     );
   }
 
+  @Patch(':id/reactivate')
+  @HasPermission('edit', PERMISSION)
+  @ApiOperation({ summary: 'Reativa uma condição de pagamento inativada' })
+  @ApiParam({
+    name: 'id',
+    required: true,
+    description: 'ID da condição de pagamento',
+  })
+  reactivate(@Req() req, @Param('id') id: string) {
+    return this.conditionService.reactivate(id, req.user.companyId);
+  }
+
   @Delete(':id')
   // A tela mostra "Desativar" para quem edita; delete também vale
   @HasAnyPermission(

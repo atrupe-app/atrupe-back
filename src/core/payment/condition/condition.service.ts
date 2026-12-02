@@ -380,6 +380,21 @@ export class ConditionService {
     }
   }
 
+  /**
+   * Reativa a condição inativada (relatório do START, 02/12/2026), no lugar
+   * de cadastrar outra igual. As contas bancárias que recebiam por ela
+   * perderam o vínculo ao inativar: a pessoa liga de novo em Contas
+   * bancárias, para a condição voltar a aparecer na venda.
+   */
+  async reactivate(id: string, companyId: string) {
+    await this.assertOfCompany(id, companyId);
+    return this.prisma.paymentCondition.update({
+      where: { id },
+      data: { isActive: true },
+      select: { id: true, isActive: true },
+    });
+  }
+
   async remove(id: string, companyId: string) {
     await this.assertOfCompany(id, companyId);
 
