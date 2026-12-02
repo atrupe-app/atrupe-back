@@ -5,6 +5,9 @@ on:
     branches:
       - dev
       - main
+      # A versão beta (plano de 02/12/2026): o dev num SHA fixo, sobre o banco
+      # da produção. O push desta branch publica a API do beta.
+      - beta
 
 env:
   REGISTRY: ghcr.io
@@ -471,4 +474,217 @@ jobs:
           $exitCode = $LASTEXITCODE
           if ($exitCode -eq 0) { $status = "✅ SUCESSO" } else { $status = "❌ FALHA" }
           if ($env:NOTIFICATION_WEBHOOK) { Invoke-RestMethod -Uri $env:NOTIFICATION_WEBHOOK -Method Post -Body (@{content="Pipeline Produção (Atrupe): $status"} | ConvertTo-Json) -ContentType "application/json" }
+          if ($exitCode -ne 0) { exit $exitCode }
+
+  # ===========================================================================
+  # VERSÃO BETA (plano de 02/12/2026: docs/planos/publicacao-start/
+  # plano-beta-start-2026-12-02.md). O dev num SHA fixo, para as empresas
+  # escolhidas no Super Admin, SOBRE O BANCO DA PRODUÇÃO, com a versão de hoje
+  # no ar. Toda migração que o beta aplica roda na produção.
+  # ===========================================================================
+
+  # A regra da seção 2.4: as migrações que o main não tem precisam continuar
+  # legíveis e graváveis pelo main (scripts/check-beta-compat.mjs). Na branch
+  # beta, barra o build da imagem. No dev, só avisa: é o alerta de que a
+  # próxima atualização do beta pede uma ponte antes.
+  beta-compat:
+    if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/dev'
+    continue-on-error: ${{ github.ref != 'refs/heads/beta' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buscar o main
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - name: Migrações compatíveis com o main
+        run: node scripts/check-beta-compat.mjs origin/main
+      # Sem a ponte (o canal do beta) no código, o BETA_CHANNEL=true do
+      # .env.beta não faz nada e a API do beta aceitaria qualquer empresa.
+      - name: O código tem o canal do beta
+        run: |
+          if [ ! -f src/core/auth/beta-channel.service.ts ]; then
+            echo "::error title=Beta sem a ponte::src/core/auth/beta-channel.service.ts não existe: a ponte (main) ainda não entrou nesta branch. Faça a junção main → dev antes de avançar o beta."
+            exit 1
+          fi
+
+  build-image-beta:
+    needs: [build-and-test, migrate-diff, beta-compat]
+    if: github.ref == 'refs/heads/beta'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set lower case owner and repo names
+        run: |
+          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+        env:
+          IMAGE_NAME: '${{ github.repository }}'
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # :beta é o que a pilha usa; beta-<sha> fica para voltar a uma versão
+      # anterior do beta pela etiqueta.
+      - name: Build and push Docker image (beta)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-beta:
+    needs: build-image-beta
+    if: github.ref == 'refs/heads/beta'
+    runs-on: ubuntu-latest
+    # Ambiente próprio: um aprovador nele segura a publicação (só o dono do
+    # repositório configura).
+    environment: beta
+    concurrency:
+      group: vps-deploy-beta
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Set lower case owner and repo names
+        run: |
+          echo "GHCR_IMAGE=ghcr.io/${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+        env:
+          IMAGE_NAME: '${{ github.repository }}'
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script_stop: true
+          # A espera pela trava (até 15 min), o backup da produção e o deploy.
+          command_timeout: 60m
+          envs: GHCR_PAT,GHCR_USER,GHCR_IMAGE
+          script: |
+            set -Eeuo pipefail
+
+            # === UM DEPLOY POR VEZ NA VPS (a mesma trava do homolog e da produção) ===
+            exec 9>/home/ubuntu/atrupe-back.deploy.lock
+            flock -n 9 || echo "Outro deploy está usando a pasta da VPS: esperando a vez (até 15 min)."
+            flock -w 900 9 || { echo "A pasta da VPS continuou ocupada por 15 min: deploy interrompido."; exit 1; }
+
+            wait_for_service() {
+              SERVICE_NAME="$1"
+              TIMEOUT_SECONDS="${2:-240}"
+              END_TIME=$((SECONDS + TIMEOUT_SECONDS))
+
+              while [ "$SECONDS" -lt "$END_TIME" ]; do
+                UPDATE_STATE=$(docker service inspect "$SERVICE_NAME" --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{else}}completed{{end}}')
+                REPLICAS=$(docker service ls --filter "name=$SERVICE_NAME" --format '{{.Replicas}}' | head -1)
+                RUNNING_REPLICAS="${REPLICAS%/*}"
+                DESIRED_REPLICAS="${REPLICAS#*/}"
+
+                if [ "$UPDATE_STATE" = "completed" ] && [ "$RUNNING_REPLICAS" = "$DESIRED_REPLICAS" ] && [ "$DESIRED_REPLICAS" != "0" ]; then
+                  echo "Service $SERVICE_NAME updated successfully ($REPLICAS)."
+                  return 0
+                fi
+
+                if echo "$UPDATE_STATE" | grep -Eq 'rollback|paused'; then
+                  echo "Service $SERVICE_NAME update failed with state: $UPDATE_STATE"
+                  docker service ps "$SERVICE_NAME" --no-trunc
+                  return 1
+                fi
+
+                sleep 5
+              done
+
+              echo "Timed out waiting for $SERVICE_NAME to converge."
+              docker service ps "$SERVICE_NAME" --no-trunc
+              return 1
+            }
+
+            free_disk_if_needed() {
+              AVAILABLE_KB=$(df -Pk / | awk 'NR == 2 { print $4 }')
+              MIN_AVAILABLE_KB=5242880
+
+              if [ "$AVAILABLE_KB" -lt "$MIN_AVAILABLE_KB" ]; then
+                echo "Less than 5 GB free on /. Pruning Docker build cache before pulling the image."
+                docker builder prune -af || true
+              fi
+            }
+
+            cd /home/ubuntu/atrupe-back || exit 1
+            git fetch origin
+            git checkout beta
+            git pull --ff-only
+
+            # === O .env.beta TEM AS TRAVAS DO BETA ===
+            # Sem BETA_CHANNEL=true, a API do beta recusaria justamente as
+            # empresas do beta. Sem SCHEDULED_JOBS_ENABLED=false, as rotinas
+            # agendadas rodariam em dobro no banco da produção.
+            # (Sem heredoc aqui: o script_stop da action confere cada linha.)
+            ENV_FILE=/home/ubuntu/atrupe-back/.env.beta
+            DB_NAME=$(python3 scripts/beta-env-check.py "$ENV_FILE") || { echo "❌ .env.beta recusado (motivo acima): deploy interrompido."; exit 1; }
+
+            # === BACKUP DA PRODUÇÃO ANTES DO DEPLOY (falhou, para) ===
+            # O beta aplica as migrações dele no banco da produção ao subir.
+            # Pasta própria: a db-backups/prod guarda só os 5 últimos do main.
+            BACKUP_DIR=/home/ubuntu/db-backups/beta
+            mkdir -p "$BACKUP_DIR"
+            BACKUP_FILE="$BACKUP_DIR/prod-antes-do-beta-$(date +%Y%m%d-%H%M%S).dump"
+            POSTGRES_CONTAINER=$(docker ps --filter name=postgres --format '{{.Names}}' | grep -v dev | head -1 || true)
+            [ -n "$POSTGRES_CONTAINER" ] || { echo "❌ Container postgres (prod) não encontrado: deploy interrompido."; exit 1; }
+            DB_USER=$(docker exec "$POSTGRES_CONTAINER" env | grep POSTGRES_USER | cut -d= -f2 | tr -d '[:space:]' || true)
+            if ! docker exec "$POSTGRES_CONTAINER" pg_dump -U "${DB_USER:-postgres}" -Fc "$DB_NAME" > "$BACKUP_FILE" || [ ! -s "$BACKUP_FILE" ]; then
+              rm -f "$BACKUP_FILE"
+              echo "❌ Backup do banco $DB_NAME falhou: deploy interrompido."
+              exit 1
+            fi
+            echo "✅ Backup salvo: $BACKUP_FILE ($(du -h "$BACKUP_FILE" | cut -f1))"
+            ls -t "$BACKUP_DIR"/prod-antes-do-beta-*.dump 2>/dev/null | tail -n +4 | xargs rm -f 2>/dev/null || true
+
+            # === DEPLOY VIA DOCKER STACK ===
+            echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            free_disk_if_needed
+            docker pull "$GHCR_IMAGE":beta
+            export GHCR_IMAGE="$GHCR_IMAGE"
+            python3 scripts/prepare-stack.py docker-stack.beta.yml "$ENV_FILE" | docker stack deploy -c - atrupe-beta --with-registry-auth
+            wait_for_service atrupe-beta_atrupe 420
+            docker image prune -f
+        env:
+          GHCR_PAT: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
+
+  smoke-test-beta:
+    needs: deploy-beta
+    if: github.ref == 'refs/heads/beta'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke Test (Beta)
+        shell: pwsh
+        env:
+          NOTIFICATION_WEBHOOK: ${{ secrets.NOTIFICATION_WEBHOOK }}
+          API_URL: https://api-beta.atrupe.com.br
+        run: |
+          Start-Sleep -Seconds 30
+          pwsh ./smoke-test-homolog.ps1
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -eq 0) { $status = "✅ SUCESSO" } else { $status = "❌ FALHA" }
+          if ($env:NOTIFICATION_WEBHOOK) { Invoke-RestMethod -Uri $env:NOTIFICATION_WEBHOOK -Method Post -Body (@{content="Pipeline Beta (Atrupe): $status"} | ConvertTo-Json) -ContentType "application/json" }
           if ($exitCode -ne 0) { exit $exitCode }
