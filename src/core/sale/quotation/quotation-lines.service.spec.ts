@@ -209,8 +209,7 @@ describe('QuotationLinesService', () => {
       ),
     ).rejects.toThrow('Só dá para mexer no item com o orçamento em digitação');
 
-    // O.S. aprovada numa conta com estoque: a composição fica como foi vendida
-    plan.hasFeature.mockResolvedValueOnce(true);
+    // A O.S. aprovada não se altera, com ou sem estoque (GP-51, 23/11/2026)
     prisma.quotationProduct.findFirst.mockResolvedValueOnce(
       itemRow('APPROVED'),
     );
@@ -222,7 +221,6 @@ describe('QuotationLinesService', () => {
         true,
       ),
     ).rejects.toThrow(APPROVED_WITH_STOCK);
-    expect(plan.hasFeature).toHaveBeenCalledWith('c-1', 'stock_control');
 
     prisma.quotationItemLine.findFirst.mockResolvedValue(null);
     await expect(

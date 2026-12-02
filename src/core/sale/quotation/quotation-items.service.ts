@@ -17,6 +17,7 @@ import { AddItemDto } from './dto/create-quotation.dto';
 import { UpdateItemDto } from './dto/update-quotation.dto';
 import { calculateFinalValue, DEFAULT_IMAGE_SIZE } from './quotation.utils';
 import {
+  APPROVED_WITH_STOCK,
   copyItemLines,
   QuotationLinesService,
 } from './quotation-lines.service';
@@ -79,6 +80,21 @@ export function compositionMeasure(
 }
 
 // O item sem produto (material, montado na hora; Fase 4.4 e 4.5)
+/** O que não muda no item da O.S. aprovada (GP-51, 23/11/2026). */
+const APPROVED_LOCKED_FIELDS = [
+  'quantity',
+  'totalValue',
+  'finalValue',
+  'discount',
+  'discountType',
+  'addition',
+  'items',
+  'variationId',
+  'composition',
+  'rentalStart',
+  'printSpec',
+] as const;
+
 export const MATERIAL_ITEM_NOT_OPEN =
   'Só dá para mexer no item com o orçamento em digitação';
 export const ITEM_WITHOUT_PRODUCT =
@@ -570,6 +586,19 @@ export class QuotationItemsService {
         (data.items ?? []).some((item) => item.id && !ownItemIds.has(item.id))
       ) {
         throw new NotFoundException('Item não encontrado no produto.');
+      }
+
+      // A O.S. aprovada não se altera (GP-51, 23/11/2026): quantidade,
+      // medida, valor e composição ficam como foram vendidos, senão a O.S. e
+      // o Fluxo financeiro mostram valores diferentes para a mesma venda.
+      // Observação, imagem e descrição continuam livres
+      if (
+        product.quotation.status === 'APPROVED' &&
+        APPROVED_LOCKED_FIELDS.some(
+          (field) => (data as Record<string, unknown>)[field] !== undefined,
+        )
+      ) {
+        throw new BadRequestException(APPROVED_WITH_STOCK);
       }
 
       // O item sem produto do cadastro (material de venda direta, montado

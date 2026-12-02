@@ -329,8 +329,8 @@ describe('QuotationItemsService', () => {
       expect(result).toMatchObject({ linesRecalculated: 2 });
     });
 
-    it('venda aprovada com estoque: a edição não refaz o retrato nem as linhas (ORC-10)', async () => {
-      prisma.quotationProduct.findUnique.mockResolvedValue({
+    it('O.S. aprovada: recusa mudar quantidade, valor ou composição (GP-51)', async () => {
+      const approved = {
         ...mockQuotationProduct,
         quotation: { ...mockQuotation, status: 'APPROVED' },
         addition: 0,
@@ -339,36 +339,36 @@ describe('QuotationItemsService', () => {
         snapshot: { quotationProductId: mockQuotationProductId },
         variationId: null,
         product: { ...mockProduct },
-      });
-      prisma.quotationProduct.update.mockResolvedValue(mockQuotationProduct);
-      prisma.quotationProductItem.findMany.mockResolvedValue([]);
+      };
+      prisma.quotationProduct.findUnique.mockResolvedValue(approved);
 
-      await service.updateProductInQuotation(mockQuotationProductId, {
-        quantity: 3,
-        composition: { choices: [] },
-        variationId: 'v-1',
-      } as any);
-
+      for (const change of [
+        { quantity: 3 },
+        { finalValue: 1000 },
+        { discount: 10 },
+        { composition: { choices: [] } },
+        { items: [{ width: 2 }] },
+      ]) {
+        await expect(
+          service.updateProductInQuotation(
+            mockQuotationProductId,
+            change as any,
+          ),
+        ).rejects.toThrow('A O.S. aprovada não se altera');
+      }
+      expect(prisma.quotationProduct.update).not.toHaveBeenCalled();
       expect(productSale.itemComposition).not.toHaveBeenCalled();
       expect(lines.recalculate).not.toHaveBeenCalled();
-      expect(prisma.productVariation.findMany).not.toHaveBeenCalled();
-      expect(
-        prisma.quotationProduct.update.mock.calls[0][0].data,
-      ).not.toHaveProperty('variationId');
-      expect(lines.approvedEditable).toHaveBeenCalledWith(
-        mockQuotation.companyId,
-      );
     });
 
-    it('venda aprovada sem estoque: muda a composição e refaz o retrato (PO, 14/10)', async () => {
-      lines.approvedEditable.mockResolvedValue(true);
+    it('O.S. aprovada: observação e imagem continuam livres', async () => {
       prisma.quotationProduct.findUnique.mockResolvedValue({
         ...mockQuotationProduct,
         quotation: { ...mockQuotation, status: 'APPROVED' },
         addition: 0,
         linesTotal: 0,
-        composition: { choices: [] },
-        snapshot: { quotationProductId: mockQuotationProductId },
+        composition: null,
+        snapshot: null,
         variationId: null,
         product: { ...mockProduct },
       });
@@ -376,15 +376,16 @@ describe('QuotationItemsService', () => {
       prisma.quotationProductItem.findMany.mockResolvedValue([]);
 
       await service.updateProductInQuotation(mockQuotationProductId, {
-        quantity: 3,
-        composition: { choices: [] },
+        notes: 'Entregar pela manhã',
+        imageUrl: 'https://exemplo/arte.png',
       } as any);
 
-      expect(productSale.itemComposition).toHaveBeenCalled();
-      expect(lines.recalculate).toHaveBeenCalledWith(mockQuotationProductId);
       expect(
         prisma.quotationProduct.update.mock.calls[0][0].data,
-      ).toHaveProperty('snapshot');
+      ).toMatchObject({
+        notes: 'Entregar pela manhã',
+        imageUrl: 'https://exemplo/arte.png',
+      });
     });
   });
 

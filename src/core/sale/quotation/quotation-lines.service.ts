@@ -28,7 +28,7 @@ export const LINE_NOT_FOUND = 'Linha não encontrada';
 const ITEM_NOT_FOUND = 'Item não encontrado';
 const NOT_OPEN = 'Só dá para mexer no item com o orçamento em digitação';
 export const APPROVED_WITH_STOCK =
-  'Com o estoque ligado, a composição do item da O.S. aprovada fica como foi vendida';
+  'A O.S. aprovada não se altera. Para mudar, use "Refazer a O.S."';
 const MEASURE_REQUIRED = 'Informe a medida da linha';
 
 // Dinheiro das respostas das linhas: sem `values:values:view`, não sai
@@ -136,13 +136,16 @@ export class QuotationLinesService {
   }
 
   /**
-   * A O.S. aprovada muda a composição do item (opções, variação e linhas) e
-   * refaz o retrato quando a conta não tem estoque: com ele, o material já
-   * pode ter sido baixado, e a venda fica como foi feita (decisão do PO,
-   * 14/10/2026).
+   * A O.S. aprovada não se altera (GP-51, Maicol, 23/11/2026): para mudar,
+   * "Refazer a O.S." cancela a atual e cria a nova. Antes, a conta sem
+   * estoque mudava a composição, a medida e o valor do item depois de
+   * aprovado (PO, 14/10/2026), e o Fluxo financeiro ficava com o valor
+   * antigo (relatório do START, 02/12/2026). Fica o ponto único, para quem
+   * pergunta.
    */
-  async approvedEditable(companyId: string): Promise<boolean> {
-    return !(await this.planControl.hasFeature(companyId, 'stock_control'));
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async approvedEditable(_companyId: string): Promise<boolean> {
+    return false;
   }
 
   /* ---------------------------------------------------------------- rotas */
