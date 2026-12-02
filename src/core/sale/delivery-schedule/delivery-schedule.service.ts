@@ -427,9 +427,13 @@ export class DeliveryScheduleService {
             data: { status: status },
           });
 
+          // A data da entrega, como na versão beta: o painel novo conta por
+          // ela as entregues do mês. Sem isso, o que se entrega aqui até a
+          // virada ficaria sem data no banco que as duas versões dividem
+          // (02/12/2026)
           await prisma.order.update({
             where: { id: deliverySchedule.order.id },
-            data: { status: 'FINISHED' },
+            data: { status: 'FINISHED', deliveredAt: new Date() },
           });
         } catch (error) {
           throw new InternalServerErrorException(

@@ -195,6 +195,69 @@ describe('QuotationWorkflowService', () => {
       });
     });
 
+    // A O.S. que nasce entregue leva a data da entrega, que o painel da
+    // versão beta conta (02/12/2026)
+    async function approveWithProductionStatus(productionStatus: string) {
+      let orderData: Record<string, unknown> | undefined;
+      prisma.$transaction.mockImplementation(async (callback) =>
+        callback({
+          quotation: {
+            update: jest.fn().mockResolvedValue({
+              ...mockQuotation,
+              status: QuotationStatus.APPROVED,
+              approvedAt: new Date(),
+              deliveryInfo: { id: 'delivery-info-id', daysAfterApproval: 7 },
+              quotationPayment: { billing: 'ON_DELIVERY' },
+              client: { status: 'ACTIVE' },
+              series: { productionStatus },
+            }),
+          },
+          user: { findUnique: jest.fn().mockResolvedValue(null) },
+          sellerProfile: { findFirst: jest.fn().mockResolvedValue(null) },
+          order: {
+            findUnique: jest.fn().mockResolvedValue(null),
+            create: jest.fn().mockImplementation(({ data }) => {
+              orderData = data;
+              return Promise.resolve(mockOrder);
+            }),
+          },
+          deliveryInfo: { update: jest.fn() },
+          deliverySchedule: { create: jest.fn() },
+          receivable: { findMany: jest.fn().mockResolvedValue([]) },
+          payable: { findMany: jest.fn().mockResolvedValue([]) },
+        }),
+      );
+      prisma.quotation.findUnique.mockResolvedValueOnce({
+        id: mockQuotationId,
+        companyId: mockCompanyId,
+      });
+      prisma.quotation.findUnique.mockResolvedValue({
+        ...mockQuotation,
+        quotationProduct: [],
+        deliveryInfo: null,
+      });
+      prisma.product.findMany.mockResolvedValue([]);
+
+      await service.approve(mockQuotationId, mockUserId);
+      return orderData;
+    }
+
+    it('a O.S. da série de produção concluída nasce entregue, com a data', async () => {
+      const data = await approveWithProductionStatus('PRODUCTION_COMPLETED');
+
+      expect(data).toMatchObject({
+        status: 'FINISHED',
+        deliveredAt: expect.any(Date),
+      });
+    });
+
+    it('a O.S. que vai para a produção nasce sem a data da entrega', async () => {
+      const data = await approveWithProductionStatus('IN_PRODUCTION');
+
+      expect(data).toMatchObject({ status: 'IN_PRODUCTION' });
+      expect(data).not.toHaveProperty('deliveredAt');
+    });
+
     it('should throw NotFoundException if quotation not found', async () => {
       prisma.quotation.findUnique.mockResolvedValue(null);
 

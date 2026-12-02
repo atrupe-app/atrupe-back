@@ -200,6 +200,12 @@ export class QuotationWorkflowService {
         data: {
           quotationId: quotation.id,
           status: orderStatus,
+          // A série de produção concluída entrega na venda. A data vai junto,
+          // como na versão beta, cujo painel conta as entregues por ela
+          // (02/12/2026)
+          ...(orderStatus === OrderStatus.FINISHED
+            ? { deliveredAt: new Date() }
+            : {}),
         },
       });
     }
