@@ -60,7 +60,8 @@ export class SaleSeriesService {
 
   /**
    * Faturar na entrega e "o vendedor define na venda" são do LITE (Maicol,
-   * 01/12/2026): a série só aceita essas opções com o recurso do plano.
+   * 01/12/2026), e "Cobrar na venda" também (02/12/2026): a série só aceita
+   * essas opções com o recurso do plano.
    */
   private async assertBillingAllowed(
     companyId: string,

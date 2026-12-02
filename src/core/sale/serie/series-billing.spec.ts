@@ -5,14 +5,20 @@ import {
 } from './series-billing';
 
 describe('faturamento pela série e pelo plano (Maicol, 01/12/2026)', () => {
-  it('no pedido e sem lançamento são de todo plano; na entrega e a escolha do vendedor, do LITE', () => {
+  it('no pedido e sem lançamento são de todo plano; na entrega, a escolha do vendedor e a cobrança na venda, do LITE', () => {
     expect(billingNeedsPlan('ON_ORDER')).toBe(false);
     expect(billingNeedsPlan('NO_INVOICE')).toBe(false);
     expect(billingNeedsPlan('ON_DELIVERY')).toBe(true);
     expect(billingNeedsPlan('SELLER_CHOICE')).toBe(true);
-    // A frente de caixa e a cobrança na venda têm a trava própria
+    // Decisão 4 da atualização do Start (02/12/2026)
+    expect(billingNeedsPlan('ON_SALE')).toBe(true);
+    // A frente de caixa tem a trava própria (pdv_screen, na aprovação)
     expect(billingNeedsPlan('ON_CHECKOUT')).toBe(false);
-    expect(billingNeedsPlan('ON_SALE')).toBe(false);
+  });
+
+  it('START: a série que cobra na venda gera orçamento que fatura no pedido; LITE: cobra na venda', () => {
+    expect(quotationBillingOf('ON_SALE', false)).toBe('ON_ORDER');
+    expect(quotationBillingOf('ON_SALE', true)).toBe('ON_SALE');
   });
 
   it('START: a série que fatura na entrega gera orçamento que fatura no pedido', () => {

@@ -8,6 +8,10 @@ import { BiilingKind } from '@prisma/client';
  * - LITE em diante (recurso `can_bill_on_delivery_and_checkout`): a série
  *   pode faturar no pedido, na entrega, ou deixar o vendedor definir na
  *   venda (`SELLER_CHOICE`).
+ * - "Cobrar na venda" (`ON_SALE`) também pede o recurso (decisão 4 da
+ *   atualização do Start, 02/12/2026). A tela da série já escondia a opção
+ *   no START pela mesma chave, mas o servidor aceitava a série. Por ser
+ *   chave de plano, o Super Admin pode ligá-la no Start sem código.
  *
  * O orçamento nunca guarda `SELLER_CHOICE`: guarda a escolha do vendedor,
  * que nasce "no pedido".
@@ -18,6 +22,7 @@ export const BILLING_FEATURE = 'can_bill_on_delivery_and_checkout';
 export const PLAN_BILLING_KINDS: readonly BiilingKind[] = [
   'ON_DELIVERY',
   'SELLER_CHOICE',
+  'ON_SALE',
 ];
 
 /** O que o vendedor pode escolher na série "O vendedor define na venda". */

@@ -313,7 +313,7 @@ export const BASE_FEATURES = [
     key: 'can_bill_on_delivery_and_checkout',
     name: 'Faturar na entrega e na frente de caixa',
     description:
-      'Opções de faturamento "na entrega", "o vendedor define na venda" e "na frente de caixa" nas séries.',
+      'Opções de faturamento "na entrega", "o vendedor define na venda", "cobrar na venda" e "na frente de caixa" nas séries.',
     category: 'quotations',
     price: 0,
     isActive: true,

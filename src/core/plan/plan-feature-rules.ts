@@ -260,7 +260,7 @@ export const FEATURE_ENFORCEMENT: Record<
   can_bill_on_delivery_and_checkout: {
     level: 'api',
     detail:
-      'Faturar na entrega e "o vendedor define na venda" nas séries (Lite em diante, 01/12/2026; de 14/10 a 01/12 foi do Start). Sem ela, a série não aceita essas opções e o orçamento nasce "Faturar no pedido" (series-billing.ts). Faturar na frente de caixa continua pedindo a frente de caixa.',
+      'Faturar na entrega, "o vendedor define na venda" e "Cobrar na venda" nas séries (Lite em diante, 01/12/2026; de 14/10 a 01/12 o faturar na entrega foi do Start; o "Cobrar na venda" desde 02/12). Sem ela, a série não aceita essas opções e o orçamento nasce "Faturar no pedido" (series-billing.ts). Faturar na frente de caixa continua pedindo a frente de caixa.',
   },
   cost_base: {
     level: 'api',
