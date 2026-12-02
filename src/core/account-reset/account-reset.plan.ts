@@ -709,6 +709,10 @@ export const KEPT_MODELS = [
   'AcademyProgress',
   'UserActivity',
   'UserActivityEvent',
+  // O bloqueio por acesso de robô ou IA (SEG-4) e os sinais que o motivaram:
+  // zerar os dados não desbloqueia nem apaga a prova; só o Super Admin libera
+  'AccessBlock',
+  'AccessSignal',
   'AiConversation',
   'AiUsage',
   'AiAction',
