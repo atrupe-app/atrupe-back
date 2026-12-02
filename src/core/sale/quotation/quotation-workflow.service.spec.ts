@@ -339,6 +339,8 @@ describe('QuotationWorkflowService', () => {
     let pending: string[];
     let claimCount: number;
     let txQuotation: Record<string, unknown>;
+    // O que a O.S. recebeu ao nascer
+    let orderData: Record<string, unknown> | undefined;
     let logError: jest.SpyInstance;
 
     const currentQuotation = (overrides: Record<string, unknown> = {}) => ({
@@ -361,6 +363,7 @@ describe('QuotationWorkflowService', () => {
     beforeEach(() => {
       committed = [];
       claimCount = 1;
+      orderData = undefined;
       txQuotation = approvedQuotation();
       logError = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
@@ -391,8 +394,9 @@ describe('QuotationWorkflowService', () => {
           },
           order: {
             findUnique: jest.fn().mockResolvedValue(null),
-            create: jest.fn(async () => {
+            create: jest.fn(async ({ data }) => {
               pending.push('order');
+              orderData = data;
               return mockOrder;
             }),
           },
@@ -415,6 +419,27 @@ describe('QuotationWorkflowService', () => {
 
     afterEach(() => {
       logError.mockRestore();
+    });
+
+    // O painel conta as entregues do mês pela data da entrega (02/12/2026)
+    it('a O.S. da série de produção concluída nasce entregue, com a data', async () => {
+      txQuotation = approvedQuotation({
+        series: { productionStatus: 'PRODUCTION_COMPLETED' },
+      });
+
+      await service.approve(mockQuotationId, mockUserId);
+
+      expect(orderData).toMatchObject({
+        status: 'FINISHED',
+        deliveredAt: expect.any(Date),
+      });
+    });
+
+    it('a O.S. que vai para a produção nasce sem a data da entrega', async () => {
+      await service.approve(mockQuotationId, mockUserId);
+
+      expect(orderData).toMatchObject({ status: 'IN_PRODUCTION' });
+      expect(orderData).not.toHaveProperty('deliveredAt');
     });
 
     // O cliente bloqueado recusa sempre (pacote de 26/10/2026): em qualquer

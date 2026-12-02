@@ -476,6 +476,12 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         data: {
           quotationId: quotation.id,
           status: orderStatus,
+          // A série de produção concluída entrega na venda: o painel conta
+          // as entregues do mês por esta data, e sem ela o Start, que vende
+          // assim, ficava sempre com zero (02/12/2026)
+          ...(orderStatus === OrderStatus.FINISHED
+            ? { deliveredAt: new Date() }
+            : {}),
         },
       });
     }
