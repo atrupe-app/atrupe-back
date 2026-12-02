@@ -1,7 +1,14 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { asaasConfig } from 'src/config/configuration';
 import * as argon2 from 'argon2';
+import { LOGIN_PANEL_KEY, LoginPanel, loginPanelOf } from './login-panel';
+import { UpdateLoginPanelDto } from './dto/update-login-panel.dto';
 
 export interface AsaasConfigState {
   environment: 'sandbox' | 'production';
@@ -86,6 +93,34 @@ export class SystemSettingsService {
       `Acesso global ao Assistente IA ${enabled ? 'ativado' : 'desativado'}.`,
     );
     return setting.value as unknown as AiAccessConfigState;
+  }
+
+  /** A imagem e os avisos ao lado do login (login-panel.ts). */
+  async getLoginPanel(): Promise<LoginPanel> {
+    const setting = await this.prisma.systemSetting.findUnique({
+      where: { key: LOGIN_PANEL_KEY },
+    });
+    return loginPanelOf(setting?.value);
+  }
+
+  async updateLoginPanel(dto: UpdateLoginPanelDto): Promise<LoginPanel> {
+    const late = dto.notices.find((notice) => notice.from > notice.until);
+    if (late) {
+      throw new BadRequestException(
+        `O aviso "${late.title}" termina antes de começar.`,
+      );
+    }
+    const panel = loginPanelOf(dto);
+    const value = panel as unknown as object;
+    await this.prisma.systemSetting.upsert({
+      where: { key: LOGIN_PANEL_KEY },
+      update: { value },
+      create: { key: LOGIN_PANEL_KEY, value },
+    });
+    this.logger.log(
+      `Tela de entrada: ${panel.image ? 'imagem própria' : 'imagem padrão'}, ${panel.notices.length} aviso(s).`,
+    );
+    return panel;
   }
 
   async updateAsaasConfig(

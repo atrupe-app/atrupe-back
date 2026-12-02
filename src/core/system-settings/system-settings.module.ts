@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { PrismaModule } from 'nestjs-prisma';
 import { SystemSettingsController } from './system-settings.controller';
 import { SystemSettingsService } from './system-settings.service';
+import { LoginPanelController } from './login-panel.controller';
 import { IcmsAliquotaInternaService } from '../fiscal/shared/icms-aliquota-interna.service';
 
 /**
@@ -14,7 +15,7 @@ import { IcmsAliquotaInternaService } from '../fiscal/shared/icms-aliquota-inter
 @Global()
 @Module({
   imports: [PrismaModule],
-  controllers: [SystemSettingsController],
+  controllers: [SystemSettingsController, LoginPanelController],
   providers: [SystemSettingsService, IcmsAliquotaInternaService],
   exports: [SystemSettingsService, IcmsAliquotaInternaService],
 })

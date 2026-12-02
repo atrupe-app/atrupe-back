@@ -102,6 +102,8 @@ const CONTROLLERS_SEM_PERMISSAO: Record<string, string> = {
   AtendimentoRoboController:
     'robô do atendimento: assinatura HMAC com SUPPORT_BOT_SECRET, sem sessão',
   AccountResetController: 'superadmin (zerar dados da conta)',
+  LoginPanelController:
+    'imagem e avisos da tela de login: a leitura é pública (quem lê ainda não entrou); a troca é do superadmin',
   AcademyController: 'conteúdo de ajuda; a escrita é do superadmin',
   CompanyStorageController:
     'só o administrador da empresa (o armazenamento e a limpeza, que não tem volta)',
