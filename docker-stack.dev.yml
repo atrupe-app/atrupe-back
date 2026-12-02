@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   atrupe:
-    image: ${GHCR_IMAGE:-ghcr.io/brunosantanadeveloper/atrupe-back}:dev
+    image: ${GHCR_IMAGE:-ghcr.io/atrupe-app/atrupe-back}:dev
     env_file: /home/ubuntu/atrupe-back/.env.dev
     networks:
       - atrupe_network
