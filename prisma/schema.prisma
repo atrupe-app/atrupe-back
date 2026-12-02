@@ -6136,3 +6136,42 @@ model SalesGoal {
   @@index([companyId])
   @@map("sales_goals")
 }
+
+/// Bloqueio por acesso automatizado (seguranca.md, SEG-4): o usuário (ou a
+/// empresa inteira, com userId nulo) que um sinal de robô ou IA bloqueou. Só o
+/// Super Admin desbloqueia; o desbloqueio fica na mesma linha.
+model AccessBlock {
+  id           String    @id @default(uuid())
+  companyId    String?
+  /// Nulo: a empresa inteira (o segundo usuário dela que disparou um sinal)
+  userId       String?
+  signal       String
+  detail       String
+  createdAt    DateTime  @default(now())
+  releasedAt   DateTime?
+  releasedById String?
+  releaseNote  String?
+
+  @@index([userId, releasedAt])
+  @@index([companyId, releasedAt])
+  @@map("access_blocks")
+}
+
+/// Cada sinal de acesso automatizado visto, bloqueando ou só observando: é a
+/// base para calibrar os números antes de ligar o bloqueio de um sinal. O
+/// mesmo sinal da mesma pessoa entra no máximo uma vez a cada 10 minutos.
+model AccessSignal {
+  id        String   @id @default(uuid())
+  companyId String?
+  userId    String?
+  signal    String
+  /// block ou observe
+  mode      String
+  detail    String
+  path      String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([companyId, createdAt])
+  @@map("access_signals")
+}

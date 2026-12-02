@@ -25,6 +25,8 @@ import { ActivityMonitorService } from './core/activity-monitor/activity-monitor
 import { PrismaService } from './config/prisma/prisma.service';
 import { PageLimitMiddleware } from './common/pagination/page-limit.middleware';
 import { AccountThrottlerGuard } from './common/throttler/account-throttler.guard';
+import { AccessGuardModule } from './core/access-guard/access-guard.module';
+import { AccessGuard } from './core/access-guard/access-guard.guard';
 import { AuthModule } from './core/auth/auth.module';
 import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.interceptor';
 
@@ -46,6 +48,7 @@ import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.
     CacheModule,
     UtilsModule,
     ContractModule,
+    AccessGuardModule,
   ],
   controllers: [AppController],
   providers: [
@@ -74,6 +77,13 @@ import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.
     {
       provide: APP_GUARD,
       useClass: AccountThrottlerGuard,
+    },
+    // Acesso automatizado (seguranca.md, SEG-4): recusa quem está bloqueado e
+    // procura os sinais de robô ou IA; cada sinal bloqueia, observa ou está
+    // desligado, como o Super Admin deixar
+    {
+      provide: APP_GUARD,
+      useClass: AccessGuard,
     },
     ActivityMonitorService,
     PrismaService,

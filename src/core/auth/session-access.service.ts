@@ -178,6 +178,19 @@ export class SessionAccessService {
       : null;
   }
 
+  /**
+   * Bloqueio do usuário por atividade suspeita (seguranca.md, SEG-4), em
+   * qualquer empresa: o login confere aqui. A empresa bloqueada inteira é
+   * conferida a cada requisição, pelo AccessGuard.
+   */
+  async isBlockedForAutomation(userId: string): Promise<boolean> {
+    const block = await this.prisma.accessBlock.findFirst({
+      where: { userId, releasedAt: null },
+      select: { id: true },
+    });
+    return !!block;
+  }
+
   /** Esquece os vínculos conferidos de um usuário: a próxima requisição consulta. */
   forgetUser(userId: string): void {
     const prefix = `${userId}|`;

@@ -15,6 +15,7 @@ import { SessionAccessService } from './session-access.service';
 import * as argon2 from 'argon2';
 import { v4 as uuidv4 } from 'uuid';
 import { jwtConstants } from './constants';
+import { blockedError } from '../access-guard/blocked-error';
 import {
   JwtPayload,
   AuthUser,
@@ -84,6 +85,11 @@ export class AuthService {
     const user = await this.usersService.findByEmail(normalizedEmail);
 
     if (user && (await argon2.verify(user.password, pass))) {
+      // Bloqueado por atividade suspeita (seguranca.md, SEG-4): só o Super
+      // Admin desbloqueia. Só com a senha certa, como a transferência
+      if (await this.sessionAccess.isBlockedForAutomation(user.id)) {
+        throw blockedError();
+      }
       const { ...result } = user;
       return result;
     }
