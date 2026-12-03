@@ -451,7 +451,8 @@ export class ReceivableController {
 
   /**
    * Liberar a venda sem o pagamento antecipado (PA-7, 12/11/2026): no título
-   * "⚠️ Pendência", com motivo. Por enquanto, só o administrador.
+   * "⚠️ Pendência", com motivo, por quem tem "Liberar sem pagamento" (D4,
+   * 03/12/2026), além de editar o título.
    */
   @Patch(':id/release-sale')
   @TenantResource('receivable')
@@ -465,10 +466,16 @@ export class ReceivableController {
     @Param('id') id: string,
     @Body() body: { reason?: string },
   ) {
+    const canRelease = await this.abacService.hasPermission(
+      req.user,
+      'edit',
+      'financial:receivable_release_sale',
+    );
     return this.receivableService.releaseSale(id, {
       userId: req.user.userId,
       userName: req.user.name,
       isAdmin: !!req.user.isAdmin,
+      canRelease,
       reason: body?.reason,
     });
   }

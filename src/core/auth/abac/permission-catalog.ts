@@ -54,6 +54,10 @@ export const PERMISSION_CATALOG: Readonly<Record<string, readonly string[]>> = {
     // outro caixa, ou em outro dia; a do próprio caixa aberto cancela com a
     // de operar
     'pdv_cancel_paid',
+    // "Liberar sem pagamento" (PA-7, D4, 03/12/2026): a venda pendente de
+    // pagamento antecipado vira O.S. sem o recebimento; de fábrica só o
+    // administrador, e a empresa dá a outro cargo
+    'receivable_release_sale',
     // "Configurar frente de caixa" (FC-15): o cadastro das frentes
     'pdv_settings',
     'fixed_expense',

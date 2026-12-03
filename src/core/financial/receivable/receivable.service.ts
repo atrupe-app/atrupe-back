@@ -92,7 +92,7 @@ export function pendencyOf(
 export const HOLD_RECEIVABLE_CANCEL =
   'Este título libera uma venda pendente de pagamento. Para desistir da venda, rejeite-a em Orçamentos, na aba ⚠️ Pendente: o título é cancelado junto.';
 export const HOLD_RELEASE_ADMIN_ONLY =
-  'Só o administrador libera a venda sem o pagamento antecipado. Peça a ele, ou faça a baixa do título quando o cliente pagar.';
+  'Só quem tem a permissão "Liberar sem pagamento" libera a venda sem o pagamento antecipado. Peça ao administrador, ou faça a baixa do título quando o cliente pagar.';
 export const HOLD_RECEIVABLE_ONLY =
   'Este título não libera nenhuma venda pendente: a liberação sem pagamento é só nos títulos marcados ⚠️ Pendência.';
 
@@ -110,8 +110,9 @@ export class ReceivableService {
 
   /**
    * Liberar a venda pendente sem o pagamento (PA-7, 12/11/2026): no título
-   * "⚠️ Pendência", com motivo; por enquanto, só o administrador. O título
-   * continua a receber.
+   * "⚠️ Pendência", com motivo, por quem tem "Liberar sem pagamento"
+   * ('financial:receivable_release_sale', D4, 03/12/2026; de fábrica só o
+   * administrador). O título continua a receber.
    */
   async releaseSale(
     id: string,
@@ -119,10 +120,11 @@ export class ReceivableService {
       userId: string;
       userName?: string;
       isAdmin: boolean;
+      canRelease?: boolean;
       reason?: string;
     },
   ) {
-    if (!options.isAdmin) {
+    if (!options.isAdmin && !options.canRelease) {
       throw new ForbiddenException(HOLD_RELEASE_ADMIN_ONLY);
     }
     const receivable = await this.prisma.receivable.findUnique({

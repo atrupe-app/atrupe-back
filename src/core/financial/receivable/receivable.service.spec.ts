@@ -855,6 +855,37 @@ describe('ReceivableService', () => {
     });
   });
 
+  // "Liberar sem pagamento" é permissão própria (PA-7, D4, 03/12/2026):
+  // de fábrica só o administrador; a empresa dá a outro cargo
+  describe('releaseSale', () => {
+    it('sem a permissão, e sem ser administrador, é 403', async () => {
+      await expect(
+        service.releaseSale(mockReceivableId, {
+          userId: mockUserId,
+          isAdmin: false,
+          reason: 'Cliente de confiança',
+        }),
+      ).rejects.toThrow('Liberar sem pagamento');
+      expect(prisma.receivable.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('com a permissão, segue para o título', async () => {
+      prisma.receivable.findUnique.mockResolvedValue({
+        releasesQuotation: false,
+        quotationId: null,
+      });
+      await expect(
+        service.releaseSale(mockReceivableId, {
+          userId: mockUserId,
+          isAdmin: false,
+          canRelease: true,
+          reason: 'Cliente de confiança',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.receivable.findUnique).toHaveBeenCalled();
+    });
+  });
+
   // ─── undoCancel ───────────────────────────────────────────────────
 
   describe('undoCancel', () => {
