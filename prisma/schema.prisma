@@ -5419,6 +5419,9 @@ model PendingSale {
   cancelled        Boolean          @default(false)
   cancelledAt      DateTime?
   cancelReason     String?
+  /// Quem cancelou ou descartou (FC-13, D3, 03/12/2026)
+  cancelledById    String?
+  cancelledByName  String?
   loss             Int?
   discardedByName  String?
   discardedAt      DateTime?

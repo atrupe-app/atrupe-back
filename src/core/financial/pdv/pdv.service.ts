@@ -436,13 +436,20 @@ export class PdvService {
     );
   }
 
-  private saleView(sale: SaleRow, claimers: Map<string, string>) {
+  private saleView(
+    sale: SaleRow,
+    claimers: Map<string, string>,
+    receivedHere?: Set<string>,
+  ) {
     const client = sale.quotation.client;
     return {
       id: sale.id,
       quotationId: sale.quotationId,
       reference: saleReference(sale.quotation),
       client: client?.name ?? '',
+      // Tudo o que entrou foi neste caixa aberto: quem opera cancela sem a
+      // permissão "Cancelar venda paga" (D3)
+      receivedHere: receivedHere?.has(sale.id) ?? false,
       // Para o "Faturar para o cliente" já vir com ele (Lista Lite 19/11, 11)
       clientId: sale.quotation.clientId ?? null,
       seller: sale.quotation.seller?.name ?? '',
@@ -467,6 +474,28 @@ export class PdvService {
       where: { companyId, operatorId: userId, status: 'OPEN' },
       include: SESSION_INCLUDE,
     });
+  }
+
+  /**
+   * As vendas com valor recebido só na sessão `sessionId` (a aberta do
+   * operador): o cancelamento delas não pede "Cancelar venda paga" (D3).
+   */
+  private async receivedHereOf(
+    sales: { id: string; paid: number }[],
+    sessionId: string | null | undefined,
+  ) {
+    const paid = sales.filter((sale) => sale.paid > 0).map((sale) => sale.id);
+    if (!sessionId || !paid.length) return new Set<string>();
+    const movements = await this.prisma.cashSessionMovement.findMany({
+      where: { pendingSaleId: { in: paid }, kind: 'SALE' },
+      select: { pendingSaleId: true, sessionId: true },
+    });
+    const elsewhere = new Set(
+      movements
+        .filter((movement) => movement.sessionId !== sessionId)
+        .map((movement) => movement.pendingSaleId),
+    );
+    return new Set(paid.filter((id) => !elsewhere.has(id)));
   }
 
   /**
@@ -505,6 +534,10 @@ export class PdvService {
       orderBy: { approvedAt: 'asc' },
     });
     const claimers = await this.claimers(sales.map((s) => s.claimedSessionId));
+    const receivedHere = await this.receivedHereOf(
+      sales,
+      session?.status === 'OPEN' ? session.id : null,
+    );
     // Os caixas de outros operadores esquecidos abertos de um dia anterior:
     // quem tem a permissão de fechar fecha, com justificativa (FC-14)
     const forgotten = await this.prisma.cashSession.findMany({
@@ -579,7 +612,7 @@ export class PdvService {
             };
           })()
         : null,
-      sales: sales.map((sale) => this.saleView(sale, claimers)),
+      sales: sales.map((sale) => this.saleView(sale, claimers, receivedHere)),
       openCashFronts: open.length,
       // O aviso antes do bloqueio do dia seguinte (FC-14)
       workdayEnd: await workdayEndOf(this.prisma, user.companyId),
@@ -1134,8 +1167,15 @@ export class PdvService {
     return sale;
   }
 
-  private async view(sale: SaleRow) {
-    return this.saleView(sale, await this.claimers([sale.claimedSessionId]));
+  private async view(sale: SaleRow, user?: User) {
+    const session = user
+      ? await this.mySession(user.companyId, user.userId)
+      : null;
+    return this.saleView(
+      sale,
+      await this.claimers([sale.claimedSessionId]),
+      await this.receivedHereOf([sale], session?.id),
+    );
   }
 
   /** Quem atende a venda, quando é outro caixa aberto. */
@@ -1157,7 +1197,7 @@ export class PdvService {
       where: { id: sale.id },
       data: { claimedSessionId: session.id },
     });
-    return this.view(await this.sale(user.companyId, id));
+    return this.view(await this.sale(user.companyId, id), user);
   }
 
   /**
@@ -1166,7 +1206,7 @@ export class PdvService {
    */
   async release(user: User, id: string) {
     const sale = await this.sale(user.companyId, id);
-    if (!sale.claimedSessionId) return this.view(sale);
+    if (!sale.claimedSessionId) return this.view(sale, user);
     const session = await this.mySession(user.companyId, user.userId);
     if (sale.claimedSessionId !== session?.id && !user.isAdmin) {
       bad('Só o caixa que puxou a venda a devolve à fila');
@@ -1178,7 +1218,7 @@ export class PdvService {
       where: { id: sale.id },
       data: { claimedSessionId: null },
     });
-    return this.view(await this.sale(user.companyId, id));
+    return this.view(await this.sale(user.companyId, id), user);
   }
 
   /**
@@ -1307,7 +1347,7 @@ export class PdvService {
       },
       { timeout: 20000 },
     );
-    return this.view(await this.saleRow(sale.id));
+    return this.view(await this.saleRow(sale.id), user);
   }
 
   private saleRow(id: string) {
@@ -1328,7 +1368,7 @@ export class PdvService {
       where: { id: sale.id },
       data: { ready: true, readyAt: new Date() },
     });
-    return this.view(await this.saleRow(sale.id));
+    return this.view(await this.saleRow(sale.id), user);
   }
 
   /**
@@ -1378,6 +1418,8 @@ export class PdvService {
           cancelled: true,
           cancelledAt: discardedAt,
           cancelReason: reason.trim(),
+          cancelledById: actor.id,
+          cancelledByName: actor.name,
           loss,
           discardedByName: actor.name,
           discardedAt,
@@ -1530,9 +1572,16 @@ export class PdvService {
    * Cancela a venda com estorno (FC-13, ALT-7): o que foi pago volta pelas
    * formas e contas em que entrou, num movimento da sessão aberta; o título
    * e a O.S. são cancelados. Recebida num caixa já fechado, só o
-   * administrador estorna.
+   * administrador estorna. Recebida em outro caixa aberto, só quem tem
+   * "Cancelar venda paga" (D3, 03/12/2026); a do próprio caixa, quem opera.
    */
-  async reverse(user: User, id: string, reason: string, actor: CashActor) {
+  async reverse(
+    user: User,
+    id: string,
+    reason: string,
+    actor: CashActor,
+    canCancelPaid = false,
+  ) {
     const sale = await this.sale(user.companyId, id);
     if (!reason?.trim()) bad('O estorno exige justificativa');
     const parts = partsOf(sale.parts);
@@ -1552,6 +1601,20 @@ export class PdvService {
       throw new ForbiddenException(
         'Esta venda foi recebida num caixa já fechado: só o administrador estorna',
       );
+    }
+    if (session && !user.isAdmin && !canCancelPaid) {
+      const elsewhere = await this.prisma.cashSessionMovement.count({
+        where: {
+          pendingSaleId: sale.id,
+          kind: 'SALE',
+          sessionId: { not: session.id },
+        },
+      });
+      if (elsewhere) {
+        throw new ForbiddenException(
+          'Esta venda foi recebida em outro caixa: só com a permissão "Cancelar venda paga"',
+        );
+      }
     }
     if (session && sumParts(parts, 'CASH') > cashOnHand(session)) {
       bad(
@@ -1620,6 +1683,8 @@ export class PdvService {
             cancelled: true,
             cancelledAt: new Date(),
             cancelReason: why,
+            cancelledById: actor.id,
+            cancelledByName: actor.name,
             claimedSessionId: null,
           },
         });
@@ -1837,7 +1902,7 @@ export class PdvService {
         actor,
       );
     });
-    return this.view(await this.saleRow(sale.id));
+    return this.view(await this.saleRow(sale.id), user);
   }
 
   /* ------------------------------------------------- cadastro (FC-15) */

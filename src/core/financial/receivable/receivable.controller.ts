@@ -513,12 +513,20 @@ export class ReceivableController {
     @Req() req,
     @Param('installmentId') installmentId: string,
   ) {
+    // A venda paga desfeita em outro dia, ou por outra pessoa, pede
+    // "Cancelar venda paga" (D3, 03/12/2026)
+    const canCancelPaid = await this.abacService.hasPermission(
+      req.user,
+      'edit',
+      'financial:pdv_cancel_paid',
+    );
     return this.receivableService.undoPaymentInstallment(
       installmentId,
       req.user.userId,
       req.user.name,
       !!req.user.isAdmin,
       req.body?.reason,
+      canCancelPaid,
     );
   }
 

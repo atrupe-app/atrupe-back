@@ -195,20 +195,28 @@ export class PdvController {
     return this.pdv.reject(req.user, id, dto, await this.pdv.actorOf(req.user));
   }
 
-  // Cancelar venda paga é permissão restrita (FC-15): a de excluir
+  // Quem opera o caixa cancela a venda que recebeu no próprio caixa aberto;
+  // recebida em outro caixa, só com "Cancelar venda paga" (FC-13, D3,
+  // 03/12/2026)
   @Post('sale/:id/reverse')
-  @HasPermission('delete', 'financial:pdv')
+  @HasPermission('edit', 'financial:pdv')
   @ApiOperation({ summary: 'Cancela a venda com estorno (FC-13, ALT-7)' })
   async reverse(
     @Req() req,
     @Param('id', UUID) id: string,
     @Body() dto: SaleReasonDto,
   ) {
+    const canCancelPaid = await this.abac.hasPermission(
+      req.user,
+      'edit',
+      'financial:pdv_cancel_paid',
+    );
     return this.pdv.reverse(
       req.user,
       id,
       dto.reason,
       await this.pdv.actorOf(req.user),
+      canCancelPaid,
     );
   }
 

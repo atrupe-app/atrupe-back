@@ -50,6 +50,10 @@ export const PERMISSION_CATALOG: Readonly<Record<string, readonly string[]>> = {
     'cash_control_reopen',
     'pdv_down_payment',
     'pdv_billing',
+    // "Cancelar venda paga" (FC-13, D3, 03/12/2026): a venda recebida em
+    // outro caixa, ou em outro dia; a do próprio caixa aberto cancela com a
+    // de operar
+    'pdv_cancel_paid',
     // "Configurar frente de caixa" (FC-15): o cadastro das frentes
     'pdv_settings',
     'fixed_expense',

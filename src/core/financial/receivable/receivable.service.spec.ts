@@ -59,6 +59,7 @@ const createMockPrismaService = () => ({
   },
   transaction: {
     create: jest.fn(),
+    findFirst: jest.fn().mockResolvedValue(null),
   },
   client: {
     count: allFound(),
@@ -755,6 +756,102 @@ describe('ReceivableService', () => {
         where,
         data: { status: 'CANCELED' },
       });
+    });
+  });
+
+  // A venda recebida fora da frente de caixa (FC-13, D3, 03/12/2026): quem
+  // recebeu desfaz no mesmo dia; em outro dia, ou outra pessoa, só com
+  // "Cancelar venda paga"
+  describe('undoPaymentInstallment de uma venda', () => {
+    const paid = (paidDate: Date) => {
+      prisma.receivableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        receivableId: mockReceivableId,
+        installmentNumber: 1,
+        status: 'PAID',
+        paidAmount: 100,
+        paidDate,
+      });
+      prisma.receivable.findUnique.mockResolvedValue({
+        quotationId: 'orc-1',
+        description: 'Venda',
+        companyId: mockCompanyId,
+      });
+      prisma.receivableInstallment.findUnique.mockResolvedValue({
+        id: mockInstallmentId,
+        installmentNumber: 1,
+        status: 'PENDING',
+        amount: 100,
+        bankAccount: null,
+        paymentCondition: null,
+      });
+      prisma.$transaction.mockImplementation((cb: any) =>
+        cb({
+          payable: { findUnique: jest.fn(), updateMany: jest.fn() },
+          receivable: {
+            findUnique: prisma.receivable.findUnique,
+            updateMany: jest.fn(),
+          },
+          receivableInstallment: { update: jest.fn() },
+          transaction: { findFirst: jest.fn().mockResolvedValue(null) },
+        }),
+      );
+      jest
+        .spyOn(service as any, 'updateReceivableStatus')
+        .mockResolvedValue(undefined);
+    };
+    const yesterday = () => new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    it('quem recebeu desfaz no mesmo dia', async () => {
+      paid(new Date());
+      prisma.transaction.findFirst.mockResolvedValue({
+        responsibleId: mockUserId,
+        transactionDate: new Date(),
+      });
+      await expect(
+        service.undoPaymentInstallment(mockInstallmentId, mockUserId),
+      ).resolves.toBeDefined();
+    });
+
+    it('em outro dia, sem a permissão, é 403', async () => {
+      paid(yesterday());
+      prisma.transaction.findFirst.mockResolvedValue({
+        responsibleId: mockUserId,
+        transactionDate: yesterday(),
+      });
+      await expect(
+        service.undoPaymentInstallment(mockInstallmentId, mockUserId),
+      ).rejects.toThrow('Cancelar venda paga');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('outra pessoa no mesmo dia, sem a permissão, é 403', async () => {
+      paid(new Date());
+      prisma.transaction.findFirst.mockResolvedValue({
+        responsibleId: 'outra-pessoa',
+        transactionDate: new Date(),
+      });
+      await expect(
+        service.undoPaymentInstallment(mockInstallmentId, mockUserId),
+      ).rejects.toThrow('Cancelar venda paga');
+    });
+
+    it('com "Cancelar venda paga" desfaz em qualquer dia', async () => {
+      paid(yesterday());
+      prisma.transaction.findFirst.mockResolvedValue({
+        responsibleId: 'outra-pessoa',
+        transactionDate: yesterday(),
+      });
+      await expect(
+        service.undoPaymentInstallment(
+          mockInstallmentId,
+          mockUserId,
+          mockUserName,
+          false,
+          undefined,
+          true,
+        ),
+      ).resolves.toBeDefined();
     });
   });
 

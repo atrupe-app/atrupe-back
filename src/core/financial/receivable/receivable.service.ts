@@ -46,6 +46,7 @@ import {
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
 import {
   manualBaixaTarget,
+  dayOf,
   reverseTransaction,
 } from '../cash-control/cash-ledger';
 import { ModuleRef } from '@nestjs/core';
@@ -1458,6 +1459,7 @@ export class ReceivableService {
     userName?: string,
     isAdmin = false,
     reason?: string,
+    canCancelPaid = false,
   ) {
     try {
       const installmentData = await this.prisma.receivableInstallment.findFirst(
@@ -1495,6 +1497,33 @@ export class ReceivableService {
         throw new BadRequestException(
           'Esta venda foi recebida na frente de caixa: o estorno é pelo cancelamento da venda no caixa',
         );
+      }
+
+      // A venda recebida fora da frente de caixa (a conta sem fechamento
+      // obrigatório): quem recebeu desfaz no mesmo dia; em outro dia, ou
+      // outra pessoa, só com "Cancelar venda paga" (FC-13, D3, 03/12/2026)
+      if (!isAdmin && !canCancelPaid) {
+        const receivable = await this.prisma.receivable.findUnique({
+          where: { id: installmentData.receivableId },
+          select: { quotationId: true },
+        });
+        if (receivable?.quotationId) {
+          const posting = await this.prisma.transaction.findFirst({
+            where: { receivableInstallment: { some: { id: installmentId } } },
+            select: { responsibleId: true, transactionDate: true },
+          });
+          const receivedAt =
+            posting?.transactionDate ?? installmentData.paidDate;
+          const sameDay =
+            !!receivedAt && dayOf(receivedAt) === dayOf(new Date());
+          const sameUser =
+            !posting?.responsibleId || posting.responsibleId === userId;
+          if (!sameDay || !sameUser) {
+            throw new ForbiddenException(
+              'Esta venda foi recebida em outro dia ou por outra pessoa: só com a permissão "Cancelar venda paga"',
+            );
+          }
+        }
       }
 
       const previousStatus = installmentData.status;
