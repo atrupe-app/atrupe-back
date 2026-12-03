@@ -355,6 +355,7 @@ describe('DeliveryScheduleService', () => {
       });
 
       let capturedStatus: string | undefined;
+      let orderData: Record<string, unknown> | undefined;
       prisma.$transaction.mockImplementation(async (callback) => {
         const tx = {
           deliverySchedule: {
@@ -363,7 +364,12 @@ describe('DeliveryScheduleService', () => {
               return Promise.resolve({});
             }),
           },
-          order: { update: jest.fn().mockResolvedValue({}) },
+          order: {
+            update: jest.fn().mockImplementation(({ data }) => {
+              orderData = data;
+              return Promise.resolve({});
+            }),
+          },
         };
         return callback(tx);
       });
@@ -371,6 +377,11 @@ describe('DeliveryScheduleService', () => {
       await service.finishDeliverySchedule(mockDeliveryId);
 
       expect(capturedStatus).toBe('FINISHED');
+      // A data da entrega, que o painel da versão beta conta
+      expect(orderData).toEqual({
+        status: 'FINISHED',
+        deliveredAt: expect.any(Date),
+      });
     });
 
     it('grava na venda a data da entrega, que o painel inicial conta', async () => {

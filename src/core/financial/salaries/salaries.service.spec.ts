@@ -150,3 +150,64 @@ describe('SalariesService: isolamento por empresa', () => {
     });
   });
 });
+
+describe('SalariesService.findAll: colaborador sem setor ou cargo', () => {
+  const colaborador = (over: Record<string, unknown> = {}) => ({
+    id: 'e-1',
+    name: 'Ana',
+    avatarUrl: null,
+    legacyId: null,
+    contract: null,
+    baseSalary: null,
+    sector: { id: 'setor-1', name: 'Produção' },
+    role: { id: 'cargo-1', name: 'Impressor' },
+    PayrollSetup: [],
+    ...over,
+  });
+
+  const montar = async (employees: unknown[]) => {
+    const prisma = {
+      employee: {
+        findMany: jest.fn().mockResolvedValue(employees),
+        count: jest.fn().mockResolvedValue(employees.length),
+      },
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        SalariesService,
+        PayrollStructureService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: PlanControlService, useValue: { hasFeature: jest.fn() } },
+        { provide: CostAuditService, useValue: { record: jest.fn() } },
+      ],
+    }).compile();
+    return module.get(SalariesService);
+  };
+
+  // Antes, um colaborador assim derrubava a tela inteira com 400 (ensaio do
+  // beta, 02/12/2026)
+  it('entra na lista, com o setor e o cargo vazios', async () => {
+    const service = await montar([
+      colaborador(),
+      colaborador({ id: 'e-2', name: 'Bruno', sector: null, role: null }),
+    ]);
+
+    const r = await service.findAll({ companyId: 'c-1' } as any);
+
+    expect(r.total).toBe(2);
+    expect(r.data[0]).toMatchObject({
+      sectorId: 'setor-1',
+      roleId: 'cargo-1',
+      sectorName: 'Produção',
+      roleName: 'Impressor',
+    });
+    expect(r.data[1]).toMatchObject({
+      id: 'e-2',
+      sectorId: null,
+      roleId: null,
+      sectorName: null,
+      roleName: null,
+      items: [],
+    });
+  });
+});

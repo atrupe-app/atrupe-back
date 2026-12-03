@@ -15,6 +15,8 @@ import { PlanControlModule } from '../plan/plan-control.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { ActivityMonitorModule } from '../activity-monitor/activity-monitor.module';
 import { SessionAccessService } from './session-access.service';
+import { BetaChannelService } from './beta-channel.service';
+import { BetaChannelController } from './beta-channel.controller';
 
 @Module({
   imports: [
@@ -30,7 +32,7 @@ import { SessionAccessService } from './session-access.service';
     forwardRef(() => SubscriptionsModule),
     ActivityMonitorModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, BetaChannelController],
   providers: [
     AuthService,
     AbacService,
@@ -39,7 +41,14 @@ import { SessionAccessService } from './session-access.service';
     JwtRefreshStrategy,
     LocalStrategy,
     SessionAccessService,
+    BetaChannelService,
   ],
-  exports: [AuthService, AbacService, TenantGuard, SessionAccessService],
+  exports: [
+    AuthService,
+    AbacService,
+    TenantGuard,
+    SessionAccessService,
+    BetaChannelService,
+  ],
 })
 export class AuthModule {}
