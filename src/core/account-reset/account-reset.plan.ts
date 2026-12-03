@@ -691,6 +691,8 @@ export const RESET_STEPS: ResetStep[] = [
  * trilhas de auditoria e a carga horária dos colaboradores por setor.
  */
 export const KEPT_MODELS = [
+  // O registro do Super Admin é da Atrupe, não da conta
+  'SystemAdminAuditLog',
   'CompanyHistory',
   'CompanySector',
   'Role',

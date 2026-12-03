@@ -33,6 +33,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: payload.role,
       isAdmin: payload.isAdmin,
       isSystemAdmin: payload.isSystemAdmin,
+      systemRole: payload.systemRole ?? null,
       employeeId: payload.employeeId,
     };
   }

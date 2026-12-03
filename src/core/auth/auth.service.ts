@@ -80,6 +80,14 @@ export class AuthService {
     );
   }
 
+  /** O nível do Super Admin (Dono ou Equipe); sem nível gravado, Equipe. */
+  private systemRoleOf(user: Pick<AuthUser, 'userRole'>): 'OWNER' | 'STAFF' {
+    const link = user.userRole?.find(
+      (ur: AuthUserRole) => ur.isSystemAdmin === true,
+    );
+    return link?.systemRole === 'OWNER' ? 'OWNER' : 'STAFF';
+  }
+
   async validateUser(email: string, pass: string): Promise<AuthUser | null> {
     const normalizedEmail = email.toLowerCase().trim();
     const user = await this.usersService.findByEmail(normalizedEmail);
@@ -138,6 +146,7 @@ export class AuthService {
 
       if (isSystemAdmin) {
         // Login especial para administrador do sistema
+        const systemRole = this.systemRoleOf(user);
         const payload = {
           username: user.email,
           sub: user.id,
@@ -145,6 +154,7 @@ export class AuthService {
           role: 'SYSTEM_ADMIN',
           isAdmin: true,
           isSystemAdmin: true,
+          systemRole,
           employeeId: null,
           subscription: 'FULL',
           pwd: this.sessionAccess.passwordStamp(user.password),
@@ -162,6 +172,7 @@ export class AuthService {
           employeeId: null,
           isAdmin: true,
           isSystemAdmin: true,
+          systemRole,
           permissions: ['*'], // Permissão total
           company: null,
           access_token: accessToken,

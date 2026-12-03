@@ -26,6 +26,8 @@ import { PrismaService } from './config/prisma/prisma.service';
 import { PageLimitMiddleware } from './common/pagination/page-limit.middleware';
 import { AccountThrottlerGuard } from './common/throttler/account-throttler.guard';
 import { AccessGuardModule } from './core/access-guard/access-guard.module';
+import { SystemAdminAuditModule } from './core/system-admin-audit/system-admin-audit.module';
+import { SystemAdminAuditInterceptor } from './core/system-admin-audit/system-admin-audit.interceptor';
 import { AccessGuard } from './core/access-guard/access-guard.guard';
 import { AuthModule } from './core/auth/auth.module';
 import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.interceptor';
@@ -49,6 +51,7 @@ import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.
     UtilsModule,
     ContractModule,
     AccessGuardModule,
+    SystemAdminAuditModule,
   ],
   controllers: [AppController],
   providers: [
@@ -64,6 +67,12 @@ import { ValuesVisibilityInterceptor } from './core/auth/abac/values-visibility.
     {
       provide: APP_INTERCEPTOR,
       useClass: ActivityTrackingInterceptor,
+    },
+    // O registro do Super Admin: toda escrita feita por um Super Admin, com
+    // quem, quando, o quê e em qual conta (03/12/2026)
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SystemAdminAuditInterceptor,
     },
     // Dinheiro só para quem tem values:values:view, nas rotas marcadas com
     // @MoneyFields ou @ValuesOnly: observa por padrão

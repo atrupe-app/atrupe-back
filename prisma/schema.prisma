@@ -1342,12 +1342,52 @@ model Invoice {
 model UserRole {
   userId        String
   roleId        String
-  isSystemAdmin Boolean @default(false)
-  role          Role    @relation(fields: [roleId], references: [id])
-  user          User    @relation(fields: [userId], references: [id])
+  isSystemAdmin Boolean     @default(false)
+  /// O nível do Super Admin (super-admin-atendimentos-e-usuarios.md §B,
+  /// 03/12/2026): Dono ou Equipe. Hoje só identifica e registra; as
+  /// limitações da Equipe vêm depois (Maicol, 03/12/2026)
+  systemRole    SystemRole?
+  role          Role        @relation(fields: [roleId], references: [id])
+  user          User        @relation(fields: [userId], references: [id])
 
   @@id([userId, roleId])
   @@map("user_roles")
+}
+
+enum SystemRole {
+  OWNER
+  STAFF
+}
+
+/// O registro do Super Admin (super-admin-atendimentos-e-usuarios.md §B,
+/// 03/12/2026): toda ação que muda algo (POST, PUT, PATCH, DELETE) feita por
+/// um Super Admin, com quem, quando, o quê e em qual conta. O corpo vai sem
+/// senhas, chaves e tokens.
+model SystemAdminAuditLog {
+  id         String      @id @default(uuid())
+  userId     String
+  userEmail  String
+  userName   String?
+  systemRole SystemRole?
+  method     String
+  path       String
+  /// Controller.método que atendeu
+  action     String
+  /// A conta sobre a qual se agiu, quando a rota diz
+  companyId  String?
+  params     Json?
+  query      Json?
+  body       Json?
+  status     Int?
+  ip         String?
+  userAgent  String?
+  durationMs Int?
+  createdAt  DateTime    @default(now())
+
+  @@index([createdAt])
+  @@index([userId])
+  @@index([companyId])
+  @@map("system_admin_audit_logs")
 }
 
 model Bank {

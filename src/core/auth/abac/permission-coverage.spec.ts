@@ -95,6 +95,8 @@ const ROTAS_LIVRES: Record<string, string> = {
 };
 
 const CONTROLLERS_SEM_PERMISSAO: Record<string, string> = {
+  SystemAdminAuditController:
+    'superadmin (SystemAdminGuard): o registro do que o Super Admin faz',
   AppController: 'saúde da API',
   AtendimentoController:
     'superadmin (SystemAdminGuard): o atendimento é da Atrupe, não de uma conta',

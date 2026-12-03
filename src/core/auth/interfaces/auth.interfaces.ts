@@ -28,6 +28,8 @@ export interface RefreshClaims {
 /** Estrutura de UserRole retornada pelo Prisma (include: { role: true }) */
 export interface AuthUserRole {
   isSystemAdmin: boolean;
+  /** O nível do Super Admin: OWNER (Dono) ou STAFF (Equipe) */
+  systemRole?: 'OWNER' | 'STAFF' | null;
   role?: {
     id?: string;
     name?: string;
@@ -73,6 +75,8 @@ export interface AuthUser {
 
 /** Resposta do login */
 export interface LoginResponse {
+  /** O nível do Super Admin (só no login do Super Admin) */
+  systemRole?: 'OWNER' | 'STAFF';
   id: string;
   name: string;
   email: string;

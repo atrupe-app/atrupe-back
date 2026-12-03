@@ -53,6 +53,8 @@
     "permissions:cancelar-venda-paga:dry": "node dist/src/scripts/backfill-pdv-cancel-paid-permission.js --dry-run",
     "permissions:cancelar-venda-paga:dev": "ts-node src/scripts/backfill-pdv-cancel-paid-permission.ts",
     "permissions:cancelar-venda-paga:dry:dev": "ts-node src/scripts/backfill-pdv-cancel-paid-permission.ts --dry-run",
+    "superadmin:create": "node dist/src/scripts/create-system-admin.js",
+    "superadmin:create:dev": "ts-node src/scripts/create-system-admin.ts",
     "invoicy:sync-cadastro": "node dist/src/scripts/sync-invoicy-company-registration.js",
     "invoicy:sync-cadastro:dry": "node dist/src/scripts/sync-invoicy-company-registration.js --dry-run",
     "invoicy:sync-cadastro:dev": "ts-node src/scripts/sync-invoicy-company-registration.ts",
