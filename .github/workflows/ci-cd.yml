@@ -553,8 +553,9 @@ jobs:
     needs: build-image-beta
     if: github.ref == 'refs/heads/beta'
     runs-on: ubuntu-latest
-    # Ambiente próprio: um aprovador nele segura a publicação (só o dono do
-    # repositório configura).
+    # Ambiente próprio, sem aprovador (decidido em 03/12/2026): o beta publica
+    # no push da branch `beta`, como a produção no push do `main`. A trava é o
+    # push, que só avança com o backup da produção feito antes.
     environment: beta
     concurrency:
       group: vps-deploy-beta
