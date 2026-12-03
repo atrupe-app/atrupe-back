@@ -104,8 +104,10 @@ export class ReportController {
     return this.reportService.getFinancialTable(companyId, filters);
   }
 
+  // Exportar (PDF e planilha) é de quem tem "Edita" no relatório; ver não
+  // basta (SEG-3, S4; Maicol, 03/12/2026). Vale para todas as rotas pdf-data
   @Get('financial/pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:financial' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:financial' })
   @RequireUnblocked()
   async getFinancialPdfData(
     @Query() filters: FinancialReportFilterDto,
@@ -116,7 +118,7 @@ export class ReportController {
   }
 
   @Get('financial/advanced-pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:financial' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:financial' })
   @RequireUnblocked()
   async getAdvancedFinancialPdfData(
     @Query() filters: AdvancedFinancialReportFilterDto,
@@ -316,7 +318,7 @@ export class ReportController {
   }
 
   @Get('sales/pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:sales' })
   @RequireUnblocked()
   async getSalesPdfData(
     @Query() filters: SalesReportFilterDto,
@@ -364,7 +366,7 @@ export class ReportController {
   }
 
   @Get('cash-flow/pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:financial' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:financial' })
   @RequireUnblocked()
   async getCashFlowPdfData(
     @Query() filters: CashFlowReportFilterDto,
@@ -391,7 +393,7 @@ export class ReportController {
   }
 
   @Get('sector-results/pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:sector_result' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:sector_result' })
   @RequireUnblocked()
   async getSectorResultsPdfData(
     @Query() filters: SalesReportFilterDto,
@@ -445,7 +447,7 @@ export class ReportController {
   }
 
   @Get('dfc/pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:dfc' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:dfc' })
   @RequireUnblocked()
   async getDfcPdfData(
     @Query() filters: DfcReportFilterDto,
@@ -497,7 +499,7 @@ export class ReportController {
   }
 
   @Get('products-sold/pdf-data')
-  @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
+  @HasAnyPermission({ action: 'edit', resource: 'reports:sales' })
   @RequireUnblocked()
   async getProductsSoldPdfData(
     @Query() filters: SalesReportFilterDto,
