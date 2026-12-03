@@ -92,7 +92,7 @@ describe('BetaChannelService', () => {
   describe('na API do beta (BETA_CHANNEL=true)', () => {
     beforeEach(() => (process.env.BETA_CHANNEL = 'true'));
 
-    it('leva à versão de sempre a empresa que não está no beta', async () => {
+    it('leva ao endereço de sempre a empresa que não está no beta', async () => {
       const { prisma } = prismaWith(beta(['c-beta']));
       const service = new BetaChannelService(prisma as any);
 

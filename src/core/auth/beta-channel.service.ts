@@ -5,15 +5,15 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 
-/** Chave em `system_settings` com as empresas que usam a versão beta. */
+/** Chave em `system_settings` com as empresas que estão no beta. */
 export const BETA_SETTING_KEY = 'beta';
 
 /** Por quanto tempo a lista lida do banco dispensa nova consulta. */
 const LIST_TTL_MS = 15_000;
 
 /**
- * A empresa está na API errada. O front leva a pessoa para a outra versão:
- * `WRONG_CHANNEL_BETA` para a versão beta, `WRONG_CHANNEL_STABLE` para a de
+ * A empresa está na API errada. O front leva a pessoa ao outro endereço:
+ * `WRONG_CHANNEL_BETA` para o do beta, `WRONG_CHANNEL_STABLE` para o de
  * sempre. O código diz o destino, e não o endereço, para o front não seguir
  * um endereço que venha da resposta.
  */
@@ -31,7 +31,7 @@ export interface BetaCompanyStatus {
   since: string | null;
   /** Esta API é a do beta. */
   betaApi: boolean;
-  /** A versão beta está no ar (BETA_OPEN), e a chave pode ser ligada. */
+  /** O beta está aberto (BETA_OPEN), e a chave pode ser ligada. */
   betaOpen: boolean;
 }
 
@@ -40,14 +40,15 @@ interface BetaSettingValue {
 }
 
 /**
- * A versão beta é liberada a empresas escolhidas, que usam a versão nova sobre
- * o mesmo banco da produção (plano de 02/12/2026). As duas APIs leem a mesma
- * lista em `system_settings` e cada uma recusa quem é da outra:
+ * No beta, empresas escolhidas experimentam os novos recursos e melhorias
+ * antes da publicação para todos, sobre o mesmo banco da produção (plano de
+ * 02/12/2026). As duas APIs leem a mesma lista em `system_settings` e cada
+ * uma recusa quem é da outra:
  *
  * - a API de sempre recusa a empresa que está no beta;
  * - a API do beta (`BETA_CHANNEL=true`) recusa a empresa que não está.
  *
- * Assim a mesma empresa nunca trabalha com as duas versões ao mesmo tempo, e
+ * Assim a mesma empresa nunca trabalha pelos dois endereços ao mesmo tempo, e
  * voltar uma empresa é tirá-la da lista: a recusa troca de lado na requisição
  * seguinte, passado o cache. O administrador do sistema não tem empresa no
  * token e entra nas duas.
@@ -58,13 +59,13 @@ export class BetaChannelService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Esta API é a da versão beta? */
+  /** Esta API é a do beta? */
   isBetaApi(): boolean {
     return process.env.BETA_CHANNEL === 'true';
   }
 
   /**
-   * A versão beta está no ar? Até a API de sempre ter `BETA_OPEN=true`, não se
+   * O beta está aberto? Até a API de sempre ter `BETA_OPEN=true`, não se
    * põe empresa no beta: ela seria levada a um endereço que ainda não existe.
    * Tirar, sempre se pode.
    */
@@ -89,8 +90,8 @@ export class BetaChannelService {
     throw new ConflictException({
       code,
       message: inBeta
-        ? 'Sua empresa está usando a versão beta do Atrupe. Entre por ela.'
-        : 'Sua empresa usa a versão de sempre do Atrupe. Entre por ela.',
+        ? 'Sua empresa está no beta do Atrupe. Entre pelo endereço do beta.'
+        : 'Sua empresa não está no beta. Entre pelo endereço de sempre do Atrupe.',
     });
   }
 
@@ -149,7 +150,7 @@ export class BetaChannelService {
       throw new ConflictException({
         code: 'BETA_NOT_OPEN',
         message:
-          'A versão beta ainda não está no ar. A empresa só pode passar para ela depois da abertura (BETA_OPEN).',
+          'O beta ainda não está aberto. A empresa só pode entrar nele depois da abertura (BETA_OPEN).',
       });
     }
 

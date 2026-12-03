@@ -25,11 +25,11 @@ export class SetBetaCompanyDto {
 }
 
 /**
- * A chave da versão beta por empresa, em Super Admin › Gerenciar contas.
+ * A chave do beta por empresa, em Super Admin › Gerenciar contas.
  * Só o administrador do sistema, que não tem empresa no token e por isso
- * entra nas duas versões.
+ * entra pelos dois endereços.
  */
-@ApiTags('Admin — Versão beta')
+@ApiTags('Admin — Beta')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, SystemAdminGuard)
 @Controller('admin/beta')
@@ -37,19 +37,19 @@ export class BetaChannelController {
   constructor(private readonly service: BetaChannelService) {}
 
   @Get()
-  @ApiOperation({ summary: 'As empresas que usam a versão beta' })
+  @ApiOperation({ summary: 'As empresas que estão no beta' })
   list() {
     return this.service.list();
   }
 
   @Get('companies/:companyId')
-  @ApiOperation({ summary: 'Se a empresa usa a versão beta' })
+  @ApiOperation({ summary: 'Se a empresa está no beta' })
   status(@Param('companyId') companyId: string) {
     return this.service.status(companyId);
   }
 
   @Put('companies/:companyId')
-  @ApiOperation({ summary: 'Põe ou tira a empresa da versão beta' })
+  @ApiOperation({ summary: 'Liga ou desliga o beta de uma empresa' })
   setCompany(
     @Param('companyId') companyId: string,
     @Body() dto: SetBetaCompanyDto,

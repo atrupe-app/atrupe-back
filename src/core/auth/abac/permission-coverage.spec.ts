@@ -117,7 +117,7 @@ const CONTROLLERS_SEM_PERMISSAO: Record<string, string> = {
     'assistente: conversas da própria sessão, com limite por usuário',
   AuthController: 'login e renovação da sessão',
   BetaChannelController:
-    'superadmin (SystemAdminGuard): liga e desliga a versão beta de uma empresa',
+    'superadmin (SystemAdminGuard): liga e desliga o beta de uma empresa',
   CategoryController: `${NO_HANDLER}, pelo tipo do grupo (CATEGORY_KIND_PERMISSION)`,
   CheckoutController: 'contratação',
   ContractController:
