@@ -517,9 +517,16 @@ export class ReleaseNotesService {
   }
 
   /** As mudanças sem linha vazia, com o texto aparado. */
-  private items(items: { kind: string; text: string }[]) {
+  private items(
+    items: { kind: string; title?: string | null; text: string }[],
+  ) {
     return items
-      .map((item) => ({ kind: item.kind, text: item.text.trim() }))
+      .map((item) => ({
+        kind: item.kind,
+        // O recurso (título do cartão na caixa de aviso, 04/12/2026)
+        ...(item.title?.trim() ? { title: item.title.trim() } : {}),
+        text: item.text.trim(),
+      }))
       .filter((item) => item.text) as unknown as Prisma.InputJsonValue;
   }
 }
