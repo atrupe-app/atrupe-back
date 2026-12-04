@@ -130,7 +130,10 @@ export class SystemAdminAuditService {
           userName: user.name ?? null,
           systemRole: user.systemRole ?? null,
           method: request.method,
-          path: (request.originalUrl ?? request.url ?? '').slice(0, 500),
+          // Sem a busca: ela vai em `query`, já sem senhas, chaves e tokens
+          path: (request.originalUrl ?? request.url ?? '')
+            .split('?')[0]
+            .slice(0, 500),
           action,
           companyId: companyOf(request),
           params: hasParams

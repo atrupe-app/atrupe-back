@@ -87,6 +87,23 @@ async function main() {
         })
       : null;
 
+    // O e-mail de quem já entra numa conta-cliente não vira Super Admin: o
+    // login dele passaria a abrir o Super Admin, e não a conta
+    if (existing) {
+      const accounts = await prisma.userRole.findMany({
+        where: { userId: existing.id, isSystemAdmin: false },
+        select: { role: { select: { company: { select: { name: true } } } } },
+      });
+      if (accounts.length) {
+        const names = Array.from(
+          new Set(accounts.map((link) => link.role.company.name)),
+        ).join(', ');
+        throw new Error(
+          `${args.email} já entra na conta ${names}: ligado ao Super Admin, o login dele abriria o Super Admin, e não a conta. Use um e-mail só para o Super Admin.`,
+        );
+      }
+    }
+
     console.log(
       `${args.email} (${args.name}): ${existing ? 'usuário existe' : 'usuário novo'}, nível ${args.role}`,
     );
