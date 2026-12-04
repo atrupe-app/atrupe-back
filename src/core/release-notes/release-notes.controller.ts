@@ -44,6 +44,13 @@ export class ReleaseNotesController {
 
   // --- Super Admin (antes das rotas com :id) ---
 
+  @Get('admin/contracts')
+  @UseGuards(SystemAdminGuard)
+  @ApiOperation({ summary: 'As versões do contrato, para anexar à novidade' })
+  contracts() {
+    return this.releaseNotes.contracts();
+  }
+
   @Get('admin')
   @UseGuards(SystemAdminGuard)
   @ApiOperation({ summary: 'Todas as novidades, com os rascunhos' })
@@ -119,5 +126,33 @@ export class ReleaseNotesController {
   @ApiOperation({ summary: 'O aviso do painel foi mostrado' })
   announced(@Req() req, @Param('id', ParseUUIDPipe) id: string) {
     return this.releaseNotes.markAnnounced(readerOf(req), id);
+  }
+
+  // --- Aceite do administrador (04/12/2026) ---
+
+  @Get('pending')
+  @ApiOperation({
+    summary: 'A novidade que a empresa ainda precisa aceitar (administrador)',
+  })
+  pending(@Req() req) {
+    return this.releaseNotes.pending(readerOf(req), !!req.user.isAdmin);
+  }
+
+  @Post(':id/accept')
+  @ApiOperation({
+    summary: 'O administrador aceita a atualização e o contrato anexado',
+  })
+  accept(@Req() req, @Param('id', ParseUUIDPipe) id: string) {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const ipAddress =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded)
+        ?.split(',')[0]
+        ?.trim() ||
+      req.ip ||
+      null;
+    return this.releaseNotes.accept(readerOf(req), id, !!req.user.isAdmin, {
+      ipAddress,
+      userAgent: req.headers?.['user-agent'] ?? null,
+    });
   }
 }

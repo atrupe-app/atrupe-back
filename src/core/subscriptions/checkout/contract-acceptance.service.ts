@@ -8,7 +8,9 @@ export type AcceptanceContext =
   | 'REGULARIZATION'
   | 'EVOLUTION'
   | 'COMPLEMENTS'
-  | 'OWNERSHIP_TRANSFER';
+  | 'OWNERSHIP_TRANSFER'
+  // A versão nova aceita pela caixa de aviso das novidades (04/12/2026)
+  | 'VERSION_UPDATE';
 
 export interface CurrentTerms {
   id: string;

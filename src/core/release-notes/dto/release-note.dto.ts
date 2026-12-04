@@ -51,6 +51,30 @@ export class CreateReleaseNoteDto {
   @MaxLength(40)
   version?: string | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Exige o aceite do administrador da empresa ao abrir o sistema',
+  })
+  @IsOptional()
+  @IsBoolean()
+  requiresAcceptance?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'O contrato anexado: aceitar a novidade aceita esta versão',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  contractId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'O que muda no contrato, como aparece na caixa de aviso',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8000)
+  contractSummary?: string | null;
+
   @ApiProperty({ type: [ReleaseNoteItemDto] })
   @IsArray()
   @ArrayMaxSize(60)
@@ -77,6 +101,20 @@ export class UpdateReleaseNoteDto {
   @IsNotEmpty({ message: 'Dê um título à novidade' })
   @MaxLength(120)
   title?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  requiresAcceptance?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  contractId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8000)
+  contractSummary?: string | null;
 
   @IsOptional()
   @IsString()

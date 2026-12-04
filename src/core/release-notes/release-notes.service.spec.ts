@@ -165,4 +165,120 @@ describe('ReleaseNotesService', () => {
       NotFoundException,
     );
   });
+
+  // O aceite do administrador (04/12/2026): a novidade com aceite que a
+  // empresa ainda não aceitou, e o aceite que grava a novidade, o contrato
+  // anexado (registro jurídico) e deixa a novidade vista para quem aceitou
+  describe('aceite do administrador', () => {
+    const note = {
+      id: 'n-1',
+      title: 'Atualização',
+      summary: 'O que muda',
+      items: [],
+      plans: [],
+      highlight: true,
+      publishedAt: new Date('2026-12-04T10:00:00Z'),
+      requiresAcceptance: true,
+      contractId: 'ct-2',
+      contractSummary: 'Cláusula 5.11…',
+      contract: {
+        id: 'ct-2',
+        name: 'Contrato — versão 1.2',
+        version: 2,
+        contentUrl: '<p>texto</p>',
+      },
+    };
+
+    it('quem não é administrador não recebe pendência', async () => {
+      expect(await service.pending(reader, false)).toBeNull();
+      expect(prisma.releaseNote.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('a pendência é a mais nova com aceite que a empresa não aceitou', async () => {
+      prisma.releaseNote.findFirst.mockResolvedValue(note);
+      const pending = await service.pending(reader, true);
+      const where = prisma.releaseNote.findFirst.mock.calls[0][0].where;
+      expect(where.AND).toEqual(
+        expect.arrayContaining([
+          { requiresAcceptance: true },
+          { acceptances: { none: { companyId: 'c-1' } } },
+        ]),
+      );
+      expect(pending?.contract).toEqual({
+        id: 'ct-2',
+        name: 'Contrato — versão 1.2',
+        version: 2,
+        html: '<p>texto</p>',
+      });
+    });
+
+    it('o aceite grava a novidade, o contrato e a leitura de quem aceitou', async () => {
+      prisma.releaseNote.findFirst.mockResolvedValue(note);
+      prisma.company = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'c-1',
+          name: 'Gráfica',
+          legalName: 'Gráfica LTDA',
+          cnpj: '00.000.000/0001-00',
+          email: 'g@x.com',
+        }),
+      };
+      prisma.user.findUnique.mockResolvedValue({
+        name: 'Ana',
+        email: 'ana@x.com',
+      });
+      const tx = {
+        contractAcceptance: {
+          create: jest.fn().mockResolvedValue({ id: 'ca-1' }),
+        },
+        userContract: { upsert: jest.fn() },
+        releaseNoteAcceptance: { create: jest.fn() },
+        releaseNoteRead: { upsert: jest.fn() },
+      };
+      prisma.$transaction = jest.fn(async (fn) => fn(tx));
+      const result = await service.accept(reader, 'n-1', true, {
+        ipAddress: '1.2.3.4',
+        userAgent: 'teste',
+      });
+      expect(result).toMatchObject({ id: 'n-1', contractAcceptanceId: 'ca-1' });
+      expect(tx.contractAcceptance.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            contractId: 'ct-2',
+            contractVersion: 2,
+            context: 'VERSION_UPDATE',
+            companyId: 'c-1',
+            acceptedByUserId: 'u-1',
+            acceptedByName: 'Ana',
+            contractorType: 'PJ',
+            contractorName: 'Gráfica LTDA',
+            termsSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+          }),
+        }),
+      );
+      expect(tx.releaseNoteAcceptance.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            releaseNoteId: 'n-1',
+            companyId: 'c-1',
+            contractAcceptanceId: 'ca-1',
+          }),
+        }),
+      );
+      expect(tx.releaseNoteRead.upsert).toHaveBeenCalled();
+    });
+
+    it('sem ser administrador, o aceite é recusado', async () => {
+      await expect(service.accept(reader, 'n-1', false, {})).rejects.toThrow(
+        'administrador',
+      );
+    });
+
+    it('aceitar uma novidade que não está pendente é 404', async () => {
+      prisma.releaseNote.findFirst.mockResolvedValue(null);
+      await expect(service.accept(reader, 'n-1', true, {})).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
 });

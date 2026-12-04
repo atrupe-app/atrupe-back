@@ -643,27 +643,56 @@ model User {
 /// As novidades do sistema (19/11/2026): cada atualização que o Super Admin
 /// publica. O sino do topo, o aviso do painel e a página Novidades leem daqui
 model ReleaseNote {
-  id            String            @id @default(uuid())
-  title         String
+  id                 String                  @id @default(uuid())
+  title              String
   /// O resumo do sino e do aviso
-  summary       String
+  summary            String
   /// Rótulo da versão, opcional ("Novembro de 2026")
-  version       String?
+  version            String?
   /// As mudanças: [{ kind: NEW | IMPROVEMENT | FIX, text }]
-  items         Json              @default("[]")
+  items              Json                    @default("[]")
   /// Os planos que recebem; vazio = todos
-  plans         PlanType[]        @default([])
+  plans              PlanType[]              @default([])
   /// Abre o aviso "O que mudou" no painel na primeira vez
-  highlight     Boolean           @default(true)
+  highlight          Boolean                 @default(true)
   /// Nulo = rascunho; o cliente só vê a publicada
-  publishedAt   DateTime?
-  createdByName String?
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
-  reads         ReleaseNoteRead[]
+  publishedAt        DateTime?
+  /// Exige o aceite do administrador da empresa ao abrir o sistema (04/12/2026)
+  requiresAcceptance Boolean                 @default(false)
+  /// O contrato anexado: aceitar a novidade aceita também esta versão
+  contractId         String?
+  /// O que muda no contrato, como aparece na caixa de aviso
+  contractSummary    String?
+  createdByName      String?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  reads              ReleaseNoteRead[]
+  contract           Contract?               @relation(fields: [contractId], references: [id])
+  acceptances        ReleaseNoteAcceptance[]
 
   @@index([publishedAt])
   @@map("release_notes")
+}
+
+/// O aceite da novidade pela empresa (04/12/2026): o administrador aceitou,
+/// em nome da empresa, a atualização e, quando anexado, o contrato novo (o
+/// registro jurídico desse aceite fica em ContractAcceptance).
+model ReleaseNoteAcceptance {
+  id                   String      @id @default(uuid())
+  releaseNoteId        String
+  companyId            String
+  userId               String
+  userName             String
+  userEmail            String
+  contractAcceptanceId String?
+  ipAddress            String?
+  userAgent            String?
+  acceptedAt           DateTime    @default(now())
+  releaseNote          ReleaseNote @relation(fields: [releaseNoteId], references: [id], onDelete: Cascade)
+
+  @@unique([releaseNoteId, companyId])
+  @@index([companyId])
+  @@map("release_note_acceptances")
 }
 
 /// O que cada usuário já viu: o sino (seenAt) e o aviso do painel (announcedAt)
@@ -2917,6 +2946,7 @@ model Contract {
   createdAt     DateTime             @default(now())
   acceptedUsers UserContract[]
   acceptances   ContractAcceptance[]
+  releaseNotes  ReleaseNote[]
 
   @@map("contracts")
 }
@@ -2943,7 +2973,7 @@ model ContractAcceptance {
   contractVersion             Int
   companyId                   String
   subscriptionId              String?
-  context                     String // NEW_CONTRACT | REGULARIZATION | EVOLUTION | COMPLEMENTS | OWNERSHIP_TRANSFER
+  context                     String // NEW_CONTRACT | REGULARIZATION | EVOLUTION | COMPLEMENTS | OWNERSHIP_TRANSFER | VERSION_UPDATE (aceite da versão nova pela caixa de aviso)
   acceptedByUserId            String
   acceptedByName              String
   acceptedByEmail             String

@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { createHash } from 'crypto';
 import { PlanType, Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { PlanControlService } from '../plan/plan-control.service';
@@ -29,6 +35,9 @@ const NOTE_SELECT = {
   plans: true,
   highlight: true,
   publishedAt: true,
+  requiresAcceptance: true,
+  contractId: true,
+  contractSummary: true,
 } satisfies Prisma.ReleaseNoteSelect;
 
 /**
@@ -210,6 +219,176 @@ export class ReleaseNotesService {
   }
 
   // ---------------------------------------------------------------------
+  // Aceite do administrador (04/12/2026)
+  // ---------------------------------------------------------------------
+
+  /**
+   * A novidade com aceite que a empresa ainda não aceitou: a mais nova
+   * publicada, visível pelo plano, com o contrato anexado (texto inteiro)
+   * quando houver. Só o administrador recebe; os demais usuários seguem
+   * usando. Não há o corte pela criação do usuário: o aceite é da empresa.
+   */
+  async pending(reader: ReleaseReader, isAdmin: boolean) {
+    if (!isAdmin || !reader.companyId || reader.isSystemAdmin) return null;
+    const where = await this.visibleWhere(reader);
+    const note = await this.prisma.releaseNote.findFirst({
+      where: {
+        AND: [
+          where,
+          { requiresAcceptance: true },
+          { acceptances: { none: { companyId: reader.companyId } } },
+        ],
+      },
+      orderBy: { publishedAt: 'desc' },
+      select: {
+        ...NOTE_SELECT,
+        contract: {
+          select: { id: true, name: true, version: true, contentUrl: true },
+        },
+      },
+    });
+    if (!note) return null;
+    const { contract, ...rest } = note;
+    return {
+      ...rest,
+      contract: contract
+        ? {
+            id: contract.id,
+            name: contract.name,
+            version: contract.version,
+            html: contract.contentUrl ?? '',
+          }
+        : null,
+    };
+  }
+
+  /**
+   * O administrador aceita, em nome da empresa, a atualização e o contrato
+   * anexado. O aceite da novidade fica por empresa; o do contrato vai para
+   * ContractAcceptance (o registro jurídico, como na contratação), com o
+   * contexto VERSION_UPDATE, e para UserContract, que o modal "Contrato de
+   * Assinatura" lê. A novidade fica vista e anunciada para quem aceitou.
+   */
+  async accept(
+    reader: ReleaseReader,
+    id: string,
+    isAdmin: boolean,
+    client: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    if (!isAdmin || !reader.companyId) {
+      throw new ForbiddenException(
+        'Só o administrador da empresa aceita a atualização.',
+      );
+    }
+    const pending = await this.pending(reader, true);
+    if (!pending || pending.id !== id) {
+      throw new NotFoundException(RELEASE_NOTE_NOT_FOUND);
+    }
+    const company = await this.prisma.company.findUnique({
+      where: { id: reader.companyId },
+      select: {
+        id: true,
+        name: true,
+        legalName: true,
+        cnpj: true,
+        email: true,
+      },
+    });
+    if (!company) throw new NotFoundException('Empresa não encontrada');
+    const user = await this.prisma.user.findUnique({
+      where: { id: reader.userId },
+      select: { name: true, email: true },
+    });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+    const who = { name: user.name, email: user.email };
+    if (pending.contract && !pending.contract.html) {
+      throw new BadRequestException(
+        'O contrato anexado está sem texto: não dá para registrar o aceite.',
+      );
+    }
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      let contractAcceptanceId: string | null = null;
+      if (pending.contract) {
+        const acceptance = await tx.contractAcceptance.create({
+          data: {
+            contractId: pending.contract.id,
+            contractVersion: pending.contract.version,
+            termsSha256: createHash('sha256')
+              .update(pending.contract.html, 'utf8')
+              .digest('hex'),
+            companyId: company.id,
+            subscriptionId: null,
+            context: 'VERSION_UPDATE',
+            acceptedByUserId: reader.userId,
+            acceptedByName: who.name,
+            acceptedByEmail: who.email,
+            contractorType: company.cnpj ? 'PJ' : 'PF',
+            contractorDocument: company.cnpj ?? '',
+            contractorName: company.legalName || company.name,
+            contractorTradeName: company.name,
+            contractorEmail: company.email || who.email,
+            representativeIsSessionUser: true,
+            ipAddress: client.ipAddress ?? null,
+            userAgent: client.userAgent ?? null,
+          },
+          select: { id: true },
+        });
+        contractAcceptanceId = acceptance.id;
+        await tx.userContract.upsert({
+          where: {
+            userId_contractId: {
+              userId: reader.userId,
+              contractId: pending.contract.id,
+            },
+          },
+          create: {
+            userId: reader.userId,
+            contractId: pending.contract.id,
+            ipAddress: client.ipAddress ?? null,
+            userAgent: client.userAgent ?? null,
+          },
+          update: {},
+        });
+      }
+      await tx.releaseNoteAcceptance.create({
+        data: {
+          releaseNoteId: id,
+          companyId: company.id,
+          userId: reader.userId,
+          userName: who.name,
+          userEmail: who.email,
+          contractAcceptanceId,
+          ipAddress: client.ipAddress ?? null,
+          userAgent: client.userAgent ?? null,
+          acceptedAt: now,
+        },
+      });
+      await tx.releaseNoteRead.upsert({
+        where: {
+          releaseNoteId_userId: { releaseNoteId: id, userId: reader.userId },
+        },
+        create: {
+          releaseNoteId: id,
+          userId: reader.userId,
+          seenAt: now,
+          announcedAt: now,
+        },
+        update: { seenAt: now, announcedAt: now },
+      });
+      return { id, acceptedAt: now, contractAcceptanceId };
+    });
+  }
+
+  /** As versões do contrato, para o Super Admin anexar à novidade. */
+  async contracts() {
+    return this.prisma.contract.findMany({
+      orderBy: { version: 'desc' },
+      select: { id: true, name: true, version: true, createdAt: true },
+    });
+  }
+
+  // ---------------------------------------------------------------------
   // Super Admin
   // ---------------------------------------------------------------------
 
@@ -240,6 +419,9 @@ export class ReleaseNotesService {
         items: this.items(dto.items),
         plans: [...new Set(dto.plans ?? [])],
         highlight: dto.highlight ?? true,
+        requiresAcceptance: dto.requiresAcceptance ?? false,
+        contractId: dto.contractId || null,
+        contractSummary: dto.contractSummary?.trim() || null,
         createdByName: authorName ?? null,
       },
       select: NOTE_SELECT,
@@ -257,6 +439,15 @@ export class ReleaseNotesService {
           ? { version: dto.version?.trim() || null }
           : {}),
         ...(dto.items !== undefined ? { items: this.items(dto.items) } : {}),
+        ...(dto.requiresAcceptance !== undefined
+          ? { requiresAcceptance: dto.requiresAcceptance }
+          : {}),
+        ...(dto.contractId !== undefined
+          ? { contractId: dto.contractId || null }
+          : {}),
+        ...(dto.contractSummary !== undefined
+          ? { contractSummary: dto.contractSummary?.trim() || null }
+          : {}),
         ...(dto.plans !== undefined ? { plans: [...new Set(dto.plans)] } : {}),
         ...(dto.highlight !== undefined ? { highlight: dto.highlight } : {}),
       },

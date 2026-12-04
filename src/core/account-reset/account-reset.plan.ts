@@ -693,6 +693,8 @@ export const RESET_STEPS: ResetStep[] = [
 export const KEPT_MODELS = [
   // O registro do Super Admin é da Atrupe, não da conta
   'SystemAdminAuditLog',
+  // O aceite da novidade e do contrato é registro jurídico da empresa
+  'ReleaseNoteAcceptance',
   'CompanyHistory',
   'CompanySector',
   'Role',
