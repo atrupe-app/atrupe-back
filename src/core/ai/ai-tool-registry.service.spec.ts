@@ -143,6 +143,10 @@ describe('AiToolRegistry', () => {
       cashFrontQueue: jest.fn().mockResolvedValue({ waiting: 0 }),
       clientCredit: jest.fn(),
     };
+    const fiscalCheck = {
+      setupCheck: jest.fn().mockResolvedValue({ hasIssuer: true }),
+      recentRejections: jest.fn().mockResolvedValue({ count: 0 }),
+    };
     const planControl = {
       getCompanyPlanInfo: jest.fn().mockResolvedValue({
         features: Object.fromEntries(
@@ -166,9 +170,11 @@ describe('AiToolRegistry', () => {
         actions as any,
         proposals as any,
         lite as any,
+        fiscalCheck as any,
       ),
       proposals,
       lite,
+      fiscalCheck,
       planControl,
       drafts,
       actions,
@@ -743,5 +749,47 @@ describe('AiToolRegistry', () => {
       },
       user,
     );
+  });
+  describe('auxílio na nota fiscal (área 11 §10)', () => {
+    const names = (registry: AiToolRegistry, features: string[]) =>
+      registry
+        .getDefinitions(new Set(features))
+        .map((tool) => tool.function.name);
+
+    it('só oferece a conferência fiscal com o módulo de nota fiscal', () => {
+      const { registry } = makeRegistry();
+      expect(names(registry, ['ai_assistant'])).not.toContain(
+        'check_fiscal_setup',
+      );
+      expect(names(registry, ['ai_assistant', 'nota_fiscal'])).toEqual(
+        expect.arrayContaining([
+          'check_fiscal_setup',
+          'get_recent_invoice_rejections',
+        ]),
+      );
+    });
+
+    it('recusa pelo plano mesmo se o modelo chamar a ferramenta', async () => {
+      const { registry, fiscalCheck } = makeRegistry();
+      const result = await registry.execute('check_fiscal_setup', {}, user);
+      expect(result.status).toBe('denied');
+      expect(fiscalCheck.setupCheck).not.toHaveBeenCalled();
+    });
+
+    it('confere e lista as recusas com o módulo no plano', async () => {
+      const { registry, fiscalCheck } = makeRegistry({
+        features: ['ai_assistant', 'nota_fiscal'],
+      });
+      const check = await registry.execute('check_fiscal_setup', {}, user);
+      const rejections = await registry.execute(
+        'get_recent_invoice_rejections',
+        {},
+        user,
+      );
+      expect(check.status).toBe('success');
+      expect(rejections.status).toBe('success');
+      expect(fiscalCheck.setupCheck).toHaveBeenCalledWith(user);
+      expect(fiscalCheck.recentRejections).toHaveBeenCalledWith(user);
+    });
   });
 });

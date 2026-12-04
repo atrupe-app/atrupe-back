@@ -5,6 +5,7 @@ import { PrismaModule } from 'nestjs-prisma';
 import { AuthModule } from '../auth/auth.module';
 import { AcademyModule } from '../academy/academy.module';
 import { FiscalOnboardingModule } from '../fiscal/onboarding/fiscal-onboarding.module';
+import { InvoicyModule } from '../fiscal/invoicy/invoicy.module';
 import { PlanControlModule } from '../plan/plan-control.module';
 import { ReportModule } from '../../svc/report/report.module';
 import { QuotationModule } from '../sale/quotation/quotation.module';
@@ -16,6 +17,7 @@ import { AiActionService } from './ai-action.service';
 import { AiQuotationDraftService } from './ai-quotation-draft.service';
 import { AiProposalsService } from './ai-proposals.service';
 import { AiLiteQueryService } from './ai-lite-query.service';
+import { AiFiscalCheckService } from './ai-fiscal-check.service';
 import { AiHelpContentService } from './ai-help-content.service';
 import { AiModelSelectionService } from './ai-model-selection.service';
 import { AiOperationalQueryService } from './ai-operational-query.service';
@@ -35,6 +37,8 @@ import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
     AuthModule,
     AcademyModule,
     FiscalOnboardingModule,
+    // A checagem do emissor, reusada na conferência fiscal do assistente
+    InvoicyModule,
     PlanControlModule,
     ReportModule,
     // O "Aplicar" grava pelos serviços das telas: orçamento, produto e
@@ -51,6 +55,7 @@ import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
     AiQuotationDraftService,
     AiProposalsService,
     AiLiteQueryService,
+    AiFiscalCheckService,
     AiModelSelectionService,
     AiHelpContentService,
     AiOperationalQueryService,

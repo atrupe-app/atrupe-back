@@ -29,6 +29,10 @@ import { AiProposalsService } from './ai-proposals.service';
 import { AiSafetyService } from './ai-safety.service';
 import { AI_FEATURE } from './ai-usage.service';
 import {
+  AiFiscalCheckDeniedError,
+  AiFiscalCheckService,
+} from './ai-fiscal-check.service';
+import {
   AiRequestUser,
   AiToolDefinition,
   AiToolExecutionResult,
@@ -68,6 +72,9 @@ const TOOL_FEATURES: Record<string, string[]> = {
   get_cash_status: ['cash_control'],
   get_cash_front_queue: ['pdv_screen'],
   get_client_credit: ['credit_limit_configuration'],
+  // O auxílio na nota fiscal (área 11 §10): só com o módulo de nota fiscal
+  check_fiscal_setup: ['nota_fiscal'],
+  get_recent_invoice_rejections: ['nota_fiscal'],
 };
 
 /**
@@ -107,6 +114,7 @@ export class AiToolRegistry {
     private readonly actions: AiActionService,
     private readonly proposals: AiProposalsService,
     private readonly lite: AiLiteQueryService,
+    private readonly fiscalCheck: AiFiscalCheckService,
   ) {}
 
   /** Os recursos de plano da empresa, lidos uma vez por mensagem. */
@@ -219,6 +227,14 @@ export class AiToolRegistry {
       this.tool(
         'get_fiscal_setup_context',
         'Consulta somente a disponibilidade e o estagio de configuracao do modulo fiscal da empresa logada. Use para personalizar orientacoes sobre ativacao ou emissao fiscal.',
+      ),
+      this.tool(
+        'check_fiscal_setup',
+        'Confere a configuração fiscal da empresa: pendências de cada emissor (CNPJ, inscrição estadual, endereço, certificado, CSC e numeração), certificado vencido ou que vence em até 30 dias, produtos sem NCM próprio, com CST do outro regime e serviços sem código de serviço. Use quando pedirem para conferir a configuração fiscal ou perguntarem por que não conseguem emitir. Só consulta.',
+      ),
+      this.tool(
+        'get_recent_invoice_rejections',
+        'Lista as notas (NF-e, NFS-e e NFC-e) recusadas nos últimos 30 dias, com o motivo devolvido pela SEFAZ ou pela prefeitura. Use quando perguntarem por que a nota foi recusada ou rejeitada. Só consulta.',
       ),
       this.tool(
         'get_company_basic_context',
@@ -471,6 +487,13 @@ export class AiToolRegistry {
             name,
             await this.helpContent.getFiscalSetupContext(user),
           );
+        case 'check_fiscal_setup':
+          return this.success(name, await this.fiscalCheck.setupCheck(user));
+        case 'get_recent_invoice_rejections':
+          return this.success(
+            name,
+            await this.fiscalCheck.recentRejections(user),
+          );
         case 'get_company_basic_context':
           return this.success(
             name,
@@ -536,6 +559,9 @@ export class AiToolRegistry {
         return this.denied(name, error.reason);
       }
       if (error instanceof AiRegistrationQueryDeniedError) {
+        return this.denied(name, error.reason);
+      }
+      if (error instanceof AiFiscalCheckDeniedError) {
         return this.denied(name, error.reason);
       }
       if (error instanceof AiProposalDeniedError) {
