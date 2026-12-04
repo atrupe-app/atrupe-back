@@ -4,6 +4,7 @@
 ALTER TABLE "release_notes" ADD COLUMN "requiresAcceptance" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "release_notes" ADD COLUMN "contractId" TEXT;
 ALTER TABLE "release_notes" ADD COLUMN "contractSummary" TEXT;
+ALTER TABLE "release_notes" ADD COLUMN "movesToNewVersion" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "release_notes" ADD CONSTRAINT "release_notes_contractId_fkey" FOREIGN KEY ("contractId") REFERENCES "contracts"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 CREATE TABLE "release_note_acceptances" (

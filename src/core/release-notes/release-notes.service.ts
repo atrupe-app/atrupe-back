@@ -2,12 +2,14 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PlanType, Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { PlanControlService } from '../plan/plan-control.service';
+import { BetaChannelService } from '../auth/beta-channel.service';
 import {
   CreateReleaseNoteDto,
   PublishReleaseNoteDto,
@@ -38,6 +40,7 @@ const NOTE_SELECT = {
   requiresAcceptance: true,
   contractId: true,
   contractSummary: true,
+  movesToNewVersion: true,
 } satisfies Prisma.ReleaseNoteSelect;
 
 /**
@@ -54,9 +57,11 @@ const NOTE_SELECT = {
  */
 @Injectable()
 export class ReleaseNotesService {
+  private readonly logger = new Logger(ReleaseNotesService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly planControl: PlanControlService,
+    private readonly betaChannel?: BetaChannelService,
   ) {}
 
   /**
@@ -268,6 +273,8 @@ export class ReleaseNotesService {
    * ContractAcceptance (o registro jurídico, como na contratação), com o
    * contexto VERSION_UPDATE, e para UserContract, que o modal "Contrato de
    * Assinatura" lê. A novidade fica vista e anunciada para quem aceitou.
+   * Com "passa para a versão nova", a empresa entra na lista do canal novo
+   * na hora (Maicol, 04/12/2026): quem não aceita fica na versão atual.
    */
   async accept(
     reader: ReleaseReader,
@@ -307,7 +314,7 @@ export class ReleaseNotesService {
       );
     }
     const now = new Date();
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       let contractAcceptanceId: string | null = null;
       if (pending.contract) {
         const acceptance = await tx.contractAcceptance.create({
@@ -378,6 +385,20 @@ export class ReleaseNotesService {
       });
       return { id, acceptedAt: now, contractAcceptanceId };
     });
+    // O aceite já está gravado; a passagem para a versão nova vem depois, e
+    // se falhar (canal fechado) o aceite vale e o Super Admin passa a empresa
+    let moved = false;
+    if (pending.movesToNewVersion && this.betaChannel) {
+      try {
+        await this.betaChannel.setCompany(company.id, true, reader.userId);
+        moved = true;
+      } catch (error) {
+        this.logger.warn(
+          `Aceite gravado, mas a empresa ${company.id} não passou para a versão nova: ${(error as Error).message}`,
+        );
+      }
+    }
+    return { ...result, moved };
   }
 
   /** As versões do contrato, para o Super Admin anexar à novidade. */
@@ -422,6 +443,7 @@ export class ReleaseNotesService {
         requiresAcceptance: dto.requiresAcceptance ?? false,
         contractId: dto.contractId || null,
         contractSummary: dto.contractSummary?.trim() || null,
+        movesToNewVersion: dto.movesToNewVersion ?? false,
         createdByName: authorName ?? null,
       },
       select: NOTE_SELECT,
@@ -447,6 +469,9 @@ export class ReleaseNotesService {
           : {}),
         ...(dto.contractSummary !== undefined
           ? { contractSummary: dto.contractSummary?.trim() || null }
+          : {}),
+        ...(dto.movesToNewVersion !== undefined
+          ? { movesToNewVersion: dto.movesToNewVersion }
           : {}),
         ...(dto.plans !== undefined ? { plans: [...new Set(dto.plans)] } : {}),
         ...(dto.highlight !== undefined ? { highlight: dto.highlight } : {}),

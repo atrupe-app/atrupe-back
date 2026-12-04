@@ -663,6 +663,8 @@ model ReleaseNote {
   contractId         String?
   /// O que muda no contrato, como aparece na caixa de aviso
   contractSummary    String?
+  /// Ao aceitar, a empresa passa para a versão nova (o canal "beta"), na hora
+  movesToNewVersion  Boolean                 @default(false)
   createdByName      String?
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt

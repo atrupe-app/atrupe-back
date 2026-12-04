@@ -75,6 +75,13 @@ export class CreateReleaseNoteDto {
   @MaxLength(8000)
   contractSummary?: string | null;
 
+  @ApiPropertyOptional({
+    description: 'Ao aceitar, a empresa passa para a versão nova, na hora',
+  })
+  @IsOptional()
+  @IsBoolean()
+  movesToNewVersion?: boolean;
+
   @ApiProperty({ type: [ReleaseNoteItemDto] })
   @IsArray()
   @ArrayMaxSize(60)
@@ -115,6 +122,10 @@ export class UpdateReleaseNoteDto {
   @IsString()
   @MaxLength(8000)
   contractSummary?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  movesToNewVersion?: boolean;
 
   @IsOptional()
   @IsString()
