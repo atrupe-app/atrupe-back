@@ -483,6 +483,16 @@ export class ReportController {
     return this.reportService.getCommissionTable(companyId, filters);
   }
 
+  // O cabeçalho do PDF de comissões: exportar é de quem tem "Edita" nas
+  // comissões (SEG-3), sem depender do relatório de vendas
+  @Get('commission/pdf-data')
+  @HasAnyPermission({ action: 'edit', resource: 'reports:commission' })
+  @RequireUnblocked()
+  async getCommissionPdfData(@Req() req: Request) {
+    const companyId = (req as any).user?.companyId;
+    return this.reportService.getCommissionPdfCompany(companyId);
+  }
+
   // ============== PRODUCTS SOLD REPORT ==============
   // Usa a permissão do relatório de vendas: é a mesma base de dados e assim
   // quem já vê vendas passa a ver produtos sem configurar cargo.

@@ -4183,6 +4183,44 @@ export class ReportService {
       });
   }
 
+  /**
+   * A empresa do cabeçalho do PDF de comissões. O PDF lia a empresa do
+   * pdf-data do relatório de vendas, que passou a pedir o "Edita" de vendas
+   * (SEG-3, 03/12/2026): quem exporta comissões sem exportar vendas ficava
+   * sem o PDF. Daqui sai só a empresa, no formato dos outros pdf-data.
+   */
+  async getCommissionPdfCompany(companyId: string) {
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      include: { address: true },
+    });
+    const companyAddress = company?.address?.[0];
+    return {
+      company: {
+        name: company?.name,
+        cnpj: company?.cnpj,
+        logoUrl: company?.logoUrl,
+        email: company?.email,
+        siteUrl: company?.siteUrl,
+        phone: company?.phone,
+        address: companyAddress
+          ? {
+              street: companyAddress.street,
+              number: companyAddress.number,
+              neighborhood: companyAddress.neighborhood,
+              city: companyAddress.city,
+              state: companyAddress.state,
+            }
+          : undefined,
+        socialNetworks: {
+          instagram: company?.instagram,
+          facebook: company?.facebook,
+          linkedin: company?.linkedin,
+        },
+      },
+    };
+  }
+
   async getCommissionSummary(
     companyId: string,
     filters: CommissionReportFilterDto,
