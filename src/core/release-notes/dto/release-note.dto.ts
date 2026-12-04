@@ -25,6 +25,13 @@ export class ReleaseNoteItemDto {
   @IsIn(RELEASE_ITEM_KINDS as unknown as string[])
   kind: ReleaseItemKind;
 
+  /** O recurso, em poucas palavras (a caixa de aviso mostra como título) */
+  @ApiPropertyOptional({ example: 'Telas mais rápidas' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  title?: string | null;
+
   @ApiProperty({ example: 'O orçamento agora pede a condição de pagamento' })
   @IsString()
   @IsNotEmpty({ message: 'Escreva a mudança' })
