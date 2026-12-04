@@ -107,6 +107,26 @@ Nos comandos abaixo, `<acesso>` é esse comando `ssh` inteiro, com o `ubuntu@52.
 Repita o envio dos arquivos do passo 1 (os segredos só quando mudarem) e rode o `implantar.sh` de novo. Ele
 migra o banco do Chatwoot, recria só o que mudou e reaplica a marca e o tema.
 
+### Mudanças nossas no robô do kit
+
+O `kit.json` guarda a impressão (sha256) de cada arquivo do kit como ele veio. Os arquivos abaixo foram
+mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a versão nova (o teste
+`atendimento/testes/robo-espera.test.mjs` diz se a espera pela equipe continua valendo).
+
+- **03/12/2026, `bot/src/bot.mjs` e `bot/src/prompt.mjs`: o robô não fica mudo esperando a equipe.**
+  - **O que mudou:**
+    - Depois que o robô passa a conversa, se ninguém da equipe respondeu ainda, ele segue respondendo as
+      perguntas novas. A pessoa pedir a equipe de novo recebe "a equipe já foi avisada".
+    - A primeira resposta da equipe encerra isso.
+    - Teto: o dobro do limite de respostas.
+  - **Antes:** a conversa aberta ficava sem resposta até alguém da equipe aparecer, inclusive fora do
+    horário.
+  - **Passagem:** o robô passa na hora quando a pessoa pede, em reclamação séria, cobrança contestada ou
+    risco. Nos outros casos, oferece antes ("continuar comigo ou falar com alguém da equipe?").
+  - **Lacunas:** a resposta que oferece a equipe por não saber também entra nas lacunas (categoria
+    `nao_sei`).
+  - **Para valer no ar:** mande os arquivos e rode o `implantar.sh` (seção acima). O robô é reconstruído.
+
 ## Backup
 
 A AWS Backup copia o disco da instância todo dia às 02:00 (horário de Brasília) e guarda 7 dias. O disco
