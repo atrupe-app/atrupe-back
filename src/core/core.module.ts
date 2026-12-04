@@ -38,6 +38,7 @@ import { SystemSettingsModule } from './system-settings/system-settings.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { AiModule } from './ai/ai.module';
 import { OwnershipModule } from './ownership/ownership.module';
+import { ReleaseNotesModule } from './release-notes/release-notes.module';
 import { AccountResetModule } from './account-reset/account-reset.module';
 import { AtendimentoModule } from './atendimento/atendimento.module';
 
@@ -83,6 +84,8 @@ import { AtendimentoModule } from './atendimento/atendimento.module';
     AiModule,
     OwnershipModule,
     AccountResetModule,
+    // As novidades e a atualização com aceite (recorte para a produção, 04/12/2026)
+    ReleaseNotesModule,
     AtendimentoModule,
   ],
 })

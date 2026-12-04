@@ -388,6 +388,8 @@ export const RESET_STEPS: ResetStep[] = [
  * trilhas de auditoria.
  */
 export const KEPT_MODELS = [
+  // O aceite da novidade e do contrato é registro jurídico da empresa
+  'ReleaseNoteAcceptance',
   'CompanyHistory',
   'CompanySector',
   'Role',

@@ -9,99 +9,99 @@ datasource db {
 }
 
 model Company {
-  id                    String                    @id @default(uuid())
-  name                  String // Nome Fantasia
-  createdAt             DateTime                  @default(now())
-  isActive              Boolean                   @default(true)
-  updatedAt             DateTime?                 @updatedAt
-  blockLevel            BlockLevel                @default(NONE)
-  blockedAt             DateTime?
-  blockReason           String?
-  cnpj                  String?
-  legalName             String? // Razão Social
-  municipalRegistration String?
-  stateRegistration     String?
-  email                 String?
-  favIconUrl            String?
-  logoUrl               String?
-  mobile                String?
-  phone                 String?
-  siteUrl               String?
-  textAfterItems        String?
-  textBeforeItems       String?
-  principalCompanyId    String?
+  id                     String                         @id @default(uuid())
+  name                   String // Nome Fantasia
+  createdAt              DateTime                       @default(now())
+  isActive               Boolean                        @default(true)
+  updatedAt              DateTime?                      @updatedAt
+  blockLevel             BlockLevel                     @default(NONE)
+  blockedAt              DateTime?
+  blockReason            String?
+  cnpj                   String?
+  legalName              String? // Razão Social
+  municipalRegistration  String?
+  stateRegistration      String?
+  email                  String?
+  favIconUrl             String?
+  logoUrl                String?
+  mobile                 String?
+  phone                  String?
+  siteUrl                String?
+  textAfterItems         String?
+  textBeforeItems        String?
+  principalCompanyId     String?
   // Titular da conta: quem responde por ela perante a Atrupe. Nasce com quem
   // criou a conta e só muda por transferência de titularidade. Sem chave
   // estrangeira de propósito: excluir o usuário não pode travar a empresa.
-  ownerUserId           String?
+  ownerUserId            String?
   // Quando uma transferência de titularidade trocou o CNPJ: os emissores e as
   // notas de antes pertencem ao CNPJ anterior — ficam como histórico, sem
   // manipulação, e a configuração fiscal recomeça do zero.
-  fiscalResetAt         DateTime?
-  facebook              String?
-  instagram             String?
-  linkedin              String?
-  unitDefaults          Json?
-  cnae                  String?
-  partnerKey            String?
-  accessKey             String?
-  deliveryType          DeliveryType[]
-  DigitalCertificate    DigitalCertificate?
-  AcademyProgress       AcademyProgress[]
-  address               Address[]
-  assetTypes            AssetType[]
-  assets                Asset[]
-  bankAccounts          BankAccount[]
-  cashControls          CashRegister[]
-  categories            Category[]
-  clients               Client[]
-  creditLimitDefault    CreditLimitDefault[]
-  customer              Customer[]
-  deliverySchedule      DeliverySchedule[]
-  employees             Employee[]
-  financialFlows        FinancialFlow[]
-  invoices              Invoice[]
-  language              Language[]
-  nature                Nature[]
-  payables              Payable[]
-  paymentConditions     PaymentCondition[]
-  Plan                  Plan[]
-  products              Product[]
-  reasons               Reasons[]
-  receivables           Receivable[]
-  roles                 Role[]
-  PayrollSetup          PayrollSetup[]
-  payrollTemplates      PayrollTemplate[]
-  payroll               Payroll[]
-  saleSeries            SaleSeries[]
-  scheduledExpenses     ScheduledExpense[]
-  sellerProfile         SellerProfile[]
-  quotationTag          QuotationTag[]
-  subCategory           SubCategory[]
-  Subscription          Subscription[]
-  suppliers             Supplier[]
-  parentCompany         Company?                  @relation("CompanyHierarchy", fields: [principalCompanyId], references: [id])
-  subsidiaries          Company[]                 @relation("CompanyHierarchy")
-  mainQuotations        Quotation[]               @relation("MainCompany")
-  fiscalQuotations      Quotation[]               @relation("FiscalSubCompany")
-  sectors               CompanySector[]           @relation("CompanyToCompanySector")
-  history               CompanyHistory[]
-  importLogs            ImportLog[]
-  migrationRuns         MigrationRun[]
-  invoicyConfigs        InvoicyConfig[]
-  fiscalOnboarding      FiscalOnboardingRequest[]
+  fiscalResetAt          DateTime?
+  facebook               String?
+  instagram              String?
+  linkedin               String?
+  unitDefaults           Json?
+  cnae                   String?
+  partnerKey             String?
+  accessKey              String?
+  deliveryType           DeliveryType[]
+  DigitalCertificate     DigitalCertificate?
+  AcademyProgress        AcademyProgress[]
+  address                Address[]
+  assetTypes             AssetType[]
+  assets                 Asset[]
+  bankAccounts           BankAccount[]
+  cashControls           CashRegister[]
+  categories             Category[]
+  clients                Client[]
+  creditLimitDefault     CreditLimitDefault[]
+  customer               Customer[]
+  deliverySchedule       DeliverySchedule[]
+  employees              Employee[]
+  financialFlows         FinancialFlow[]
+  invoices               Invoice[]
+  language               Language[]
+  nature                 Nature[]
+  payables               Payable[]
+  paymentConditions      PaymentCondition[]
+  Plan                   Plan[]
+  products               Product[]
+  reasons                Reasons[]
+  receivables            Receivable[]
+  roles                  Role[]
+  PayrollSetup           PayrollSetup[]
+  payrollTemplates       PayrollTemplate[]
+  payroll                Payroll[]
+  saleSeries             SaleSeries[]
+  scheduledExpenses      ScheduledExpense[]
+  sellerProfile          SellerProfile[]
+  quotationTag           QuotationTag[]
+  subCategory            SubCategory[]
+  Subscription           Subscription[]
+  suppliers              Supplier[]
+  parentCompany          Company?                       @relation("CompanyHierarchy", fields: [principalCompanyId], references: [id])
+  subsidiaries           Company[]                      @relation("CompanyHierarchy")
+  mainQuotations         Quotation[]                    @relation("MainCompany")
+  fiscalQuotations       Quotation[]                    @relation("FiscalSubCompany")
+  sectors                CompanySector[]                @relation("CompanyToCompanySector")
+  history                CompanyHistory[]
+  importLogs             ImportLog[]
+  migrationRuns          MigrationRun[]
+  invoicyConfigs         InvoicyConfig[]
+  fiscalOnboarding       FiscalOnboardingRequest[]
   environmentCredentials CompanyEnvironmentCredential[]
   fiscalDrafts           FiscalStandaloneDraft[]
-  nfes                  Nfe[]
-  nfses                 Nfse[]
-  nfseServicos          NfseServico[]
-  nfces                 Nfce[]
-  cfopConfigs           CfopConfig[]
-  operationNatures      OperationNature[]
-  aiConversations       AiConversation[]
-  contactSources              ContactSource[]
-  hiddenContactSources        CompanyHiddenContactSource[]
-  dataResets                  CompanyDataReset[]
+  nfes                   Nfe[]
+  nfses                  Nfse[]
+  nfseServicos           NfseServico[]
+  nfces                  Nfce[]
+  cfopConfigs            CfopConfig[]
+  operationNatures       OperationNature[]
+  aiConversations        AiConversation[]
+  contactSources         ContactSource[]
+  hiddenContactSources   CompanyHiddenContactSource[]
+  dataResets             CompanyDataReset[]
 
   @@map("companies")
 }
@@ -211,17 +211,17 @@ model Role {
 }
 
 model SellerProfile {
-  id                        String     @id @default(uuid())
+  id                        String       @id @default(uuid())
   name                      String
-  isActive                  Boolean    @default(true)
+  isActive                  Boolean      @default(true)
   companyId                 String
   commission                Float?
   maxDiscount               Float?
   minValue                  Float?
-  canApprovePreRegistration Boolean    @default(false)
-  canCancelSale             Boolean    @default(false)
+  canApprovePreRegistration Boolean      @default(false)
+  canCancelSale             Boolean      @default(false)
   employees                 Employee[]
-  company                   Company    @relation(fields: [companyId], references: [id])
+  company                   Company      @relation(fields: [companyId], references: [id])
   allowedSeries             SaleSeries[] @relation("SeriesAllowedProfiles")
 
   @@map("seller_profile")
@@ -264,11 +264,11 @@ model Contact {
 }
 
 model ContactSource {
-  id              String                         @id @default(uuid())
-  name            String
-  companyId       String?
-  company         Company?                       @relation(fields: [companyId], references: [id])
-  quotations      Quotation[]
+  id                String                       @id @default(uuid())
+  name              String
+  companyId         String?
+  company           Company?                     @relation(fields: [companyId], references: [id])
+  quotations        Quotation[]
   hiddenByCompanies CompanyHiddenContactSource[]
 
   @@map("contact_sources")
@@ -464,39 +464,40 @@ model EmployeeHistory {
 }
 
 model User {
-  id                   String              @id @default(uuid())
+  id                   String                 @id @default(uuid())
   password             String
-  email                String              @unique
+  email                String                 @unique
   name                 String
-  createdAt            DateTime            @default(now())
-  updatedAt            DateTime?           @updatedAt
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime?              @updatedAt
   avatar               String?
-  isActive             Boolean             @default(true)
+  isActive             Boolean                @default(true)
   resetPasswordExpires DateTime?
   resetPasswordToken   String?
   phone                String?
-  isVerified           Boolean             @default(false)
+  isVerified           Boolean                @default(false)
   customerId           String?
-  signupEventId        String?             @unique
+  signupEventId        String?                @unique
   signupOppref         String?
   signupUtm            Json?
   signupGclid          String?
   employee             Employee[]
   userContract         UserContract[]
   userRole             UserRole[]
-  receivableHistory    ReceivableHistory[] @relation("ReceivableHistoryUser")
-  payableHistory       PayableHistory[]    @relation("PayableHistoryUser")
-  employeeHistory      EmployeeHistory[]   @relation("EmployeeHistoryUser")
-  quotationHistory     QuotationHistory[]  @relation("QuotationHistoryUser")
-  orderHistory         OrderHistory[]      @relation("OrderHistoryUser")
-  companyHistory       CompanyHistory[]    @relation("CompanyHistoryUser")
+  receivableHistory    ReceivableHistory[]    @relation("ReceivableHistoryUser")
+  payableHistory       PayableHistory[]       @relation("PayableHistoryUser")
+  employeeHistory      EmployeeHistory[]      @relation("EmployeeHistoryUser")
+  quotationHistory     QuotationHistory[]     @relation("QuotationHistoryUser")
+  orderHistory         OrderHistory[]         @relation("OrderHistoryUser")
+  companyHistory       CompanyHistory[]       @relation("CompanyHistoryUser")
   fiscalHistory        InvoicyConfigHistory[] @relation("FiscalHistoryUser")
   userActivities       UserActivity[]
   userActivityEvents   UserActivityEvent[]
   importLogs           ImportLog[]
-  migrationRuns        MigrationRun[] @relation("MigrationRunStartedBy")
+  migrationRuns        MigrationRun[]         @relation("MigrationRunStartedBy")
   aiConversations      AiConversation[]
-  customer             Customer?           @relation(fields: [customerId], references: [id])
+  customer             Customer?              @relation(fields: [customerId], references: [id])
+  releaseNoteReads     ReleaseNoteRead[]
 
   @@index([email])
   @@map("users")
@@ -977,12 +978,11 @@ model PaymentCondition {
   payableInstallments         PayableInstallment[]
   receivableInstallments      ReceivableInstallment[]
   quotationInstallments       QuotationInstallment[]
+  // Fiscal: generate invoice on approval
+  generateInvoice             Boolean                       @default(false) // Auto-generate NF on order approval?
+  invoiceType                 InvoiceType? // NFE, NFSE, NFCE, or null
 
   @@unique([companyId, legacyId])
-  // Fiscal: generate invoice on approval
-  generateInvoice Boolean      @default(false) // Auto-generate NF on order approval?
-  invoiceType     InvoiceType? // NFE, NFSE, NFCE, or null
-
   @@map("payment_conditions")
 }
 
@@ -1219,7 +1219,7 @@ model DeliveryInfo {
   quotationId         String            @unique
   daysAfterApproval   Int?
   estimatedDate       DateTime?
-  deliveryTime        String?           // HH:MM — horário de entrega exibido no PDF
+  deliveryTime        String? // HH:MM — horário de entrega exibido no PDF
   deliveryDisplayMode String?           @default("DAYS") // DAYS | DATE
   modality            String            @default("Indefinida")
   cost                Float?
@@ -1668,23 +1668,23 @@ model SubscriptionHistory {
 }
 
 model Subscription {
-  id                   String                @id @default(uuid())
-  createdAt            DateTime              @default(now())
-  updatedAt            DateTime?             @updatedAt
-  companyId            String?
-  additionalUsers      Int                   @default(0)
-  asaasSubscriptionId  String                @unique
-  customerId           String                @map("customer_id")
-  nextDueDate          DateTime
-  planId               String                @map("plan_id")
-  value                Float
-  status               SubscriptionStatus    @default(ACTIVE)
-  billingType          BillingType           @default(CREDIT_CARD)
-  cycle                Cycle                 @default(MONTHLY)
-  couponId             String?
-  couponCode           String? // Desnormalizado para display
-  discountValue        Float? // Valor do desconto aplicado (centavos)
-  discountType         DiscountType?
+  id                     String                @id @default(uuid())
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime?             @updatedAt
+  companyId              String?
+  additionalUsers        Int                   @default(0)
+  asaasSubscriptionId    String                @unique
+  customerId             String                @map("customer_id")
+  nextDueDate            DateTime
+  planId                 String                @map("plan_id")
+  value                  Float
+  status                 SubscriptionStatus    @default(ACTIVE)
+  billingType            BillingType           @default(CREDIT_CARD)
+  cycle                  Cycle                 @default(MONTHLY)
+  couponId               String?
+  couponCode             String? // Desnormalizado para display
+  discountValue          Float? // Valor do desconto aplicado (centavos)
+  discountType           DiscountType?
   // Contratação e preço. Opcionais porque as assinaturas antigas não têm
   // esses dados — e assinatura sem contractedAt não gera crédito de evolução.
   contractedAt           DateTime? // quando a contratação foi registrada
@@ -1699,43 +1699,43 @@ model Subscription {
   billingMode            String?
   installmentCount       Int? // em quantas vezes o anual é parcelado
   asaasInstallmentId     String? // o parcelamento do período em curso
-  Company              Company?              @relation(fields: [companyId], references: [id])
-  customer             Customer              @relation(fields: [customerId], references: [id])
-  plan                 Plan                  @relation(fields: [planId], references: [id])
-  coupon               Coupon?               @relation(fields: [couponId], references: [id])
-  subscriptionFeatures SubscriptionFeature[]
-  payments             Payment[]
-  history              SubscriptionHistory[]
+  Company                Company?              @relation(fields: [companyId], references: [id])
+  customer               Customer              @relation(fields: [customerId], references: [id])
+  plan                   Plan                  @relation(fields: [planId], references: [id])
+  coupon                 Coupon?               @relation(fields: [couponId], references: [id])
+  subscriptionFeatures   SubscriptionFeature[]
+  payments               Payment[]
+  history                SubscriptionHistory[]
 
   @@map("subscriptions")
 }
 
 model Payment {
-  id                String             @id @default(uuid())
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime?          @updatedAt
-  subscriptionId    String?
-  subscription      Subscription?      @relation(fields: [subscriptionId], references: [id])
-  asaasPaymentId    String             @unique
-  asaasCustomerId   String
-  value             Float
-  dueDate           DateTime
-  billingType       BillingType
-  status            AsaasPaymentStatus @default(PENDING)
-  description       String?
-  externalReference String? // TODO: Remover, este é o próprio id do payment
-  invoiceUrl        String?
-  bankSlipUrl       String?
-  pixQrCode         String?
-  pixCopyPaste      String?
-  confirmedDate     DateTime?
-  paymentDate       DateTime?
+  id                 String             @id @default(uuid())
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime?          @updatedAt
+  subscriptionId     String?
+  subscription       Subscription?      @relation(fields: [subscriptionId], references: [id])
+  asaasPaymentId     String             @unique
+  asaasCustomerId    String
+  value              Float
+  dueDate            DateTime
+  billingType        BillingType
+  status             AsaasPaymentStatus @default(PENDING)
+  description        String?
+  externalReference  String? // TODO: Remover, este é o próprio id do payment
+  invoiceUrl         String?
+  bankSlipUrl        String?
+  pixQrCode          String?
+  pixCopyPaste       String?
+  confirmedDate      DateTime?
+  paymentDate        DateTime?
   // Período coberto e composição do valor: base do crédito proporcional.
-  periodStart       DateTime?
-  periodEnd         DateTime?
-  grossValue        Float? // valor do ciclo após mês grátis e cupom, antes do crédito (reais)
-  creditApplied     Float? // crédito de evolução abatido desta cobrança (reais)
-  kind              String? // CONTRACT | EVOLUTION | RENEWAL (nulo: renovação gerada pelo Asaas)
+  periodStart        DateTime?
+  periodEnd          DateTime?
+  grossValue         Float? // valor do ciclo após mês grátis e cupom, antes do crédito (reais)
+  creditApplied      Float? // crédito de evolução abatido desta cobrança (reais)
+  kind               String? // CONTRACT | EVOLUTION | RENEWAL (nulo: renovação gerada pelo Asaas)
   asaasInstallmentId String? // o parcelamento de que esta cobrança é parcela
   installmentNumber  Int? // 1..N dentro do parcelamento
 
@@ -1769,13 +1769,15 @@ model SubscriptionFeature {
 }
 
 model Contract {
-  id            String         @id @default(uuid())
+  id            String               @id @default(uuid())
   name          String
   contentUrl    String
   version       Int
-  createdAt     DateTime       @default(now())
+  createdAt     DateTime             @default(now())
   acceptedUsers UserContract[]
   acceptances   ContractAcceptance[]
+
+  releaseNotes ReleaseNote[]
 
   @@map("contracts")
 }
@@ -2297,32 +2299,32 @@ enum MigrationRunStatus {
 /// API apenas dispara e devolve o identificador; quem escreve aqui é o próprio
 /// script, então o acompanhamento sobrevive a um reinício da API.
 model MigrationRun {
-  id         String    @id @default(uuid())
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime? @updatedAt
+  id        String    @id @default(uuid())
+  createdAt DateTime  @default(now())
+  updatedAt DateTime? @updatedAt
 
-  companyId  String
-  company    Company   @relation(fields: [companyId], references: [id])
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
 
   // Nome da base no legado, no formato acn_000000.
   legacyBase String
 
   // Simulação não grava nada; serve para conferir antes da carga.
-  dryRun     Boolean   @default(true)
+  dryRun Boolean @default(true)
 
   status     MigrationRunStatus @default(QUEUED)
   startedAt  DateTime?
   finishedAt DateTime?
 
   // Contagens por entidade, como o relatório do script.
-  summary    Json?
+  summary       Json?
   // Linhas recusadas, para o suporte encaminhar ao time.
-  errors     Json?
+  errors        Json?
   // Motivo de uma falha que interrompeu a execução inteira.
   failureReason String?
 
   startedById String
-  startedBy   User    @relation("MigrationRunStartedBy", fields: [startedById], references: [id])
+  startedBy   User   @relation("MigrationRunStartedBy", fields: [startedById], references: [id])
 
   @@index([companyId])
   @@index([status])
@@ -2414,19 +2416,19 @@ model InvoicyConfig {
   emitCrt Int? @default(1) // 1=Simples Nacional, 2=SN Excesso, 3=Regime Normal
 
   // Configurações fiscais padrão
-  defaultNcm             String? // NCM padrão para novos produtos (ex: 49119900)
-  codigoServico          String?
-  aliquotaIss            Float?
+  defaultNcm               String? // NCM padrão para novos produtos (ex: 49119900)
+  codigoServico            String?
+  aliquotaIss              Float?
   // Regime Especial de Tributação (NFS-e). 1..6 é a enumeração ABRASF
   // (1=Microempresa municipal, 2=Estimativa, 3=Sociedade de profissionais,
   // 4=Cooperativa, 5=MEI, 6=ME/EPP); 7..16 são valores exclusivos do provedor
   // da prefeitura (Elotech/GLC, E&L, Digifred, SEMFAZ, NF-Eletrônica,
   // PRODEVAL). Alguns municípios exigem, outros recusam; nulo omite a tag.
   regimeEspecialTributacao Int?
-  defaultCfop            String?
-  defaultOperationNature String?
-  taxInfoText            String? @db.Text
-  isActive               Boolean @default(true)
+  defaultCfop              String?
+  defaultOperationNature   String?
+  taxInfoText              String? @db.Text
+  isActive                 Boolean @default(true)
 
   // Numeração NF-e
   serieNfe         Int? @default(1)
@@ -2468,15 +2470,15 @@ model InvoicyConfig {
   // O grupo de VALORES do IBS/CBS é opcional no layout do provedor, e o retorno
   // dele não devolve esses valores. Fica desligado por padrão: liga-se por
   // emissor conforme cada prefeitura passar a exigir, sem afetar quem já emite.
-  ibsCbsEnviarValores Boolean @default(false)
+  ibsCbsEnviarValores    Boolean @default(false)
   // Regime de apuração do IBS/CBS no Simples Nacional:
   // 1 = IBS e CBS pelo SN, 2 = CBS pelo SN e IBS regular, 3 = ambos regulares.
-  regApIbsCbsSn Int?
+  regApIbsCbsSn          Int?
   // Alíquotas; nulo cai no padrão nacional da fase vigente. A municipal é
   // definida por cada município, por isso vive no emissor.
-  aliquotaIbsUf  Float?
-  aliquotaIbsMun Float?
-  aliquotaCbs    Float?
+  aliquotaIbsUf          Float?
+  aliquotaIbsMun         Float?
+  aliquotaCbs            Float?
   // NF-e/NFC-e: o grupo IBS/CBS existe apenas no layout paralelo da Reforma no
   // provedor, ativado por ele empresa a empresa e modulo a modulo. Espelha o
   // campo AtivacaoReformaTributaria, devolvido na consulta de cadastro de
@@ -2486,7 +2488,7 @@ model InvoicyConfig {
   // cIndOp da NFS-e: obrigatorio (1-1) no layout da Reforma e estavel para a
   // maioria dos emissores, que prestam sempre o mesmo tipo de operacao. Fica
   // como padrao do emissor e continua sobrescrivel na emissao.
-  indicadorOperacaoNfse String?
+  indicadorOperacaoNfse  String?
 
   // Envio fiscal por e-mail
   sendDanfeXmlAutomatically Boolean @default(false)
@@ -2494,16 +2496,16 @@ model InvoicyConfig {
   sendXmlAutomatically      Boolean @default(true)
   sendFiscalEmailCopyTo     String?
 
-  activeEnvironment    FiscalEnvironment?
+  activeEnvironment     FiscalEnvironment?
   activeEnvironmentNfe  FiscalEnvironment?
   activeEnvironmentNfse FiscalEnvironment?
   activeEnvironmentNfce FiscalEnvironment?
-  environmentConfigs InvoicyEnvironmentConfig[]
-  history            InvoicyConfigHistory[]
-  activationAttempts FiscalActivationAttempt[]
-  nfces              Nfce[]
-  nfes               Nfe[]
-  nfses              Nfse[]
+  environmentConfigs    InvoicyEnvironmentConfig[]
+  history               InvoicyConfigHistory[]
+  activationAttempts    FiscalActivationAttempt[]
+  nfces                 Nfce[]
+  nfes                  Nfe[]
+  nfses                 Nfse[]
 
   @@index([companyId])
   @@map("invoicy_configs")
@@ -2572,30 +2574,30 @@ enum NfeStatus {
 }
 
 model Nfe {
-  id                    String     @id @default(uuid())
-  createdAt             DateTime   @default(now())
-  updatedAt             DateTime   @updatedAt
+  id                    String    @id @default(uuid())
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
   companyId             String
   orderId               String?
   quotationId           String?
   numero                Int
   serie                 Int
-  chaveAcesso           String?    @unique
+  chaveAcesso           String?   @unique
   protocolo             String?
-  status                NfeStatus  @default(PENDING)
+  status                NfeStatus @default(PENDING)
   ambiente              Int // 1 = Produção, 2 = Homologação
   dataEmissao           DateTime?
   dataAutorizacao       DateTime?
   valorTotal            Float
-  xmlEnvio              String?    @db.Text
-  xmlRetorno            String?    @db.Text
-  xmlAutorizado         String?    @db.Text
+  xmlEnvio              String?   @db.Text
+  xmlRetorno            String?   @db.Text
+  xmlAutorizado         String?   @db.Text
   danfeUrl              String?
   motivoRejeicao        String?
   motivoCancelamento    String?
   dataCancelamento      DateTime?
   protocoloCancelamento String?
-  cartaCorrecao         String?    @db.Text
+  cartaCorrecao         String?   @db.Text
   dataCorrecao          DateTime?
   protocoloCorrecao     String?
   sequenciaCorrecao     Int?
@@ -2603,20 +2605,20 @@ model Nfe {
   invoicyProtocol       String?
   emailSentAt           DateTime?
   emailSentTo           String?
-  emailSendError        String?    @db.Text
+  emailSendError        String?   @db.Text
   draftData             Json? // Dados do rascunho (destinatário, itens, etc.)
 
   // Rastreabilidade: qual emissor gerou o documento e com que payload.
   // Sem isso, devolução e CC-e re-derivam CFOP/natureza da config ATUAL, que
   // pode ter mudado desde a emissão. Espelha o que Nfce já fazia.
-  invoicyConfigId       String?
-  invoicyPayloadEnvio   Json? // Snapshot do payload enviado ao Invoicy
+  invoicyConfigId     String?
+  invoicyPayloadEnvio Json? // Snapshot do payload enviado ao Invoicy
 
-  company               Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  order                 Order?         @relation(fields: [orderId], references: [id])
-  quotation             Quotation?     @relation(fields: [quotationId], references: [id])
-  invoicyConfig         InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: Restrict)
-  orders                NfeOrder[]
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order         Order?         @relation(fields: [orderId], references: [id])
+  quotation     Quotation?     @relation(fields: [quotationId], references: [id])
+  invoicyConfig InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: Restrict)
+  orders        NfeOrder[]
 
   correctionEvents NfeCorrectionEvent[]
   danfeDocument    NfeDanfeDocument?
@@ -2779,13 +2781,13 @@ model ProductFiscalData {
 /// linha para a UF, o cálculo cai nos campos de ST do próprio ProductFiscalData,
 /// que passam a valer como padrão.
 model ProductStRule {
-  id              String  @id @default(uuid())
+  id              String @id @default(uuid())
   productId       String
-  ufDestino       String  // Sigla da UF de destino (2 letras)
-  mva             Float?  // MVA-ST original do protocolo (%)
-  aliquotaInterna Float?  // ALQ intra: alíquota interna na UF de destino (%)
-  reducaoBase     Float?  // Redução da base de cálculo da ST (%)
-  fcpStRate       Float?  // FCP retido por ST na UF de destino (%)
+  ufDestino       String // Sigla da UF de destino (2 letras)
+  mva             Float? // MVA-ST original do protocolo (%)
+  aliquotaInterna Float? // ALQ intra: alíquota interna na UF de destino (%)
+  reducaoBase     Float? // Redução da base de cálculo da ST (%)
+  fcpStRate       Float? // FCP retido por ST na UF de destino (%)
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
@@ -2851,18 +2853,18 @@ model Nfse {
   draftData             Json? // Dados do rascunho (tomador, itens, etc.)
 
   // Rastreabilidade: ver comentário equivalente em Nfe.
-  invoicyConfigId       String?
-  invoicyPayloadEnvio   Json? // Snapshot do payload enviado ao Invoicy
+  invoicyConfigId     String?
+  invoicyPayloadEnvio Json? // Snapshot do payload enviado ao Invoicy
   // Envelope da resposta do provedor (Codigo/Descricao/Situacao), com blobs
   // elididos. Sem ele a rejeição guardava só SitDescricao e o motivo real
   // ficava indiagnosticável — mesmo buraco que travou o 606 da CC-e.
-  invoicyRetornoBruto   Json?
+  invoicyRetornoBruto Json?
 
-  company               Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  order                 Order?         @relation(fields: [orderId], references: [id])
-  nfseOrders            NfseOrder[]
-  quotation             Quotation?     @relation(fields: [quotationId], references: [id])
-  invoicyConfig         InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: Restrict)
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order         Order?         @relation(fields: [orderId], references: [id])
+  nfseOrders    NfseOrder[]
+  quotation     Quotation?     @relation(fields: [quotationId], references: [id])
+  invoicyConfig InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: Restrict)
 
   @@index([companyId])
   @@index([orderId])
@@ -2886,7 +2888,7 @@ model NfseServico {
   updatedAt DateTime @updatedAt
 
   companyId String
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   codigo           String // LC 116, ex "13.05"
   descricao        String
@@ -2910,43 +2912,43 @@ model NfseServico {
 enum NfceStatus {
   PENDING
   PROCESSING
-  UNKNOWN      // Emissão tentada, resultado desconhecido (timeout/rede)
+  UNKNOWN // Emissão tentada, resultado desconhecido (timeout/rede)
   AUTHORIZED
   REJECTED
   CANCELLED
-  CONTINGENCY  // Contingência offline
+  CONTINGENCY // Contingência offline
 }
 
 // NFC-e Model - Nota Fiscal de Consumidor Eletrônica
 model Nfce {
-  id                        String     @id @default(uuid())
-  createdAt                 DateTime   @default(now())
-  updatedAt                 DateTime   @updatedAt
+  id                        String         @id @default(uuid())
+  createdAt                 DateTime       @default(now())
+  updatedAt                 DateTime       @updatedAt
   companyId                 String
   orderId                   String?
   quotationId               String?
-  invoicyConfigId           String?    // Emissor (InvoicyConfig) usado na tentativa
+  invoicyConfigId           String? // Emissor (InvoicyConfig) usado na tentativa
   numero                    Int
   serie                     Int
-  chaveAcesso               String?    @unique
+  chaveAcesso               String?        @unique
   protocolo                 String?
-  status                    NfceStatus @default(PENDING)
+  status                    NfceStatus     @default(PENDING)
   ambiente                  Int // 1 = Produção, 2 = Homologação
   dataEmissao               DateTime?
   dataAutorizacao           DateTime?
   valorTotal                Float
-  valorDesconto             Float?     @default(0)
-  valorTroco                Float?     @default(0)
+  valorDesconto             Float?         @default(0)
+  valorTroco                Float?         @default(0)
   cpfConsumidor             String?
   consumidorNome            String?
-  informacoesComplementares String?    @db.Text
+  informacoesComplementares String?        @db.Text
   itensSnapshot             Json?
   pagamentosSnapshot        Json?
-  invoicyPayloadEnvio       Json?      // Payload Invoicy exato usado/reusado no reprocessamento
+  invoicyPayloadEnvio       Json? // Payload Invoicy exato usado/reusado no reprocessamento
   formaPagamento            String? // Código da forma de pagamento
-  xmlEnvio                  String?    @db.Text
-  xmlRetorno                String?    @db.Text
-  xmlAutorizado             String?    @db.Text
+  xmlEnvio                  String?        @db.Text
+  xmlRetorno                String?        @db.Text
+  xmlAutorizado             String?        @db.Text
   qrCodeUrl                 String? // URL do QR Code
   urlConsulta               String? // URL para consulta pública
   danfeUrl                  String?
@@ -2954,17 +2956,17 @@ model Nfce {
   motivoCancelamento        String?
   dataCancelamento          DateTime?
   protocoloCancelamento     String?
-  contingencia              Boolean    @default(false)
+  contingencia              Boolean        @default(false)
   dataContingencia          DateTime?
   motivoContingencia        String?
   invoicyId                 String?
   invoicyProtocol           String?
-  company                   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company                   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   // Restrict e nao SetNull: excluir um emissor nao pode apagar a atribuicao
   // de NFC-e ja autorizadas — isso destroi a trilha fiscal do documento.
   invoicyConfig             InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: Restrict)
-  order                     Order?     @relation(fields: [orderId], references: [id])
-  quotation                 Quotation? @relation(fields: [quotationId], references: [id])
+  order                     Order?         @relation(fields: [orderId], references: [id])
+  quotation                 Quotation?     @relation(fields: [quotationId], references: [id])
 
   @@unique([companyId, numero, serie, ambiente], name: "nfce_unique_emission")
   @@index([companyId])
@@ -3252,41 +3254,41 @@ model CompanyEnvironmentCredential {
   environment                FiscalEnvironment
   providerAccessKeyEncrypted String?
 
-  createdAt                  DateTime          @default(now())
-  updatedAt                  DateTime          @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([companyId, environment])
   @@map("company_environment_credentials")
 }
 
 model InvoicyEnvironmentConfig {
-  id                  String                  @id @default(uuid())
-  invoicyConfigId     String
-  invoicyConfig       InvoicyConfig           @relation(fields: [invoicyConfigId], references: [id], onDelete: Cascade)
+  id              String        @id @default(uuid())
+  invoicyConfigId String
+  invoicyConfig   InvoicyConfig @relation(fields: [invoicyConfigId], references: [id], onDelete: Cascade)
 
-  environment         FiscalEnvironment
+  environment FiscalEnvironment
   // @default(NFCE) alinha o schema ao banco: a migration
   // 20260701130000 criou a coluna com DEFAULT 'NFCE'. Sem isso o Prisma e o
   // banco divergiam e linhas criadas sem docType explicito viravam NFCE em
   // silencio.
-  docType             FiscalDocType           @default(NFCE)
+  docType     FiscalDocType     @default(NFCE)
 
-  cscId               String?
-  cscTokenEncrypted   String?
+  cscId             String?
+  cscTokenEncrypted String?
 
   // Numeracao por (emissor, ambiente, docType). Cada linha usa apenas o par
   // correspondente ao seu docType. Sao colunas separadas em vez de um par
   // generico porque a serie da NFS-e e alfanumerica e a de NF-e/NFC-e e
   // inteira — um unico par nao tipa as duas.
-  nfceSeries          Int?                    @default(1)
-  nfceNextNumber      Int?                    @default(1)
+  nfceSeries     Int? @default(1)
+  nfceNextNumber Int? @default(1)
 
-  nfeSeries           Int?                    @default(1)
-  nfeNextNumber       Int?                    @default(1)
+  nfeSeries     Int? @default(1)
+  nfeNextNumber Int? @default(1)
 
   // "1" e nao "A1": ver prisma/migrations/20260921120000_nfse_series_default_numeric
-  nfseSeries          String?                 @default("1")
-  nfseNextNumber      Int?                    @default(1)
+  nfseSeries     String? @default("1")
+  nfseNextNumber Int?    @default(1)
 
   status              FiscalEnvironmentStatus @default(DRAFT)
   lastValidationAt    DateTime?
@@ -3301,25 +3303,25 @@ model InvoicyEnvironmentConfig {
 }
 
 model InvoicyConfigHistory {
-  id              String                    @id @default(uuid())
+  id              String         @id @default(uuid())
   invoicyConfigId String?
-  invoicyConfig   InvoicyConfig?            @relation(fields: [invoicyConfigId], references: [id], onDelete: SetNull)
+  invoicyConfig   InvoicyConfig? @relation(fields: [invoicyConfigId], references: [id], onDelete: SetNull)
   companyId       String
   emissorName     String
 
-  action          FiscalConfigAction
-  actorType       ActorType
-  createdByName   String
-  environment     FiscalEnvironment?
-  result          FiscalConfigHistoryResult
-  correlationId   String
-  description     String
-  changes         Json?
-  metadata        Json?
+  action        FiscalConfigAction
+  actorType     ActorType
+  createdByName String
+  environment   FiscalEnvironment?
+  result        FiscalConfigHistoryResult
+  correlationId String
+  description   String
+  changes       Json?
+  metadata      Json?
 
-  createdBy       String?
-  user            User?                     @relation("FiscalHistoryUser", fields: [createdBy], references: [id], onDelete: SetNull)
-  createdAt       DateTime                  @default(now())
+  createdBy String?
+  user      User?    @relation("FiscalHistoryUser", fields: [createdBy], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
 
   @@index([invoicyConfigId])
   @@index([companyId])
@@ -3351,13 +3353,13 @@ model FiscalActivationAttempt {
 
 model FiscalSecretMigrationState {
   id             String                      @id @default(uuid())
-  version        Int                         @default(1) @unique // @unique garante apenas um estado por versão de migração
+  version        Int                         @unique @default(1) // @unique garante apenas um estado por versão de migração
   status         FiscalSecretMigrationStatus @default(PENDING)
   totalRecords   Int                         @default(0)
   processedOk    Int                         @default(0)
   processedError Int                         @default(0)
-  cursors        Json?                       @default("{}")      // Cursores de retomada compostos por tabela: { "Company": { "createdAt": "...", "id": "..." }, ... }
-  snapshotTime   DateTime?                   // High-water mark persistido e reutilizado em todas as retomadas da versão
+  cursors        Json?                       @default("{}") // Cursores de retomada compostos por tabela: { "Company": { "createdAt": "...", "id": "..." }, ... }
+  snapshotTime   DateTime? // High-water mark persistido e reutilizado em todas as retomadas da versão
   errorSanitized String?                     @db.Text
   startedAt      DateTime?
   completedAt    DateTime?
@@ -3372,8 +3374,8 @@ model FiscalSecretRekeyJob {
   oldKeyId    String
   newKeyId    String
   status      FiscalSecretMigrationStatus @default(PENDING)
-  cursors     Json                        @default("{}")      // Cursores de retomada por tabela e campo: { "CompanyEnvironmentCredential.providerAccessKeyEncrypted": { "createdAt": "...", "id": "..." } }
-  errorCode   String?                     // Código seguro/estruturado; nunca recebe error.message bruto
+  cursors     Json                        @default("{}") // Cursores de retomada por tabela e campo: { "CompanyEnvironmentCredential.providerAccessKeyEncrypted": { "createdAt": "...", "id": "..." } }
+  errorCode   String? // Código seguro/estruturado; nunca recebe error.message bruto
   startedAt   DateTime?
   completedAt DateTime?
   createdAt   DateTime                    @default(now())
@@ -3381,4 +3383,75 @@ model FiscalSecretRekeyJob {
 
   @@unique([oldKeyId, newKeyId])
   @@map("fiscal_secret_rekey_jobs")
+}
+
+/// As novidades do sistema (19/11/2026): cada atualização que o Super Admin
+/// publica. O sino do topo, o aviso do painel e a página Novidades leem daqui
+model ReleaseNote {
+  id                 String                  @id @default(uuid())
+  title              String
+  /// O resumo do sino e do aviso
+  summary            String
+  /// Rótulo da versão, opcional ("Novembro de 2026")
+  version            String?
+  /// As mudanças: [{ kind: NEW | IMPROVEMENT | FIX, text }]
+  items              Json                    @default("[]")
+  /// Os planos que recebem; vazio = todos
+  plans              PlanType[]              @default([])
+  /// Abre o aviso "O que mudou" no painel na primeira vez
+  highlight          Boolean                 @default(true)
+  /// Nulo = rascunho; o cliente só vê a publicada
+  publishedAt        DateTime?
+  /// Exige o aceite do administrador da empresa ao abrir o sistema (04/12/2026)
+  requiresAcceptance Boolean                 @default(false)
+  /// O contrato anexado: aceitar a novidade aceita também esta versão
+  contractId         String?
+  /// O que muda no contrato, como aparece na caixa de aviso
+  contractSummary    String?
+  /// Ao aceitar, a empresa passa para a versão nova (o canal "beta"), na hora
+  movesToNewVersion  Boolean                 @default(false)
+  createdByName      String?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  reads              ReleaseNoteRead[]
+  contract           Contract?               @relation(fields: [contractId], references: [id])
+  acceptances        ReleaseNoteAcceptance[]
+
+  @@index([publishedAt])
+  @@map("release_notes")
+}
+
+/// O que cada usuário já viu: o sino (seenAt) e o aviso do painel (announcedAt)
+model ReleaseNoteRead {
+  releaseNoteId String
+  userId        String
+  seenAt        DateTime?
+  announcedAt   DateTime?
+  releaseNote   ReleaseNote @relation(fields: [releaseNoteId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([releaseNoteId, userId])
+  @@index([userId])
+  @@map("release_note_reads")
+}
+
+/// O aceite da novidade pela empresa (04/12/2026): o administrador aceitou,
+/// em nome da empresa, a atualização e, quando anexado, o contrato novo (o
+/// registro jurídico desse aceite fica em ContractAcceptance).
+model ReleaseNoteAcceptance {
+  id                   String      @id @default(uuid())
+  releaseNoteId        String
+  companyId            String
+  userId               String
+  userName             String
+  userEmail            String
+  contractAcceptanceId String?
+  ipAddress            String?
+  userAgent            String?
+  acceptedAt           DateTime    @default(now())
+  releaseNote          ReleaseNote @relation(fields: [releaseNoteId], references: [id], onDelete: Cascade)
+
+  @@unique([releaseNoteId, companyId])
+  @@index([companyId])
+  @@map("release_note_acceptances")
 }

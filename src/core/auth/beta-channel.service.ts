@@ -89,8 +89,9 @@ export class BetaChannelService {
     throw new ConflictException({
       code,
       message: inBeta
-        ? 'Sua empresa está usando a versão beta do Atrupe. Entre por ela.'
-        : 'Sua empresa usa a versão de sempre do Atrupe. Entre por ela.',
+        ? // "beta" vira "versão nova" para o cliente (Maicol, 04/12/2026)
+          'Sua empresa está na versão nova do Atrupe. Entre pelo endereço da versão nova.'
+        : 'Sua empresa está na versão atual do Atrupe. Entre pelo endereço de sempre.',
     });
   }
 
@@ -149,7 +150,7 @@ export class BetaChannelService {
       throw new ConflictException({
         code: 'BETA_NOT_OPEN',
         message:
-          'A versão beta ainda não está no ar. A empresa só pode passar para ela depois da abertura (BETA_OPEN).',
+          'A versão nova ainda não está aberta. A empresa só pode entrar nela depois da abertura (BETA_OPEN).',
       });
     }
 
