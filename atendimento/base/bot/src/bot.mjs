@@ -73,6 +73,19 @@ const MAX_PROFILES = 2000;
  * Põe as imagens (fotos, prints e a grade do vídeo) na última mensagem da pessoa, em partes neutras
  * ({ type: "text" } e { type: "image", mime, data }) que cada adaptador de IA traduz para o seu formato.
  */
+/**
+ * A conversa mandada à IA termina sempre na fala da pessoa. A mensagem que chega enquanto o robô responde
+ * a anterior entra na memória antes dessa resposta; a leva seguinte terminava na fala do robô, e a IA
+ * recusava o pedido (http400): a pessoa mandava "?" logo depois de uma pergunta e a conversa ia para a
+ * equipe com "Tive um problema para responder agora" (Lívia, 07/12/2026). O que esta leva trouxe volta
+ * para o fim.
+ */
+export function endWithPerson(messages, heard = []) {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") messages.push({ role: "user", content: heard.join("\n") || "A pessoa mandou uma imagem." });
+  return messages;
+}
+
 export function attachImages(messages, images) {
   let index = messages.length - 1;
   while (index >= 0 && messages[index].role !== "user") index -= 1;
@@ -457,8 +470,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         documents: media.documents > 0,
         waiting: waitingTeam,
       });
-      const messages = toMessages(memory.transcript(key));
-      if (!messages.length) messages.push({ role: "user", content: heard.join("\n") || "A pessoa mandou uma imagem." });
+      const messages = endWithPerson(toMessages(memory.transcript(key)), heard);
       if (media.images.length) attachImages(messages, media.images);
       const providerGenerate = providerFor(cfg.ai.provider);
       const generate = ({ system: prompt, messages: history, schema }) =>
