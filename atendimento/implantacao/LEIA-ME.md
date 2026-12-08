@@ -110,8 +110,9 @@ migra o banco do Chatwoot, recria só o que mudou e reaplica a marca e o tema.
 ### Mudanças nossas no robô do kit
 
 O `kit.json` guarda a impressão (sha256) de cada arquivo do kit como ele veio. Os arquivos abaixo foram
-mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a versão nova (o teste
-`atendimento/testes/robo-espera.test.mjs` diz se a espera pela equipe continua valendo).
+mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a versão nova. Os testes de
+`atendimento/testes/` dizem se cada uma continua valendo: `node --test atendimento/testes/*.test.mjs`,
+da raiz do `atrupe-back`.
 
 - **03/12/2026, `bot/src/bot.mjs` e `bot/src/prompt.mjs`: o robô não fica mudo esperando a equipe.**
   - **O que mudou:**
@@ -126,6 +127,14 @@ mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a 
   - **Lacunas:** a resposta que oferece a equipe por não saber também entra nas lacunas (categoria
     `nao_sei`).
   - **Para valer no ar:** mande os arquivos e rode o `implantar.sh` (seção acima). O robô é reconstruído.
+- **07/12/2026, `bot/src/bot.mjs`: o robô não falha mais quando a pessoa manda duas mensagens seguidas.**
+  - **Antes:** a mensagem que chegava enquanto o robô respondia a anterior entrava na memória antes da
+    resposta. Na leva seguinte, a conversa mandada à IA terminava na fala do robô, a IA recusava (http400)
+    e a conversa ia para a equipe com "Tive um problema para responder agora" (conversas 18 e 19).
+  - **O que mudou:** a função `endWithPerson` faz a conversa sempre terminar na fala da pessoa, com o que
+    a leva trouxe.
+  - **Teste:** `atendimento/testes/robo-fim-na-pessoa.test.mjs`.
+  - **O kit ainda tem o defeito** (versão instalada em 08/12/2026): levar a correção ao kit.
 
 ## Backup
 
