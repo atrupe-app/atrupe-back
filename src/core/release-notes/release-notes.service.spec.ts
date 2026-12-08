@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { ReleaseNotesService } from './release-notes.service';
 
 /**
@@ -266,6 +267,79 @@ describe('ReleaseNotesService', () => {
         }),
       );
       expect(tx.releaseNoteRead.upsert).toHaveBeenCalled();
+    });
+
+    describe('com a entrada no beta', () => {
+      let betaChannel: any;
+      let tx: any;
+
+      beforeEach(() => {
+        prisma.releaseNote.findFirst.mockResolvedValue({
+          ...note,
+          movesToNewVersion: true,
+        });
+        prisma.company = {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'c-1',
+            name: 'Gráfica',
+            legalName: null,
+            cnpj: null,
+            email: null,
+          }),
+        };
+        prisma.user.findUnique.mockResolvedValue({
+          name: 'Ana',
+          email: 'ana@x.com',
+        });
+        tx = {
+          contractAcceptance: {
+            create: jest.fn().mockResolvedValue({ id: 'ca-1' }),
+          },
+          userContract: { upsert: jest.fn() },
+          releaseNoteAcceptance: { create: jest.fn() },
+          releaseNoteRead: { upsert: jest.fn() },
+        };
+        prisma.$transaction = jest.fn(async (fn) => fn(tx));
+        betaChannel = {
+          setCompany: jest.fn().mockResolvedValue({ enabled: true }),
+          status: jest.fn().mockResolvedValue({ enabled: true }),
+        };
+        service = new ReleaseNotesService(prisma, planControl, betaChannel);
+      });
+
+      it('o aceite põe a empresa no beta e a resposta diz que ela entrou', async () => {
+        const result = await service.accept(reader, 'n-1', true, {});
+        expect(result.moved).toBe(true);
+        expect(betaChannel.setCompany).toHaveBeenCalledWith('c-1', true, 'u-1');
+      });
+
+      it('se a entrada no beta falhar, o aceite vale e a empresa fica onde está', async () => {
+        betaChannel.setCompany.mockRejectedValue(new Error('BETA_NOT_OPEN'));
+        const result = await service.accept(reader, 'n-1', true, {});
+        expect(result.moved).toBe(false);
+        expect(tx.releaseNoteAcceptance.create).toHaveBeenCalled();
+      });
+
+      it('o segundo aceite no mesmo instante não dá erro: vale o primeiro', async () => {
+        tx.releaseNoteAcceptance.create.mockRejectedValue(
+          new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+            code: 'P2002',
+            clientVersion: 'teste',
+          }),
+        );
+        const result = await service.accept(reader, 'n-1', true, {});
+        expect(result).toMatchObject({ id: 'n-1', moved: true });
+        expect(betaChannel.setCompany).not.toHaveBeenCalled();
+        expect(betaChannel.status).toHaveBeenCalledWith('c-1');
+      });
+
+      it('outro erro ao gravar continua sendo erro', async () => {
+        tx.releaseNoteAcceptance.create.mockRejectedValue(new Error('banco'));
+        await expect(service.accept(reader, 'n-1', true, {})).rejects.toThrow(
+          'banco',
+        );
+        expect(betaChannel.setCompany).not.toHaveBeenCalled();
+      });
     });
 
     it('sem ser administrador, o aceite é recusado', async () => {

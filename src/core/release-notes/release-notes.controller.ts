@@ -143,16 +143,23 @@ export class ReleaseNotesController {
     summary: 'O administrador aceita a atualização e o contrato anexado',
   })
   accept(@Req() req, @Param('id', ParseUUIDPipe) id: string) {
+    // O aceite é registro jurídico: o IP e o navegador de quem aceitou. A
+    // chamada vem do servidor do front, que repassa os do navegador em
+    // x-user-ip e x-user-agent, como na contratação.
     const forwarded = req.headers?.['x-forwarded-for'];
+    const forwardedIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
+      ?.split(',')[0]
+      ?.trim();
     const ipAddress =
-      (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-        ?.split(',')[0]
-        ?.trim() ||
+      req.headers?.['x-user-ip'] ||
+      req.headers?.['x-real-ip'] ||
+      forwardedIp ||
       req.ip ||
       null;
     return this.releaseNotes.accept(readerOf(req), id, !!req.user.isAdmin, {
       ipAddress,
-      userAgent: req.headers?.['user-agent'] ?? null,
+      userAgent:
+        req.headers?.['x-user-agent'] || req.headers?.['user-agent'] || null,
     });
   }
 }

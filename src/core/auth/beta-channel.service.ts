@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 
 /** Chave em `system_settings` com as empresas que estão no beta. */
@@ -10,6 +11,12 @@ export const BETA_SETTING_KEY = 'beta';
 
 /** Por quanto tempo a lista lida do banco dispensa nova consulta. */
 const LIST_TTL_MS = 15_000;
+
+/**
+ * Antes de recusar, a lista é relida se tiver mais que isto. O limite só
+ * evita uma leitura por requisição de quem insiste no endereço errado.
+ */
+const RECHECK_AFTER_MS = 1_000;
 
 /**
  * A empresa está na API errada. O front leva a pessoa ao outro endereço:
@@ -80,8 +87,15 @@ export class BetaChannelService {
   async assertChannel(companyId?: string | null): Promise<void> {
     if (!companyId) return;
 
-    const inBeta = (await this.betaIds()).has(companyId);
     const betaApi = this.isBetaApi();
+    let inBeta = (await this.betaIds()).has(companyId);
+    // A lista guardada pode ser de antes de a empresa trocar de endereço: o
+    // aceite da caixa de aviso e o Super Admin gravam pela outra API. Antes
+    // de recusar, confere no banco. Sem isso, o primeiro login no beta logo
+    // depois do aceite voltava para o endereço de sempre, e de lá para o beta.
+    if (inBeta !== betaApi) {
+      inBeta = (await this.betaIds(RECHECK_AFTER_MS)).has(companyId);
+    }
     if (inBeta === betaApi) return;
 
     const code: WrongChannelCode = inBeta
@@ -89,10 +103,9 @@ export class BetaChannelService {
       : 'WRONG_CHANNEL_STABLE';
     throw new ConflictException({
       code,
-      // "beta" vira "versão nova" para o cliente (Maicol, 04/12/2026)
       message: inBeta
-        ? 'Sua empresa está na versão nova do Atrupe. Entre pelo endereço da versão nova.'
-        : 'Sua empresa está na versão atual do Atrupe. Entre pelo endereço de sempre.',
+        ? 'Sua empresa está no beta do Atrupe. Entre pelo endereço do beta.'
+        : 'Sua empresa não está no beta. Entre pelo endereço de sempre do Atrupe.',
     });
   }
 
@@ -151,32 +164,46 @@ export class BetaChannelService {
       throw new ConflictException({
         code: 'BETA_NOT_OPEN',
         message:
-          'A versão nova ainda não está aberta. A empresa só pode entrar nela depois da abertura (BETA_OPEN).',
+          'O beta ainda não está aberto. A empresa só pode entrar nele depois da abertura (BETA_OPEN).',
       });
     }
 
-    const value = await this.read();
-    if (enabled && !value.companies[companyId]) {
-      value.companies[companyId] = {
-        since: new Date().toISOString(),
-        by: byUserId,
-      };
-    } else if (!enabled) {
-      delete value.companies[companyId];
-    }
+    // A lista é um JSON só, numa linha: ler, mudar e gravar sem trava perdia
+    // a empresa de quem gravou no mesmo instante (dois aceites juntos, cada
+    // um num processo). A linha fica travada da leitura até a gravação.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO "system_settings" ("id", "key", "value", "updatedAt")
+        VALUES (gen_random_uuid()::text, ${BETA_SETTING_KEY}, '{"companies":{}}'::jsonb, NOW())
+        ON CONFLICT ("key") DO NOTHING`;
+      await tx.$queryRaw`
+        SELECT "id" FROM "system_settings"
+        WHERE "key" = ${BETA_SETTING_KEY}
+        FOR UPDATE`;
 
-    await this.prisma.systemSetting.upsert({
-      where: { key: BETA_SETTING_KEY },
-      update: { value: value as any },
-      create: { key: BETA_SETTING_KEY, value: value as any },
+      const value = await this.read(tx);
+      if (enabled && !value.companies[companyId]) {
+        value.companies[companyId] = {
+          since: new Date().toISOString(),
+          by: byUserId,
+        };
+      } else if (!enabled) {
+        delete value.companies[companyId];
+      }
+
+      await tx.systemSetting.update({
+        where: { key: BETA_SETTING_KEY },
+        data: { value: value as any },
+      });
     });
     this.cached = null;
 
     return this.status(companyId);
   }
 
-  private async betaIds(): Promise<Set<string>> {
-    if (this.cached && Date.now() - this.cached.at < LIST_TTL_MS) {
+  /** As empresas da lista, guardada por até `maxAgeMs`. */
+  private async betaIds(maxAgeMs = LIST_TTL_MS): Promise<Set<string>> {
+    if (this.cached && Date.now() - this.cached.at < maxAgeMs) {
       return this.cached.ids;
     }
     const ids = new Set(Object.keys((await this.read()).companies));
@@ -184,8 +211,10 @@ export class BetaChannelService {
     return ids;
   }
 
-  private async read(): Promise<BetaSettingValue> {
-    const row = await this.prisma.systemSetting.findUnique({
+  private async read(
+    client: Pick<Prisma.TransactionClient, 'systemSetting'> = this.prisma,
+  ): Promise<BetaSettingValue> {
+    const row = await client.systemSetting.findUnique({
       where: { key: BETA_SETTING_KEY },
     });
     const raw = row?.value as Partial<BetaSettingValue> | null | undefined;

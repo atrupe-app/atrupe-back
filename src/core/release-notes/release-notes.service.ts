@@ -314,79 +314,30 @@ export class ReleaseNotesService {
       );
     }
     const now = new Date();
-    const result = await this.prisma.$transaction(async (tx) => {
-      let contractAcceptanceId: string | null = null;
-      if (pending.contract) {
-        const acceptance = await tx.contractAcceptance.create({
-          data: {
-            contractId: pending.contract.id,
-            contractVersion: pending.contract.version,
-            termsSha256: createHash('sha256')
-              .update(pending.contract.html, 'utf8')
-              .digest('hex'),
-            companyId: company.id,
-            subscriptionId: null,
-            context: 'VERSION_UPDATE',
-            acceptedByUserId: reader.userId,
-            acceptedByName: who.name,
-            acceptedByEmail: who.email,
-            contractorType: company.cnpj ? 'PJ' : 'PF',
-            contractorDocument: company.cnpj ?? '',
-            contractorName: company.legalName || company.name,
-            contractorTradeName: company.name,
-            contractorEmail: company.email || who.email,
-            representativeIsSessionUser: true,
-            ipAddress: client.ipAddress ?? null,
-            userAgent: client.userAgent ?? null,
-          },
-          select: { id: true },
-        });
-        contractAcceptanceId = acceptance.id;
-        await tx.userContract.upsert({
-          where: {
-            userId_contractId: {
-              userId: reader.userId,
-              contractId: pending.contract.id,
-            },
-          },
-          create: {
-            userId: reader.userId,
-            contractId: pending.contract.id,
-            ipAddress: client.ipAddress ?? null,
-            userAgent: client.userAgent ?? null,
-          },
-          update: {},
-        });
-      }
-      await tx.releaseNoteAcceptance.create({
-        data: {
-          releaseNoteId: id,
-          companyId: company.id,
-          userId: reader.userId,
-          userName: who.name,
-          userEmail: who.email,
-          contractAcceptanceId,
-          ipAddress: client.ipAddress ?? null,
-          userAgent: client.userAgent ?? null,
-          acceptedAt: now,
-        },
-      });
-      await tx.releaseNoteRead.upsert({
-        where: {
-          releaseNoteId_userId: { releaseNoteId: id, userId: reader.userId },
-        },
-        create: {
-          releaseNoteId: id,
-          userId: reader.userId,
-          seenAt: now,
-          announcedAt: now,
-        },
-        update: { seenAt: now, announcedAt: now },
-      });
-      return { id, acceptedAt: now, contractAcceptanceId };
-    });
-    // O aceite já está gravado; a passagem para a versão nova vem depois, e
-    // se falhar (canal fechado) o aceite vale e o Super Admin passa a empresa
+    const result = await this.recordAcceptance(
+      id,
+      pending,
+      company,
+      reader.userId,
+      who,
+      client,
+      now,
+    );
+    if (!result) {
+      // Outro administrador (ou um segundo clique) aceitou no mesmo instante:
+      // o aceite da empresa já está gravado, e vale o que ele fez
+      const status = this.betaChannel
+        ? await this.betaChannel.status(company.id)
+        : null;
+      return {
+        id,
+        acceptedAt: now,
+        contractAcceptanceId: null,
+        moved: pending.movesToNewVersion && !!status?.enabled,
+      };
+    }
+    // O aceite já está gravado; a passagem para o beta vem depois, e se
+    // falhar (beta fechado) o aceite vale e o Super Admin liga o beta à mão
     let moved = false;
     if (pending.movesToNewVersion && this.betaChannel) {
       try {
@@ -394,11 +345,114 @@ export class ReleaseNotesService {
         moved = true;
       } catch (error) {
         this.logger.warn(
-          `Aceite gravado, mas a empresa ${company.id} não passou para a versão nova: ${(error as Error).message}`,
+          `Aceite gravado, mas a empresa ${company.id} não entrou no beta: ${(error as Error).message}`,
         );
       }
     }
     return { ...result, moved };
+  }
+
+  /**
+   * Grava o aceite numa transação: o registro jurídico do contrato, o
+   * UserContract, o aceite da novidade e a leitura. Devolve null quando a
+   * empresa já tinha aceitado (a chave única de release_note_acceptances).
+   */
+  private async recordAcceptance(
+    id: string,
+    pending: NonNullable<Awaited<ReturnType<ReleaseNotesService['pending']>>>,
+    company: {
+      id: string;
+      name: string;
+      legalName: string | null;
+      cnpj: string | null;
+      email: string | null;
+    },
+    userId: string,
+    who: { name: string; email: string },
+    client: { ipAddress?: string | null; userAgent?: string | null },
+    now: Date,
+  ) {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        let contractAcceptanceId: string | null = null;
+        if (pending.contract) {
+          const acceptance = await tx.contractAcceptance.create({
+            data: {
+              contractId: pending.contract.id,
+              contractVersion: pending.contract.version,
+              termsSha256: createHash('sha256')
+                .update(pending.contract.html, 'utf8')
+                .digest('hex'),
+              companyId: company.id,
+              subscriptionId: null,
+              context: 'VERSION_UPDATE',
+              acceptedByUserId: userId,
+              acceptedByName: who.name,
+              acceptedByEmail: who.email,
+              contractorType: company.cnpj ? 'PJ' : 'PF',
+              contractorDocument: company.cnpj ?? '',
+              contractorName: company.legalName || company.name,
+              contractorTradeName: company.name,
+              contractorEmail: company.email || who.email,
+              representativeIsSessionUser: true,
+              ipAddress: client.ipAddress ?? null,
+              userAgent: client.userAgent ?? null,
+            },
+            select: { id: true },
+          });
+          contractAcceptanceId = acceptance.id;
+          await tx.userContract.upsert({
+            where: {
+              userId_contractId: {
+                userId: userId,
+                contractId: pending.contract.id,
+              },
+            },
+            create: {
+              userId: userId,
+              contractId: pending.contract.id,
+              ipAddress: client.ipAddress ?? null,
+              userAgent: client.userAgent ?? null,
+            },
+            update: {},
+          });
+        }
+        await tx.releaseNoteAcceptance.create({
+          data: {
+            releaseNoteId: id,
+            companyId: company.id,
+            userId: userId,
+            userName: who.name,
+            userEmail: who.email,
+            contractAcceptanceId,
+            ipAddress: client.ipAddress ?? null,
+            userAgent: client.userAgent ?? null,
+            acceptedAt: now,
+          },
+        });
+        await tx.releaseNoteRead.upsert({
+          where: {
+            releaseNoteId_userId: { releaseNoteId: id, userId: userId },
+          },
+          create: {
+            releaseNoteId: id,
+            userId: userId,
+            seenAt: now,
+            announcedAt: now,
+          },
+          update: { seenAt: now, announcedAt: now },
+        });
+        return { id, acceptedAt: now, contractAcceptanceId };
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   /** As versões do contrato, para o Super Admin anexar à novidade. */

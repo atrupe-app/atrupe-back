@@ -2,19 +2,37 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { BETA_SETTING_KEY, BetaChannelService } from './beta-channel.service';
 
 function prismaWith(value: unknown) {
-  const state = { value };
+  // `calls` guarda a ordem: a linha criada (insert), travada (lock), lida
+  // (read) e gravada (update)
+  const state = { value, calls: [] as string[] };
+  const systemSetting = {
+    findUnique: jest.fn(async () => {
+      state.calls.push('read');
+      return state.value === undefined
+        ? null
+        : { key: BETA_SETTING_KEY, value: state.value };
+    }),
+    update: jest.fn(async ({ data }) => {
+      state.calls.push('update');
+      state.value = data.value;
+      return { key: BETA_SETTING_KEY, value: state.value };
+    }),
+  };
+  const tx = {
+    $executeRaw: jest.fn(async () => {
+      state.calls.push('insert');
+      if (state.value === undefined) state.value = { companies: {} };
+      return 0;
+    }),
+    $queryRaw: jest.fn(async () => {
+      state.calls.push('lock');
+      return [{ id: 's-1' }];
+    }),
+    systemSetting,
+  };
   const prisma = {
-    systemSetting: {
-      findUnique: jest.fn(async () =>
-        state.value === undefined
-          ? null
-          : { key: BETA_SETTING_KEY, value: state.value },
-      ),
-      upsert: jest.fn(async ({ update }) => {
-        state.value = update.value;
-        return { key: BETA_SETTING_KEY, value: state.value };
-      }),
-    },
+    systemSetting,
+    $transaction: jest.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
     company: {
       findUnique: jest.fn(async ({ where }) =>
         where.id === 'inexistente' ? null : { id: where.id },
@@ -130,6 +148,73 @@ describe('BetaChannelService', () => {
     expect(prisma.systemSetting.findUnique).toHaveBeenCalledTimes(1);
   });
 
+  describe('antes de recusar, confere a lista no banco', () => {
+    let now = 1_000_000;
+    beforeEach(() => {
+      now = 1_000_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('na API do beta, entra a empresa que acabou de aceitar pela outra API', async () => {
+      process.env.BETA_CHANNEL = 'true';
+      const { prisma, state } = prismaWith(beta([]));
+      const service = new BetaChannelService(prisma as any);
+      // A lista entra no cache sem a empresa
+      expect(await codeOf(service.assertChannel('c-1'))).toBe(
+        'WRONG_CHANNEL_STABLE',
+      );
+
+      // A API de sempre grava o aceite; dois segundos depois, o login no beta
+      state.value = beta(['c-1']);
+      now += 2_000;
+
+      expect(await codeOf(service.assertChannel('c-1'))).toBeNull();
+      expect(prisma.systemSetting.findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it('na API de sempre, entra a empresa que o Super Admin tirou do beta', async () => {
+      delete process.env.BETA_CHANNEL;
+      const { prisma, state } = prismaWith(beta(['c-1']));
+      const service = new BetaChannelService(prisma as any);
+      expect(await codeOf(service.assertChannel('c-1'))).toBe(
+        'WRONG_CHANNEL_BETA',
+      );
+
+      state.value = beta([]);
+      now += 2_000;
+
+      expect(await codeOf(service.assertChannel('c-1'))).toBeNull();
+    });
+
+    it('quem insiste no endereço errado não lê o banco a cada requisição', async () => {
+      process.env.BETA_CHANNEL = 'true';
+      const { prisma } = prismaWith(beta([]));
+      const service = new BetaChannelService(prisma as any);
+
+      await codeOf(service.assertChannel('c-1'));
+      now += 200;
+      await codeOf(service.assertChannel('c-1'));
+      await codeOf(service.assertChannel('c-1'));
+
+      expect(prisma.systemSetting.findUnique).toHaveBeenCalledTimes(1);
+    });
+
+    it('a empresa que continua fora do beta segue recusada na API do beta', async () => {
+      process.env.BETA_CHANNEL = 'true';
+      const { prisma } = prismaWith(beta(['c-2']));
+      const service = new BetaChannelService(prisma as any);
+
+      await codeOf(service.assertChannel('c-1'));
+      now += 5_000;
+
+      expect(await codeOf(service.assertChannel('c-1'))).toBe(
+        'WRONG_CHANNEL_STABLE',
+      );
+      expect(prisma.systemSetting.findUnique).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('setCompany', () => {
     beforeEach(() => {
       delete process.env.BETA_CHANNEL;
@@ -144,7 +229,36 @@ describe('BetaChannelService', () => {
       expect(await codeOf(service.setCompany('c-1', true, 'adm'))).toBe(
         'BETA_NOT_OPEN',
       );
-      expect(prisma.systemSetting.upsert).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('trava a linha da lista antes de ler e grava na mesma transação', async () => {
+      const { prisma, state } = prismaWith(beta(['c-2']));
+      const service = new BetaChannelService(prisma as any);
+
+      await service.setCompany('c-1', true, 'adm');
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(state.calls.slice(0, 4)).toEqual([
+        'insert',
+        'lock',
+        'read',
+        'update',
+      ]);
+      expect(Object.keys((state.value as any).companies).sort()).toEqual([
+        'c-1',
+        'c-2',
+      ]);
+    });
+
+    it('sem a chave no banco, a primeira empresa cria a lista', async () => {
+      const { prisma, state } = prismaWith(undefined);
+      const service = new BetaChannelService(prisma as any);
+
+      const status = await service.setCompany('c-1', true, 'adm');
+
+      expect(status.enabled).toBe(true);
+      expect(Object.keys((state.value as any).companies)).toEqual(['c-1']);
     });
 
     it('antes da abertura, tirar a empresa continua valendo', async () => {
@@ -206,7 +320,7 @@ describe('BetaChannelService', () => {
       await expect(
         service.setCompany('inexistente', true, 'adm'),
       ).rejects.toThrow(NotFoundException);
-      expect(prisma.systemSetting.upsert).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });
 
