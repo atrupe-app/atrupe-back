@@ -92,11 +92,49 @@ Nos comandos abaixo, `<acesso>` é esse comando `ssh` inteiro, com o `ubuntu@52.
    quando estiver bom.
 9. **Painel.** **Abrir painel** leva o superadmin ao Chatwoot já logado. A equipe do painel são os
    superadmins ativos; quem deixa de ser sai do painel na conferência diária (04:20).
+10. **Celular.** Em **Super Admin › Atendimento**, no bloco "Atendimento no celular", cada pessoa cria a
+    senha dela para o app **Chatwoot** (Play Store e App Store). No app: o endereço da instalação
+    (`https://atendimento.atrupe.com.br`), o e-mail dela e essa senha; a opção "Login via SSO" do app não
+    serve (é da edição paga). Ao criar a senha, o Atrupe liga os avisos no celular dela: a conversa que o
+    robô passou para a equipe, a conversa atribuída, a mensagem nova nas conversas dela e a menção. A
+    conversa que ainda está com o robô fica pendente e não avisa. O aviso sai do Chatwoot para o app pelo
+    servidor de avisos do fornecedor (`hub.2.chatwoot.com`, por https): o servidor do atendimento precisa
+    alcançá-lo, e `ENABLE_PUSH_RELAY_SERVER` não pode estar `false` no `chatwoot.env` (sem a linha, vale
+    ligado; `DISABLE_TELEMETRY` não desliga os avisos).
 
 ## Atualizar (kit, tema ou estes arquivos)
 
 Repita o envio dos arquivos do passo 1 (os segredos só quando mudarem) e rode o `implantar.sh` de novo. Ele
 migra o banco do Chatwoot, recria só o que mudou e reaplica a marca e o tema.
+
+### Mudanças nossas no robô do kit
+
+O `kit.json` guarda a impressão (sha256) de cada arquivo do kit como ele veio. Os arquivos abaixo foram
+mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a versão nova. Os testes de
+`atendimento/testes/` dizem se cada uma continua valendo: `node --test atendimento/testes/*.test.mjs`,
+da raiz do `atrupe-back`.
+
+- **03/12/2026, `bot/src/bot.mjs` e `bot/src/prompt.mjs`: o robô não fica mudo esperando a equipe.**
+  - **O que mudou:**
+    - Depois que o robô passa a conversa, se ninguém da equipe respondeu ainda, ele segue respondendo as
+      perguntas novas. A pessoa pedir a equipe de novo recebe "a equipe já foi avisada".
+    - A primeira resposta da equipe encerra isso.
+    - Teto: o dobro do limite de respostas.
+  - **Antes:** a conversa aberta ficava sem resposta até alguém da equipe aparecer, inclusive fora do
+    horário.
+  - **Passagem:** o robô passa na hora quando a pessoa pede, em reclamação séria, cobrança contestada ou
+    risco. Nos outros casos, oferece antes ("continuar comigo ou falar com alguém da equipe?").
+  - **Lacunas:** a resposta que oferece a equipe por não saber também entra nas lacunas (categoria
+    `nao_sei`).
+  - **Para valer no ar:** mande os arquivos e rode o `implantar.sh` (seção acima). O robô é reconstruído.
+- **07/12/2026, `bot/src/bot.mjs`: o robô não falha mais quando a pessoa manda duas mensagens seguidas.**
+  - **Antes:** a mensagem que chegava enquanto o robô respondia a anterior entrava na memória antes da
+    resposta. Na leva seguinte, a conversa mandada à IA terminava na fala do robô, a IA recusava (http400)
+    e a conversa ia para a equipe com "Tive um problema para responder agora" (conversas 18 e 19).
+  - **O que mudou:** a função `endWithPerson` faz a conversa sempre terminar na fala da pessoa, com o que
+    a leva trouxe.
+  - **Teste:** `atendimento/testes/robo-fim-na-pessoa.test.mjs`.
+  - **O kit ainda tem o defeito** (versão instalada em 08/12/2026): levar a correção ao kit.
 
 ## Backup
 

@@ -73,6 +73,19 @@ const MAX_PROFILES = 2000;
  * Põe as imagens (fotos, prints e a grade do vídeo) na última mensagem da pessoa, em partes neutras
  * ({ type: "text" } e { type: "image", mime, data }) que cada adaptador de IA traduz para o seu formato.
  */
+/**
+ * A conversa mandada à IA termina sempre na fala da pessoa. A mensagem que chega enquanto o robô responde
+ * a anterior entra na memória antes dessa resposta; a leva seguinte terminava na fala do robô, e a IA
+ * recusava o pedido (http400): a pessoa mandava "?" logo depois de uma pergunta e a conversa ia para a
+ * equipe com "Tive um problema para responder agora" (Lívia, 07/12/2026). O que esta leva trouxe volta
+ * para o fim.
+ */
+export function endWithPerson(messages, heard = []) {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") messages.push({ role: "user", content: heard.join("\n") || "A pessoa mandou uma imagem." });
+  return messages;
+}
+
 export function attachImages(messages, images) {
   let index = messages.length - 1;
   while (index >= 0 && messages[index].role !== "user") index -= 1;
@@ -163,6 +176,41 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     }
   }
 
+  /** Quem falou por último do nosso lado (robô ou equipe) na memória da conversa; null quando não se sabe. */
+  function lastOurs(key) {
+    const ours = memory.transcript(key).filter((entry) => entry.role === "robo" || entry.role === "equipe");
+    return ours.length ? ours[ours.length - 1].role : null;
+  }
+
+  /** O histórico vem do projeto uma vez por conversa, quando a memória não tem (o robô reiniciou). */
+  async function ensureHistory(key, ids, cfg) {
+    if (!cfg.history_from_project || memory.seeded(key)) return;
+    try {
+      const history = await project.history(ids.account, ids.conversation, 20);
+      memory.seed(key, Array.isArray(history) ? history : history?.messages ?? []);
+    } catch {
+      memory.seed(key, []);
+    }
+  }
+
+  /**
+   * A conversa está aberta porque o robô passou para a equipe, e ninguém da equipe respondeu ainda: a etiqueta da
+   * passagem está nela e a última mensagem do nosso lado é do robô. Nesse caso o robô continua atendendo, em vez
+   * de deixar a pessoa sem resposta (Atrupe, 03/12/2026). Uma resposta da equipe encerra isso.
+   */
+  async function waitingForTeam(cw, key, ids, cfg) {
+    if (!cfg.handoff.labels.length) return false;
+    let labels;
+    try {
+      labels = await cw.labels(ids.account, ids.conversation);
+    } catch {
+      return false;
+    }
+    if (!labels.some((label) => cfg.handoff.labels.includes(label))) return false;
+    await ensureHistory(key, ids, cfg);
+    return lastOurs(key) === "robo";
+  }
+
   function classify(payload, config) {
     const conversation = payload?.event === "conversation_resolved" ? payload : payload?.conversation ?? {};
     const conversationId = Number(conversation.id);
@@ -200,7 +248,11 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     // Conversa aberta: a equipe atende. O robô só escreve nota interna, no modo sugestão ou, no automático, com
     // suggest_after_takeover (D32); nunca manda nada ao cliente (invariante 15).
     const drafting = (mode === "sugestao" && config.suggest_on_open) || (mode === "auto" && config.suggest_after_takeover);
-    const act = status === "pending" || (status === "open" && drafting);
+    // Conversa que o robô passou e que ninguém da equipe respondeu ainda: o robô segue atendendo (processConversation
+    // confere as etiquetas e o histórico de novo). A resposta de uma pessoa encerra isso (lastOurs vira "equipe").
+    const handedOff = (conversation.labels ?? []).some((label) => config.handoff.labels.includes(label));
+    const waiting = mode === "auto" && handedOff && lastOurs(key) !== "equipe";
+    const act = status === "pending" || (status === "open" && (drafting || waiting));
     return { key, record: text.trim() ? { id: payload.id, role: "cliente", text } : null, act };
   }
 
@@ -234,7 +286,10 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       await cw.send(account, conversation, { content, privateNote: true });
     } else {
       const publicText = handoffMessage(config, { text, now: new Date(now()) });
-      if (publicText) await cw.send(account, conversation, { content: publicText });
+      if (publicText) {
+        const sent = await cw.send(account, conversation, { content: publicText });
+        memory.add(`${account}:${conversation}`, { id: sent?.id, role: "robo", text: publicText });
+      }
       await cw.send(account, conversation, { content: note, privateNote: true });
     }
     if (pending) await cw.handoff(account, conversation);
@@ -285,6 +340,8 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     let cfg = config;
     // D32: a conversa que a equipe assumiu, no modo automático, só recebe sugestão de resposta.
     let afterTakeover = false;
+    // A conversa que o robô passou e a equipe ainda não respondeu: o robô segue atendendo (waitingForTeam).
+    let waitingTeam = false;
     const log = (fields) =>
       logger.info({ account: accountId, conversation: conversationId, mode: cfg.mode, ...(cfg.profile?.key ? { profile: cfg.profile.key } : {}), ...fields });
     let pending = last.payload.conversation.status === "pending";
@@ -321,15 +378,21 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         // O perfil de quem escreve, a cada leva de mensagens (cache curto). Conversa de grupo não tem perfil.
         cfg = conversationConfig(config, await profileFor(key, { accountId, conversationId, inboxId, contact }));
         const draftingOnOpen = status === "open" && cfg.mode === "sugestao" && cfg.suggest_on_open;
+        waitingTeam = status === "open" && !pending && cfg.mode === "auto" && (await waitingForTeam(cw, key, ids, cfg));
         // D32: no automático, a conversa que a equipe assumiu recebe só sugestões, como no modo sugestão.
-        const draftingAfterTakeover = status === "open" && !pending && cfg.mode === "auto" && cfg.suggest_after_takeover;
-        if (!pending && !draftingOnOpen && !draftingAfterTakeover) {
+        const draftingAfterTakeover = status === "open" && !pending && !waitingTeam && cfg.mode === "auto" && cfg.suggest_after_takeover;
+        if (!pending && !draftingOnOpen && !draftingAfterTakeover && !waitingTeam) {
           log({ event: "skipped", status });
           return;
         }
         if (draftingAfterTakeover) {
           cfg = { ...cfg, mode: "sugestao" };
           afterTakeover = true;
+        }
+        // Na espera pela equipe, um teto para o robô não seguir sozinho sem fim: o dobro do limite de respostas.
+        if (waitingTeam && memory.turns(key) >= cfg.handoff.max_bot_turns * 2) {
+          log({ event: "skipped", status, code: "waiting_limit" });
+          return;
         }
 
         if (cfg.mode === "desligado") {
@@ -395,14 +458,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         return;
       }
 
-      if (cfg.history_from_project && !memory.seeded(key)) {
-        try {
-          const history = await project.history(accountId, conversationId, 20);
-          memory.seed(key, Array.isArray(history) ? history : history?.messages ?? []);
-        } catch {
-          memory.seed(key, []);
-        }
-      }
+      await ensureHistory(key, ids, cfg);
 
       // Num grupo não há consulta (invariante 14): a resposta chega a todos os participantes.
       const tools = group ? [] : cfg.tools;
@@ -412,9 +468,9 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         group,
         media: media.images.length > 0,
         documents: media.documents > 0,
+        waiting: waitingTeam,
       });
-      const messages = toMessages(memory.transcript(key));
-      if (!messages.length) messages.push({ role: "user", content: heard.join("\n") || "A pessoa mandou uma imagem." });
+      const messages = endWithPerson(toMessages(memory.transcript(key)), heard);
       if (media.images.length) attachImages(messages, media.images);
       const providerGenerate = providerFor(cfg.ai.provider);
       const generate = ({ system: prompt, messages: history, schema }) =>
@@ -426,7 +482,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         return project.tool(name, { account_id: accountId, conversation_id: conversationId, inbox_id: inboxId, contact, input });
       };
 
-      const showTyping = cfg.mode === "auto" && (pending || group);
+      const showTyping = cfg.mode === "auto" && (pending || group || waitingTeam);
       if (showTyping) cw.typing(accountId, conversationId, true).catch(() => {});
       let action;
       try {
@@ -443,6 +499,10 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
           const sent = await cw.send(accountId, conversationId, { content: action.text });
           memory.add(key, { id: sent?.id, role: "robo", text: action.text });
           memory.countTurn(key);
+          // A resposta não estava no conhecimento e o robô ofereceu a equipe: entra nas lacunas, como uma passagem.
+          if (action.category === "nao_sei") {
+            await report(cfg, ids, { category: "nao_sei", topic: action.topic, reason: "o robô não sabia e ofereceu a equipe", excerpt });
+          }
         }
         log({ event: "handled", action: "reply", lookups: action.lookups, provider: cfg.ai.provider, ms: now() - started });
         return;
@@ -453,7 +513,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         log({ event: "handled", action: "no_suggestion", code: action.category, lookups: action.lookups, provider: cfg.ai.provider, ms: now() - started });
         return;
       }
-      if (pending || group || cfg.mode === "sugestao") {
+      if (pending || group || waitingTeam || cfg.mode === "sugestao") {
         await handoffFlow({
           cw,
           ids,
