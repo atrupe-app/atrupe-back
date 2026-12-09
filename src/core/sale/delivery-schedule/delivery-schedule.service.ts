@@ -115,6 +115,10 @@ export class DeliveryScheduleService {
         where = { ...where, companyId: dto.companyId };
       }
 
+      // A agenda tirada da lista (o "excluir" da agenda, e as vendas da
+      // versão anterior na passagem para a nova) não aparece, como no painel
+      where = { ...where, isActive: true };
+
       // Busca por texto - acumulando em quotationFilters
       if (dto.search) {
         quotationFilters.OR = [
@@ -455,7 +459,7 @@ export class DeliveryScheduleService {
 
     const result = await this.prisma.deliverySchedule.groupBy({
       by: ['status'],
-      where: { companyId, status: { in: allStatuses } },
+      where: { companyId, isActive: true, status: { in: allStatuses } },
       _count: true,
     });
 
@@ -587,6 +591,36 @@ export class DeliveryScheduleService {
       status: receivables[0].status,
       installments: allInstallments,
     };
+  }
+
+  /**
+   * Concluir várias entregas de uma vez (Maicol, 09/12/2026): só o
+   * administrador, na Agenda de entrega. Cada uma passa pelo mesmo caminho
+   * do "Finalizar serviço"; a já entregue ou de outra empresa fica de fora.
+   */
+  async finishMany(ids: string[], companyId: string) {
+    const schedules = await this.prisma.deliverySchedule.findMany({
+      where: {
+        id: { in: [...new Set(ids)] },
+        isActive: true,
+        OR: [
+          { companyId },
+          { companyId: null, order: { quotation: { companyId } } },
+        ],
+      },
+      select: { id: true, status: true },
+    });
+    let finished = 0;
+    let skipped = 0;
+    for (const { id, status } of schedules) {
+      if (status === 'DONE' || status === 'FINISHED') {
+        skipped++;
+        continue;
+      }
+      await this.finishDeliverySchedule(id);
+      finished++;
+    }
+    return { finished, skipped: skipped + (ids.length - schedules.length) };
   }
 
   async finishDeliverySchedule(id: string) {

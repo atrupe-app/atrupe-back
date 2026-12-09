@@ -29,6 +29,12 @@ function prismaWith(value: unknown) {
       return [{ id: 's-1' }];
     }),
     systemSetting,
+    deliverySchedule: {
+      updateMany: jest.fn(async () => {
+        state.calls.push('agenda');
+        return { count: 0 };
+      }),
+    },
   };
   const prisma = {
     systemSetting,
@@ -42,7 +48,7 @@ function prismaWith(value: unknown) {
       ),
     },
   };
-  return { prisma, state };
+  return { prisma, state, tx };
 }
 
 const beta = (ids: string[]) => ({
@@ -239,10 +245,13 @@ describe('BetaChannelService', () => {
       await service.setCompany('c-1', true, 'adm');
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(state.calls.slice(0, 4)).toEqual([
+      // A agenda da versão anterior sai da lista antes da gravação, na
+      // mesma transação (09/12/2026)
+      expect(state.calls.slice(0, 5)).toEqual([
         'insert',
         'lock',
         'read',
+        'agenda',
         'update',
       ]);
       expect(Object.keys((state.value as any).companies).sort()).toEqual([
@@ -259,6 +268,36 @@ describe('BetaChannelService', () => {
 
       expect(status.enabled).toBe(true);
       expect(Object.keys((state.value as any).companies)).toEqual(['c-1']);
+    });
+
+    it('na entrada, a agenda da versão anterior sai da lista, na mesma transação', async () => {
+      const { prisma, tx } = prismaWith(beta([]));
+      const service = new BetaChannelService(prisma as any);
+
+      await service.setCompany('c-1', true, 'adm');
+
+      expect(tx.deliverySchedule.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.deliverySchedule.updateMany).toHaveBeenCalledWith({
+        where: {
+          isActive: true,
+          OR: [
+            { companyId: 'c-1' },
+            { quotation: { companyId: 'c-1' } },
+            { order: { quotation: { companyId: 'c-1' } } },
+          ],
+        },
+        data: { isActive: false },
+      });
+    });
+
+    it('a empresa que já está no beta, ou que sai dele, não mexe na agenda', async () => {
+      const { prisma, tx } = prismaWith(beta(['c-1']));
+      const service = new BetaChannelService(prisma as any);
+
+      await service.setCompany('c-1', true, 'adm');
+      await service.setCompany('c-1', false, 'adm');
+
+      expect(tx.deliverySchedule.updateMany).not.toHaveBeenCalled();
     });
 
     it('antes da abertura, tirar a empresa continua valendo', async () => {

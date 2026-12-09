@@ -136,6 +136,7 @@ describe('DeliveryScheduleService', () => {
       const { where } = prisma.deliverySchedule.findMany.mock.calls[0][0];
       expect(where).toEqual({
         companyId: mockCompanyId,
+        isActive: true,
         productionStages: {
           some: {
             stageId: 'sector-1',
@@ -285,7 +286,7 @@ describe('DeliveryScheduleService', () => {
       await service.findAll(query as any);
 
       const { where } = prisma.deliverySchedule.findMany.mock.calls[0][0];
-      expect(where).toEqual({ companyId: mockCompanyId });
+      expect(where).toEqual({ companyId: mockCompanyId, isActive: true });
     });
   });
 
@@ -317,6 +318,62 @@ describe('DeliveryScheduleService', () => {
       expect(result.DELIVERING).toBe(0);
       expect(result.ACTIVE).toBe(0);
       expect(result.TOTAL).toBe(0);
+    });
+  });
+
+  describe('só a agenda ativa (09/12/2026)', () => {
+    it('a lista não traz a agenda tirada da lista', async () => {
+      prisma.deliverySchedule.findMany.mockResolvedValue([]);
+      prisma.deliverySchedule.count.mockResolvedValue(0);
+
+      await service.findAll({ companyId: mockCompanyId } as any);
+
+      expect(
+        prisma.deliverySchedule.findMany.mock.calls[0][0].where.isActive,
+      ).toBe(true);
+    });
+
+    it('a contagem das abas também não conta', async () => {
+      prisma.deliverySchedule.groupBy.mockResolvedValue([]);
+
+      await service.findAllQuantity(mockCompanyId);
+
+      expect(prisma.deliverySchedule.groupBy.mock.calls[0][0].where).toEqual(
+        expect.objectContaining({ companyId: mockCompanyId, isActive: true }),
+      );
+    });
+  });
+
+  describe('finishMany', () => {
+    it('conclui as que estão por entregar e pula as já entregues', async () => {
+      prisma.deliverySchedule.findMany.mockResolvedValue([
+        { id: 'a', status: 'DELIVERING' },
+        { id: 'b', status: 'IN_PRODUCTION' },
+        { id: 'c', status: 'DONE' },
+      ]);
+      const finish = jest
+        .spyOn(service, 'finishDeliverySchedule')
+        .mockResolvedValue(undefined as any);
+
+      const result = await service.finishMany(
+        ['a', 'b', 'c', 'de-outra-empresa'],
+        mockCompanyId,
+      );
+
+      expect(finish.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+      expect(result).toEqual({ finished: 2, skipped: 2 });
+      expect(prisma.deliverySchedule.findMany.mock.calls[0][0].where).toEqual(
+        expect.objectContaining({
+          isActive: true,
+          OR: [
+            { companyId: mockCompanyId },
+            {
+              companyId: null,
+              order: { quotation: { companyId: mockCompanyId } },
+            },
+          ],
+        }),
+      );
     });
   });
 

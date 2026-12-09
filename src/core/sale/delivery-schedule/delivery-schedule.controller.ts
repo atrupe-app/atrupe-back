@@ -1,6 +1,7 @@
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
 import {
+  ForbiddenException,
   NotFoundException,
   Controller,
   Get,
@@ -26,6 +27,7 @@ import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { PlanControlService } from 'src/core/plan/plan-control.service';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { DeliveryScheduleFitlerDto } from './dto/filter.dto';
+import { FinishManyDeliverySchedulesDto } from './dto/finish-many.dto';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
 const RESOURCE = 'delivery-schedule';
 
@@ -162,6 +164,32 @@ export class DeliveryScheduleController {
   async remove(@Req() req, @Param('id') id: string) {
     await this.assertOwnership(id, req.user.companyId);
     return this.deliveryScheduleService.remove(id);
+  }
+
+  // Concluir várias entregas de uma vez: só o administrador (Maicol,
+  // 09/12/2026). Fica antes de 'finish/:id' para a rota não se confundir
+  @Post('finish-many')
+  @ApiOperation({ summary: 'Finalizar várias entregas de uma vez' })
+  async finishMany(@Req() req, @Body() dto: FinishManyDeliverySchedulesDto) {
+    if (!req.user?.isAdmin) {
+      throw new ForbiddenException(
+        'Só o administrador conclui várias entregas de uma vez.',
+      );
+    }
+    // Até o ELITE (Maicol, 09/12/2026): com o estoque (FULL), concluir em
+    // lote baixaria o estoque de vários pedidos de uma vez; quem chega no
+    // FULL já usou a agenda e conclui um a um
+    if (
+      await this.planControl.hasFeature(req.user.companyId, 'stock_control')
+    ) {
+      throw new ForbiddenException(
+        'Com o estoque, a entrega é concluída pedido a pedido.',
+      );
+    }
+    return this.deliveryScheduleService.finishMany(
+      dto.scheduleIds,
+      req.user.companyId,
+    );
   }
 
   @Patch('finish/:deliveryScheduleId')
