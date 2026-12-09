@@ -408,6 +408,12 @@ export const KEPT_MODELS = [
   'AcademyProgress',
   'UserActivity',
   'UserActivityEvent',
+  // A análise da conta de teste (proteção do cadastro): zerar os dados não
+  // libera a conta nem apaga o aceite dos Termos e as telas que motivaram o
+  // bloqueio; só o Super Admin libera
+  'AccountReview',
+  'TrialSignup',
+  'TrialPageView',
   'AiConversation',
   'MigrationRun',
   'ImportLog',
