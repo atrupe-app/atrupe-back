@@ -18,6 +18,7 @@ export const TRIAL_TERMS_HTML = `
 <p>1.1. O teste gratuito dá acesso, por tempo limitado, a parte dos recursos do Atrupe, para que a empresa cadastrada avalie se o sistema serve à sua própria operação.</p>
 <p>1.2. O teste é pessoal e intransferível: vale para a empresa informada no cadastro e para as pessoas que ela incluir como usuárias.</p>
 <p>1.3. Ao contratar um plano, passam a valer também os Termos de Contratação do Atrupe.</p>
+<p>1.4. Enquanto houver o beta do Atrupe, a conta nova começa nele: entra pelo endereço do beta e recebe os novos recursos e melhorias antes da publicação para todos, sobre os mesmos dados. Os recursos do beta podem mudar durante o teste. A ATRUPE pode levar a conta para o endereço de sempre a qualquer momento, e o que foi feito no beta continua nos dados.</p>
 
 <h2>2. O que não é permitido</h2>
 <p>2.1. Durante o teste e depois dele, é proibido:</p>

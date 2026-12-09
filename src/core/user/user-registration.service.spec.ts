@@ -10,6 +10,7 @@ import { EmployeeHistoryService } from '../employee/history/history.service';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { SignupProtectionService } from '../signup-protection/signup-protection.service';
 import { AccountReviewService } from '../signup-protection/account-review.service';
+import { BetaChannelService } from '../auth/beta-channel.service';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers de fábrica
@@ -92,6 +93,10 @@ const mockAccountReview = {
     .fn()
     .mockResolvedValue({ underReview: false, reasons: [] }),
 };
+const mockBetaChannel = {
+  isBetaOpen: jest.fn(),
+  setCompany: jest.fn(),
+};
 const mockPlug = {};
 const mockEmployeeHistory = { createEmployeeHistory: jest.fn() };
 
@@ -114,6 +119,7 @@ describe('UserRegistrationService', () => {
         { provide: EmployeeHistoryService, useValue: mockEmployeeHistory },
         { provide: SignupProtectionService, useValue: mockProtection },
         { provide: AccountReviewService, useValue: mockAccountReview },
+        { provide: BetaChannelService, useValue: mockBetaChannel },
       ],
     }).compile();
 
@@ -121,6 +127,11 @@ describe('UserRegistrationService', () => {
 
     // Limpa todos os mocks antes de cada teste
     jest.clearAllMocks();
+    // O beta fica fechado, salvo no teste que o abre
+    mockBetaChannel.isBetaOpen.mockReset();
+    mockBetaChannel.isBetaOpen.mockReturnValue(false);
+    mockBetaChannel.setCompany.mockReset();
+    mockBetaChannel.setCompany.mockResolvedValue({ enabled: true });
   });
 
   it('deve estar definido', () => {
@@ -410,6 +421,95 @@ describe('UserRegistrationService', () => {
       expect(mockAccountReview.recordSignup).toHaveBeenCalledWith(
         expect.objectContaining({ ip: '200.1.2.3', userAgent: 'Mozilla/5.0' }),
       );
+    });
+
+    describe('a conta nova começa no beta', () => {
+      // Um cadastro que chega ao fim: a empresa company-3, do usuário user-3
+      const arrangeSignup = () => {
+        mockPrisma.mailVerification.findFirst.mockResolvedValueOnce(
+          makeVerification({ verified: true }),
+        );
+        mockPrisma.$transaction.mockImplementationOnce(async (cb) =>
+          cb({
+            user: {
+              create: jest.fn().mockResolvedValue({ id: 'user-3' }),
+              update: jest.fn(),
+            },
+            customer: {
+              create: jest.fn().mockResolvedValue({ id: 'cust-3' }),
+            },
+            subscription: { create: jest.fn() },
+            plan: {
+              findFirst: jest
+                .fn()
+                .mockResolvedValue({ id: 'plan-trial', planLimits: [] }),
+            },
+          }),
+        );
+        mockCompanyService.createMainCompany.mockResolvedValueOnce({
+          id: 'company-3',
+        });
+        mockCompanyService.createFirstAccess.mockResolvedValueOnce(undefined);
+        mockPrisma.customer.update.mockResolvedValueOnce({});
+        mockPrisma.subscription.updateMany.mockResolvedValueOnce({});
+        mockPrisma.mailVerification.deleteMany.mockResolvedValueOnce({});
+      };
+
+      it('com o beta aberto, a empresa entra nele em nome de quem se cadastrou', async () => {
+        arrangeSignup();
+        mockBetaChannel.isBetaOpen.mockReturnValue(true);
+
+        const result = await service.createPassword(makeCreateUserDto() as any);
+
+        expect(mockBetaChannel.setCompany).toHaveBeenCalledWith(
+          'company-3',
+          true,
+          'user-3',
+        );
+        expect(result.beta).toBe(true);
+      });
+
+      it('com o beta fechado, a conta fica no endereço de sempre', async () => {
+        arrangeSignup();
+
+        const result = await service.createPassword(makeCreateUserDto() as any);
+
+        expect(mockBetaChannel.setCompany).not.toHaveBeenCalled();
+        expect(result.beta).toBe(false);
+      });
+
+      it('a conta que nasce em análise não entra no beta', async () => {
+        arrangeSignup();
+        mockBetaChannel.isBetaOpen.mockReturnValue(true);
+        mockAccountReview.recordSignup.mockResolvedValueOnce({
+          underReview: true,
+          reasons: [{ code: 'DUPLICATE_PHONE' }],
+        });
+
+        const result = await service.createPassword(makeCreateUserDto() as any);
+
+        expect(mockBetaChannel.setCompany).not.toHaveBeenCalled();
+        expect(result).toEqual(
+          expect.objectContaining({ underReview: true, beta: false }),
+        );
+      });
+
+      it('a falha ao entrar no beta não desfaz o cadastro: a conta segue no endereço de sempre', async () => {
+        arrangeSignup();
+        mockBetaChannel.isBetaOpen.mockReturnValue(true);
+        mockBetaChannel.setCompany.mockRejectedValueOnce(
+          new Error('banco fora'),
+        );
+
+        const result = await service.createPassword(makeCreateUserDto() as any);
+
+        expect(result.beta).toBe(false);
+        expect(result.message).toBe(
+          'Usuário criado com sucesso com plano TRIAL.',
+        );
+        expect(mockPrisma.company.delete).not.toHaveBeenCalled();
+        expect(mockPrisma.user.delete).not.toHaveBeenCalled();
+      });
     });
 
     it('desfaz usuário, teste e cliente quando o primeiro acesso falha, para o e-mail poder tentar de novo', async () => {

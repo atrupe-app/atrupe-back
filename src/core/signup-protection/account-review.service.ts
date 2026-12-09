@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
+import { BetaChannelService } from '../auth/beta-channel.service';
 import { domainIn, emailDomain } from './email-domains';
 import { looksAutomated, normalizeScreenPath, phoneDigits } from './automation';
 import { SignupProtectionService } from './signup-protection.service';
@@ -112,6 +113,7 @@ export class AccountReviewService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly protection: SignupProtectionService,
+    private readonly betaChannel: BetaChannelService,
   ) {}
 
   // ── bloqueio ────────────────────────────────────────────────────────────
@@ -209,6 +211,7 @@ export class AccountReviewService {
       },
     });
     this.markBlocked(companyId);
+    await this.leaveBeta(companyId, null);
     this.logger.warn(
       `Conta de teste ${companyId} bloqueada para análise: ${reasons
         .map((r) => `${r.code} (${r.detail})`)
@@ -219,6 +222,25 @@ export class AccountReviewService {
 
   private markBlocked(companyId: string) {
     if (this.blockedCache) this.blockedCache.ids.add(companyId);
+  }
+
+  /**
+   * A empresa bloqueada sai do beta (09/12/2026). A API do beta roda o código
+   * do dev, que ainda não tem esta análise: fora da lista, ela recusa a
+   * empresa com WRONG_CHANNEL_STABLE, e a API de sempre aplica o bloqueio. A
+   * liberação não a devolve: a caixa da novidade, no endereço de sempre, a
+   * devolve no aceite. Uma falha aqui não desfaz o bloqueio, já gravado.
+   */
+  private async leaveBeta(companyId: string, byUserId: string | null) {
+    try {
+      const { enabled } = await this.betaChannel.status(companyId);
+      if (enabled)
+        await this.betaChannel.setCompany(companyId, false, byUserId);
+    } catch (error) {
+      this.logger.error(
+        `RECONCILIAR: a conta ${companyId} foi bloqueada, mas segue no beta, onde o bloqueio não vale. Tire-a pelo Super Admin: ${(error as Error)?.message}`,
+      );
+    }
   }
 
   private markReleased(companyId: string) {
@@ -561,6 +583,7 @@ export class AccountReviewService {
     });
     this.markBlocked(companyId);
     this.trialCache.delete(companyId);
+    await this.leaveBeta(companyId, actor.userId);
     return review;
   }
 
