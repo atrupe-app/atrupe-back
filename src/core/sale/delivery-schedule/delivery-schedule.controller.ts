@@ -169,6 +169,9 @@ export class DeliveryScheduleController {
   // Concluir várias entregas de uma vez: só o administrador (Maicol,
   // 09/12/2026). Fica antes de 'finish/:id' para a rota não se confundir
   @Post('finish-many')
+  // A mesma chave do "Finalizar serviço" (o administrador tem todas); a
+  // regra de só o administrador fica no handler
+  @HasPermission('edit', 'production:delivery_schedule')
   @ApiOperation({ summary: 'Finalizar várias entregas de uma vez' })
   async finishMany(@Req() req, @Body() dto: FinishManyDeliverySchedulesDto) {
     if (!req.user?.isAdmin) {
