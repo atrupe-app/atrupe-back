@@ -2,18 +2,33 @@ process.env.JWT_SECRET = 'test-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { LocalStrategy } from './local.strategy';
 import { AuthService } from '../auth.service';
 import { BetaChannelService } from '../beta-channel.service';
+import { AccountReviewService } from '../../signup-protection/account-review.service';
+
+/** A requisição do login, como o servidor do front a repassa. */
+const req = {
+  headers: {
+    'x-user-ip': '200.1.2.3',
+    'x-user-agent': 'Mozilla/5.0 Chrome/120',
+  },
+};
 
 describe('LocalStrategy', () => {
   let strategy: LocalStrategy;
   let authService: jest.Mocked<Pick<AuthService, 'validateUser'>>;
   let betaChannel: { assertChannel: jest.Mock };
+  let accountReview: { checkLogin: jest.Mock };
 
   beforeEach(async () => {
     betaChannel = { assertChannel: jest.fn().mockResolvedValue(undefined) };
+    accountReview = { checkLogin: jest.fn().mockResolvedValue(undefined) };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LocalStrategy,
@@ -22,6 +37,7 @@ describe('LocalStrategy', () => {
           useValue: { validateUser: jest.fn() },
         },
         { provide: BetaChannelService, useValue: betaChannel },
+        { provide: AccountReviewService, useValue: accountReview },
       ],
     }).compile();
 
@@ -37,7 +53,7 @@ describe('LocalStrategy', () => {
     };
     (authService.validateUser as jest.Mock).mockResolvedValue(user);
 
-    await strategy.validate('user@test.com', 'senha123');
+    await strategy.validate(req, 'user@test.com', 'senha123');
 
     expect(betaChannel.assertChannel).toHaveBeenCalledWith('c-1');
   });
@@ -51,15 +67,15 @@ describe('LocalStrategy', () => {
       new ConflictException({ code: 'WRONG_CHANNEL_BETA' }),
     );
 
-    await expect(strategy.validate('user@test.com', 'senha')).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      strategy.validate(req, 'user@test.com', 'senha'),
+    ).rejects.toThrow(ConflictException);
   });
 
   it('com a senha errada não diz nada sobre a versão', async () => {
     (authService.validateUser as jest.Mock).mockResolvedValue(null);
 
-    await expect(strategy.validate('user@test.com', 'x')).rejects.toThrow(
+    await expect(strategy.validate(req, 'user@test.com', 'x')).rejects.toThrow(
       UnauthorizedException,
     );
     expect(betaChannel.assertChannel).not.toHaveBeenCalled();
@@ -73,7 +89,7 @@ describe('LocalStrategy', () => {
     const user = { id: 'u-1', email: 'user@test.com' };
     (authService.validateUser as jest.Mock).mockResolvedValue(user);
 
-    const result = await strategy.validate('user@test.com', 'senha123');
+    const result = await strategy.validate(req, 'user@test.com', 'senha123');
 
     expect(result).toEqual(user);
     expect(authService.validateUser).toHaveBeenCalledWith(
@@ -86,7 +102,7 @@ describe('LocalStrategy', () => {
     (authService.validateUser as jest.Mock).mockResolvedValue(null);
 
     await expect(
-      strategy.validate('user@test.com', 'senhaErrada'),
+      strategy.validate(req, 'user@test.com', 'senhaErrada'),
     ).rejects.toThrow(UnauthorizedException);
   });
 
@@ -94,7 +110,49 @@ describe('LocalStrategy', () => {
     (authService.validateUser as jest.Mock).mockResolvedValue(null);
 
     await expect(
-      strategy.validate('naoexiste@test.com', 'qualquersenha'),
+      strategy.validate(req, 'naoexiste@test.com', 'qualquersenha'),
     ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('confere a conta em análise pela empresa do login, com o navegador repassado', async () => {
+    (authService.validateUser as jest.Mock).mockResolvedValue({
+      id: 'u-1',
+      email: 'user@test.com',
+      employee: [{ company: { id: 'c-1' } }],
+    });
+
+    await strategy.validate(req, 'user@test.com', 'senha123');
+
+    expect(accountReview.checkLogin).toHaveBeenCalledWith(
+      { email: 'user@test.com', companyId: 'c-1', isSystemAdmin: false },
+      expect.objectContaining({
+        ip: '200.1.2.3',
+        userAgent: 'Mozilla/5.0 Chrome/120',
+      }),
+    );
+  });
+
+  it('recusa a conta bloqueada para análise', async () => {
+    (authService.validateUser as jest.Mock).mockResolvedValue({
+      id: 'u-1',
+      email: 'user@test.com',
+      employee: [{ company: { id: 'c-1' } }],
+    });
+    accountReview.checkLogin.mockRejectedValue(
+      new ForbiddenException({ code: 'ACCOUNT_UNDER_REVIEW' }),
+    );
+
+    await expect(
+      strategy.validate(req, 'user@test.com', 'senha123'),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('com a senha errada não diz nada sobre a análise', async () => {
+    (authService.validateUser as jest.Mock).mockResolvedValue(null);
+
+    await expect(strategy.validate(req, 'user@test.com', 'x')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(accountReview.checkLogin).not.toHaveBeenCalled();
   });
 });

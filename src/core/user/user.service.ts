@@ -12,6 +12,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UserCrudService } from './user-crud.service';
 import { UserPasswordService } from './user-password.service';
 import { UserRegistrationService } from './user-registration.service';
+import { RequestMeta } from '../signup-protection/account-review.service';
 import { UserOnboardingService } from './user-onboarding.service';
 
 /**
@@ -47,8 +48,8 @@ export class UserService {
     return this.registration.verifyEmail(body);
   }
 
-  createPassword(createUserDto: CreateUserDto) {
-    return this.registration.createPassword(createUserDto);
+  createPassword(createUserDto: CreateUserDto, meta?: RequestMeta) {
+    return this.registration.createPassword(createUserDto, meta);
   }
 
   create(createUserDto: CreateMailVerificationDto): Promise<any> {

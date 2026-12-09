@@ -121,8 +121,10 @@ export class AuthController {
         endpoint: '/auth/login',
         method: 'POST',
         ipAddress:
-          req.headers['x-forwarded-for'] || req.connection.remoteAddress,
-        userAgent: req.headers['user-agent'],
+          req.headers['x-user-ip'] ||
+          req.headers['x-forwarded-for'] ||
+          req.connection.remoteAddress,
+        userAgent: req.headers['x-user-agent'] || req.headers['user-agent'],
       })
       .catch((error) => {
         console.error('Erro ao rastrear login:', error);
@@ -161,8 +163,10 @@ export class AuthController {
         endpoint: '/auth/refresh',
         method: 'POST',
         ipAddress:
-          req.headers['x-forwarded-for'] || req.connection.remoteAddress,
-        userAgent: req.headers['user-agent'],
+          req.headers['x-user-ip'] ||
+          req.headers['x-forwarded-for'] ||
+          req.connection.remoteAddress,
+        userAgent: req.headers['x-user-agent'] || req.headers['user-agent'],
       })
       .catch((error) => {
         console.error('Erro ao rastrear refresh:', error);

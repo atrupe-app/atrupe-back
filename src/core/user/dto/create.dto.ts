@@ -1,4 +1,11 @@
-import { IsNotEmpty, IsObject, IsOptional, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateMailVerificationDto {
@@ -33,6 +40,22 @@ export class CreateMailVerificationDto {
     required: false,
   })
   phone?: string;
+
+  @IsOptional()
+  @IsString()
+  @ApiProperty({
+    description: 'Token da verificação contra robôs (Cloudflare Turnstile)',
+    required: false,
+  })
+  turnstileToken?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({
+    description: 'navigator.webdriver do navegador do cadastro',
+    required: false,
+  })
+  automation?: boolean;
 }
 
 export class CreateUserDto {
@@ -103,6 +126,30 @@ export class CreateUserDto {
     required: false,
   })
   gclid?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({
+    description: 'Aceite dos Termos de Uso do teste gratuito',
+    required: false,
+  })
+  termsAccepted?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @ApiProperty({
+    description: 'Versão dos Termos de Uso aceita',
+    required: false,
+  })
+  termsVersion?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({
+    description: 'navigator.webdriver do navegador do cadastro',
+    required: false,
+  })
+  automation?: boolean;
 }
 
 export class CreateUserByEmployeeDto {

@@ -140,6 +140,8 @@ const CONTROLLERS_SEM_PERMISSAO: Record<string, string> = {
   ReleaseNotesController:
     'novidades do sistema: o usuário lê as do plano dele e marca as que viu; escrever e publicar é do superadmin',
   SellersController: APOIO,
+  SignupProtectionController:
+    'proteção do cadastro: os Termos do teste são públicos, a tela aberta é da própria sessão; liberar, bloquear e as regras são do superadmin (SystemAdminGuard)',
   SubscriptionsController:
     'assinatura da própria conta; as rotas de administração são do superadmin',
   SystemSettingsController: 'superadmin',
