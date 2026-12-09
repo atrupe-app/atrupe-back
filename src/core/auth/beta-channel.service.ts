@@ -187,6 +187,23 @@ export class BetaChannelService {
           since: new Date().toISOString(),
           by: byUserId,
         };
+        // A Agenda de entrega da versão nova começa limpa (Maicol,
+        // 09/12/2026): as vendas feitas na versão anterior não entram nela.
+        // Nada é apagado: a agenda sai da lista (isActive, o mesmo do
+        // "excluir" da agenda) e a venda, a O.S. e o financeiro ficam como
+        // estão. Só na entrada; ligar de novo uma empresa que já está no beta
+        // não mexe em nada.
+        await tx.deliverySchedule.updateMany({
+          where: {
+            isActive: true,
+            OR: [
+              { companyId },
+              { quotation: { companyId } },
+              { order: { quotation: { companyId } } },
+            ],
+          },
+          data: { isActive: false },
+        });
       } else if (!enabled) {
         delete value.companies[companyId];
       }
