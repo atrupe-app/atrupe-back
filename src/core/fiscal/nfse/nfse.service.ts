@@ -65,6 +65,7 @@ export interface NfsePreview {
 }
 
 import { aliquotasVigentes, calcularIbsCbs } from '../utils/ibs-cbs.util';
+import { dataEmissaoDps } from '../utils/data-emissao-dps.util';
 import {
   isMei,
   isOptanteSimples,
@@ -1728,7 +1729,10 @@ export class NfseService {
             RPSNumero: rpsNumero.toString(),
             RPSSerie: rpsSerie,
             RPSTipo: 1, // 1 = RPS
-            dEmis: new Date().toISOString(),
+            // Recuada em um minuto: o Ambiente Nacional recusa com E0008
+            // quando o relogio dele esta' atras do nosso, e o proprio suporte
+            // do provedor orientou emitir assim enquanto durar a instabilidade.
+            dEmis: dataEmissaoDps().toISOString(),
             // dataCompetencia é opcional no DTO (a emissão avulsa não envia);
             // usa a data atual como padrão, igual ao registro no banco.
             dCompetencia: new Date(
