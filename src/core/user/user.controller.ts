@@ -482,6 +482,8 @@ export class UserController {
       eventId: result.eventId,
       // A conta nasceu bloqueada para análise: o front leva à tela do suporte.
       underReview: result.underReview === true,
+      // A conta começa no beta: o front leva ao login do endereço do beta.
+      beta: result.beta === true,
     };
   }
 

@@ -54,8 +54,17 @@ function setup(overrides: Partial<SignupProtectionSettings> = {}) {
   const settings = { ...DEFAULT_SIGNUP_PROTECTION, ...overrides };
   prisma.systemSetting.findUnique.mockResolvedValue({ value: settings });
   const protection = new SignupProtectionService(prisma as any);
-  const service = new AccountReviewService(prisma as any, protection);
-  return { prisma, service, protection };
+  // Fora do beta, salvo no teste que a põe nele
+  const betaChannel = {
+    status: jest.fn().mockResolvedValue({ enabled: false }),
+    setCompany: jest.fn().mockResolvedValue({ enabled: false }),
+  };
+  const service = new AccountReviewService(
+    prisma as any,
+    protection,
+    betaChannel as any,
+  );
+  return { prisma, service, protection, betaChannel };
 }
 
 const signup = {
@@ -333,6 +342,59 @@ describe('AccountReviewService', () => {
       await expect(
         service.assertNotUnderReview('c-1'),
       ).resolves.toBeUndefined();
+    });
+  });
+
+  // A API do beta roda o código do dev, sem esta análise: a empresa bloqueada
+  // sai do beta, e a API de sempre aplica o bloqueio (09/12/2026)
+  describe('beta', () => {
+    it('a conta bloqueada pela análise sai do beta', async () => {
+      const { betaChannel, service } = setup();
+      betaChannel.status.mockResolvedValue({ enabled: true });
+
+      await expect(
+        service.checkLogin(
+          { email: 'a@b.com.br', companyId: 'c-1', isSystemAdmin: false },
+          { userAgent: 'Mozilla/5.0 HeadlessChrome/120' },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(betaChannel.setCompany).toHaveBeenCalledWith('c-1', false, null);
+    });
+
+    it('o bloqueio pelo Super Admin tira a empresa do beta em nome de quem bloqueou', async () => {
+      const { betaChannel, service } = setup();
+      betaChannel.status.mockResolvedValue({ enabled: true });
+
+      await service.blockManually('c-1', { userId: 'adm', name: 'Léo' });
+
+      expect(betaChannel.setCompany).toHaveBeenCalledWith('c-1', false, 'adm');
+    });
+
+    it('fora do beta, o bloqueio não mexe na lista', async () => {
+      const { betaChannel, service } = setup();
+
+      await service.blockManually('c-1', { userId: 'adm', name: 'Léo' });
+
+      expect(betaChannel.status).toHaveBeenCalledWith('c-1');
+      expect(betaChannel.setCompany).not.toHaveBeenCalled();
+    });
+
+    it('a falha ao tirar do beta não desfaz o bloqueio', async () => {
+      const { betaChannel, prisma, service } = setup();
+      betaChannel.status.mockResolvedValue({ enabled: true });
+      betaChannel.setCompany.mockRejectedValue(new Error('banco fora'));
+
+      await expect(
+        service.blockManually('c-1', { userId: 'adm', name: 'Léo' }),
+      ).resolves.toBeDefined();
+
+      expect(prisma.accountReview.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { companyId: 'c-1' },
+          create: expect.objectContaining({ status: 'BLOCKED' }),
+        }),
+      );
     });
   });
 });

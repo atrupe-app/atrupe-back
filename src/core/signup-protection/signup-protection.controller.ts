@@ -13,6 +13,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { PrismaService } from 'src/config/prisma/prisma.service';
+import { BetaChannelService } from '../auth/beta-channel.service';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { SystemAdminGuard } from '../auth/guards/system-admin.guard';
 import { PublicThrottlerGuard } from '../user/guards/public-throttler.guard';
@@ -33,15 +34,23 @@ export class SignupProtectionController {
     private readonly protection: SignupProtectionService,
     private readonly reviews: AccountReviewService,
     private readonly prisma: PrismaService,
+    private readonly betaChannel: BetaChannelService,
   ) {}
 
-  /** Os Termos de Uso do teste, para a tela do cadastro e /termos-de-uso. */
+  /**
+   * Os Termos de Uso do teste, para a tela do cadastro e /termos-de-uso. O
+   * `entersBeta` diz se a conta nova começa no beta (09/12/2026), para a tela
+   * avisar ao lado do aceite. Ele fica fora do texto e do hash aceitos.
+   */
   @Get('terms')
   @UseGuards(PublicThrottlerGuard)
   @Throttle({ public: { limit: 30, ttl: 60000 } })
   @ApiOperation({ summary: 'Termos de Uso do teste gratuito (vigentes)' })
   terms() {
-    return this.protection.terms();
+    return {
+      ...this.protection.terms(),
+      entersBeta: this.betaChannel.isBetaOpen(),
+    };
   }
 
   /** Uma tela aberta por uma conta em teste. */
