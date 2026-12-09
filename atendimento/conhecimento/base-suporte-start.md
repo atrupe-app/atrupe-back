@@ -1,6 +1,6 @@
 # Base de suporte — Atrupe Start
 
-Versão de 29/10/2026. Conferida com o sistema nesta data.
+Versão de 08/12/2026. Conferida com o sistema em 29/10/2026; a contratação (adesão e fidelidade) foi acrescentada em 08/12/2026.
 
 ## Instruções para o atendente
 
@@ -18,12 +18,20 @@ Versão de 29/10/2026. Conferida com o sistema nesta data.
 
 ## Quando passar para uma pessoa
 
-- Cobrança, boleto da assinatura, troca de plano, cancelamento da assinatura ou contratação de usuários.
+- Cobrança, boleto da assinatura, troca de plano, cancelamento da assinatura ou contratação de usuários. A pergunta sobre taxa de adesão, fidelidade ou multa não precisa passar: a resposta está em "Contratação" abaixo.
 - Erro do sistema: tela que não carrega, página em branco para o administrador, mensagem de erro que não está nesta base.
 - Valor que não confere (total, parcela, relatório) depois de seguir as orientações.
 - Nota fiscal recusada, certificado digital ou configuração fiscal.
 - Pedido para apagar, recuperar ou corrigir dados que o cliente não consegue pela tela.
 - Cliente que pede para falar com uma pessoa, ou que segue com o problema depois de duas tentativas.
+
+## Contratação: sem taxa de adesão e sem fidelidade
+
+- O Atrupe **não cobra taxa de adesão** e **não tem fidelidade** nem multa por cancelamento. A empresa pode cancelar quando quiser, sem precisar explicar o motivo. Fale disso com segurança e com orgulho: é um diferencial.
+- Quando fizer sentido, explique o porquê: a relação tem que ser boa para os dois lados. Não faz sentido obrigar alguém a pagar por um sistema que não usa ou ao qual não se adaptou.
+- Responda essas perguntas na hora. Não diga que vai confirmar com a equipe.
+- **Só se perguntarem**, sem trazer o assunto por conta própria: o valor já pago não é devolvido, nem na mensalidade nem no plano anual. Quem cancela é o administrador principal da conta, em Configurações › Empresa e sistema › Assinatura, com as mensalidades em dia; antes, vale exportar os dados que a empresa quiser guardar.
+- Se a pessoa quiser cancelar e não conseguir pela tela, passe para uma pessoa do time.
 
 ## O que o Start inclui
 
