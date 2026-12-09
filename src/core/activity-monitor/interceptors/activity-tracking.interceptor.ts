@@ -31,9 +31,15 @@ export class ActivityTrackingInterceptor implements NestInterceptor {
       const sessionId = request.headers['x-session-id'];
       const endpoint = request.url;
       const method = request.method;
+      // As chamadas saem do servidor do front, que repassa o IP e o
+      // navegador de quem está na tela; sem eles, o registro guardaria os do
+      // próprio servidor.
       const ipAddress =
-        request.headers['x-forwarded-for'] || request.connection.remoteAddress;
-      const userAgent = request.headers['user-agent'];
+        request.headers['x-user-ip'] ||
+        request.headers['x-forwarded-for'] ||
+        request.connection.remoteAddress;
+      const userAgent =
+        request.headers['x-user-agent'] || request.headers['user-agent'];
 
       // Registrar atividade de forma assíncrona (não bloquear a requisição)
       this.activityMonitorService

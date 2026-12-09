@@ -21,6 +21,11 @@ import { MailerService } from '@nestjs-modules/mailer';
 import { CompanyService } from '../company/company.service';
 import { CreateCompanyDto } from '../company/dto/create-company.dto';
 import { EmployeeHistoryService } from '../employee/history/history.service';
+import { SignupProtectionService } from '../signup-protection/signup-protection.service';
+import {
+  AccountReviewService,
+  RequestMeta,
+} from '../signup-protection/account-review.service';
 
 @Injectable()
 export class UserRegistrationService {
@@ -33,6 +38,8 @@ export class UserRegistrationService {
     private readonly companyService: CompanyService,
     private readonly mailerService: MailerService,
     private readonly employeeHistoryService: EmployeeHistoryService,
+    private readonly protection: SignupProtectionService,
+    private readonly accountReview: AccountReviewService,
   ) {}
 
   async sendEmailValidation(
@@ -43,6 +50,9 @@ export class UserRegistrationService {
   ) {
     // Normalizar email para evitar problemas de case e espaços
     email = email.toLowerCase().trim();
+    // O teste gratuito pede o e-mail da empresa. Conferido aqui, e não só no
+    // primeiro passo: o reenvio do código também abre a verificação.
+    await this.protection.assertEmailAllowed(email);
     const existToken = await this.prisma.mailVerification.findFirst({
       where: {
         email,
@@ -160,9 +170,16 @@ export class UserRegistrationService {
     return { message: 'Email verificado com sucesso.' };
   }
 
-  async createPassword(createUserDto: CreateUserDto) {
+  async createPassword(createUserDto: CreateUserDto, meta: RequestMeta = {}) {
     // Normalizar email
     createUserDto.email = createUserDto.email.toLowerCase().trim();
+    // Sem o aceite dos Termos de Uso do teste (a versão vigente) e sem o
+    // e-mail da empresa, a conta não é criada.
+    const terms = this.protection.assertTermsAccepted(
+      createUserDto.termsAccepted,
+      createUserDto.termsVersion,
+    );
+    await this.protection.assertEmailAllowed(createUserDto.email);
     const isVerified = await this.prisma.mailVerification.findFirst({
       where: { email: createUserDto.email, verified: true },
     });
@@ -303,6 +320,21 @@ export class UserRegistrationService {
       );
       this.logger.log('First access configured successfully');
 
+      // O aceite dos Termos de Uso do teste e os sinais do cadastro. Na
+      // suspeita, a conta já nasce bloqueada e a tela leva ao suporte.
+      const review = await this.accountReview.recordSignup({
+        userId: user.id,
+        companyId: company.id,
+        email: createUserDto.email,
+        phone: createUserDto.mobile,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        automation:
+          meta.automation === true || createUserDto.automation === true,
+        termsVersion: terms.version,
+        termsSha256: terms.sha256,
+      });
+
       await this.prisma.mailVerification.deleteMany({
         where: { email: createUserDto.email },
       });
@@ -310,6 +342,7 @@ export class UserRegistrationService {
       return {
         message: 'Usuário criado com sucesso com plano TRIAL.',
         eventId: signupEventId,
+        underReview: review.underReview,
       };
     } catch (error) {
       this.logger.error('Erro ao criar usuário:', error);

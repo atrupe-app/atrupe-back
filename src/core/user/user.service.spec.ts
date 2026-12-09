@@ -120,10 +120,12 @@ describe('UserService (Facade)', () => {
         mobile: '11',
         company: 'C',
       } as any;
-      const result = await service.createPassword(dto);
+      const meta = { ip: '200.1.2.3', userAgent: 'Mozilla/5.0' };
+      const result = await service.createPassword(dto, meta);
 
       expect(result).toEqual(expected);
-      expect(registration.createPassword).toHaveBeenCalledWith(dto);
+      // O IP e o navegador seguem junto: o aceite dos Termos os registra.
+      expect(registration.createPassword).toHaveBeenCalledWith(dto, meta);
     });
   });
 

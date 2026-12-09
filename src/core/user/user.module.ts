@@ -11,6 +11,7 @@ import { PlugModule } from 'src/svc/plug/plug.module';
 import { AbacService } from '../auth/abac/abac.service';
 import { CompanyModule } from '../company/company.module';
 import { EmployeeHistoryModule } from '../employee/history/history.module';
+import { SignupProtectionModule } from '../signup-protection/signup-protection.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { EmployeeHistoryModule } from '../employee/history/history.module';
     PlugModule,
     forwardRef(() => CompanyModule),
     EmployeeHistoryModule,
+    SignupProtectionModule,
   ],
   controllers: [UserController],
   providers: [
