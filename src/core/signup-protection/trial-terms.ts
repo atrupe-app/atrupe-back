@@ -8,8 +8,11 @@ import { createHash } from 'crypto';
  * Texto inicial de 09/12/2026, escrito para a revisão do advogado da Atrupe.
  * Mudou o texto, suba a versão: o aceite guarda a versão e o hash do texto
  * aceito, e o cadastro recusa uma versão que não seja a vigente.
+ *
+ * Versão 2 (09/12/2026): o item 1.4, sobre o beta, em que a conta nova começa.
+ * A versão 1, sem ele, foi ao ar no beta antes desta, sobre o mesmo banco.
  */
-export const TRIAL_TERMS_VERSION = 1;
+export const TRIAL_TERMS_VERSION = 2;
 
 export const TRIAL_TERMS_TITLE = 'Termos de Uso do Teste Gratuito do Atrupe';
 
