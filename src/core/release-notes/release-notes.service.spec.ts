@@ -213,6 +213,40 @@ describe('ReleaseNotesService', () => {
       });
     });
 
+    // A conta nova entra no beta no cadastro (09/12/2026): a novidade de
+    // antes dela fala do que mudou para quem já usava
+    describe('a empresa que nasceu depois da novidade', () => {
+      const createdAt = new Date('2026-12-09T12:00:00Z');
+      let betaChannel: any;
+
+      beforeEach(() => {
+        prisma.releaseNote.findFirst.mockResolvedValue(null);
+        prisma.company = {
+          findUnique: jest.fn().mockResolvedValue({ createdAt }),
+        };
+        betaChannel = { status: jest.fn() };
+        service = new ReleaseNotesService(prisma, planControl, betaChannel);
+      });
+
+      it('no beta, só recebe a novidade publicada depois de ela existir', async () => {
+        betaChannel.status.mockResolvedValue({ enabled: true });
+        await service.pending(reader, true);
+        const where = prisma.releaseNote.findFirst.mock.calls[0][0].where;
+        expect(where.AND).toContainEqual({ publishedAt: { gte: createdAt } });
+        expect(betaChannel.status).toHaveBeenCalledWith('c-1');
+      });
+
+      it('fora do beta não há corte: ela ainda entra no beta pelo aceite', async () => {
+        betaChannel.status.mockResolvedValue({ enabled: false });
+        await service.pending(reader, true);
+        const where = prisma.releaseNote.findFirst.mock.calls[0][0].where;
+        expect(where.AND).not.toContainEqual({
+          publishedAt: { gte: expect.any(Date) },
+        });
+        expect(prisma.company.findUnique).not.toHaveBeenCalled();
+      });
+    });
+
     it('o aceite grava a novidade, o contrato e a leitura de quem aceitou', async () => {
       prisma.releaseNote.findFirst.mockResolvedValue(note);
       prisma.company = {
