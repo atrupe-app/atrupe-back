@@ -1207,11 +1207,12 @@ export class NfseService {
       dto.cIndOp || (config as any).indicadorOperacaoNfse || undefined;
 
     /**
-     * Quem a nota declara como optante do Simples, e que decide se o grupo
-     * regApIBSCBSSN acompanha o RPS. Precisa acompanhar o OptSN mais abaixo:
-     * declarar "nao optante" e mandar o grupo do Simples junto e' payload
-     * contraditorio. Por isso o CRT nulo continua fora, como antes — para ele
-     * quem resolve e' o reenvio do E0166.
+     * Quem a nota declara como optante do Simples. O CRT nulo continua fora,
+     * como antes — para ele quem resolve e' o reenvio do E0166.
+     *
+     * O regime de apuracao que sai daqui decide os VALORES de IBS/CBS (quais
+     * subgrupos sao preenchidos); a tag regApIBSCBSSN em si nao e' enviada no
+     * RPS, pelo motivo documentado onde ela era montada.
      */
     const optanteSimples =
       config.emitCrt === 1 || config.emitCrt === 2 || isMei(config.emitCrt);
@@ -1652,8 +1653,6 @@ export class NfseService {
       valorDeducoes,
       regimeEspecial,
       indicadorOperacao,
-      optanteSimples,
-      regimeApuracaoIbsCbs,
       valoresIbsCbs,
       omitirAliquotaIss,
     } = valores;
@@ -1793,25 +1792,28 @@ export class NfseService {
             // 1 = tributos federais e municipais apurados pelo SN. Não vale
             // para o MEI, que não tem sublimite a ultrapassar.
             ...(config.emitCrt === 1 ? { regApTribSN: 1 } : {}),
-            // regApIBSCBSSN: 1 = IBS e CBS apurados pelo SN, 2 = CBS pelo SN e
-            // IBS regular, 3 = ambos pelo regime regular.
-            //
-            // So' para optante do Simples, e este vaivem esta' documentado de
-            // proposito para ninguem refazer:
+            // regApIBSCBSSN NAO e' enviado. O campo existe no layout do
+            // provedor (1 = IBS e CBS pelo SN, 2 = CBS pelo SN e IBS regular,
+            // 3 = ambos pelo regime regular), mas o DPS que o ADN valida e' o
+            // 1.01, onde <regTrib> so' aceita regApTribSN e regEspTrib. Este
+            // vaivem esta' documentado de proposito para ninguem refazer:
             //
             // - v8 do layout condicionava a "opSimpNac (OptSN) = 2, 3 ou 4";
             // - 23/10: o suporte (ticket 49872934516) mandou enviar conforme a
             //   v9, que tirou essa condicao — passamos a enviar sempre
             //   (405d648);
-            // - 23/10, RPS 108: o provedor escreveu <regApIBSCBSSN> dentro de
-            //   <regTrib> e o ADN recusou (E1235, "expected regApTribSN,
-            //   regEspTrib");
-            // - 04/11: o mesmo suporte pediu para remover a tag. Como quem
-            //   monta o DPS e' o gerador deles, remover do nosso RPS e' o que
-            //   faz a tag sumir — e para optante o gerador ja' nao a escrevia
-            //   (as notas da Clapp e da Armazem sao autorizadas mandando o
-            //   campo), entao o corte fica so' fora do Simples.
-            ...(optanteSimples ? { regApIBSCBSSN: regimeApuracaoIbsCbs } : {}),
+            // - 23/10, RPS 108 (Fenix, fora do Simples): o provedor escreveu a
+            //   tag dentro de <regTrib> e o ADN recusou com E1235;
+            // - 04/11: o suporte pediu para remover a tag. Cortamos so' fora do
+            //   Simples (e5e6fba3), porque para optante o gerador deles
+            //   descartava o campo e as notas eram autorizadas;
+            // - 09/12: o gerador mudou. A Clapp e a Armazem mandam o mesmo
+            //   campo de sempre e o DPS passou a trazer
+            //   <regApIBSCBSSN> dentro de <regTrib> — 8 recusas E1235 em dois
+            //   dias, contra notas autorizadas ate' 17/11 cujo DPS nao trazia a
+            //   tag. O que o provedor descartava, agora ele escreve, entao o
+            //   campo sai para todo mundo. Optante continua identificado pelo
+            //   OptSN e pelo regApTribSN, que sao os campos do 1.01.
             // Campos da Reforma Tributária (Layout NFS-e RT v8). Omitidos
             // quando não informados — a nota continua saindo como antes.
             // Todos moram no grupo <IBSCBS> da DPS, que só é válido com

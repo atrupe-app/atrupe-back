@@ -1114,16 +1114,28 @@ describe('NfseService', () => {
        * sublimite, que o MEI nao tem.
        */
       /**
-       * Fora do Simples o campo nao vai: enviado (RPS 106, 107 e 108), o
-       * provedor o escreve dentro de <regTrib> e o ADN recusa com E1235
-       * ("expected regApTribSN, regEspTrib"). O suporte do provedor pediu a
-       * remocao em 04/11/2026, depois de ter pedido o envio em 23/10.
+       * regApIBSCBSSN nunca vai, nem para optante. O DPS que o ADN valida e' o
+       * 1.01, onde <regTrib> so' aceita regApTribSN e regEspTrib: quando o
+       * provedor escreve a tag, a nota e' recusada com E1235 ("expected
+       * regApTribSN, regEspTrib"). Foi assim com a Fenix (RPS 106-108, fora do
+       * Simples) e, desde 09/12/2026, com a Clapp e a Armazem — optantes cujo
+       * DPS nao trazia a tag ate' 17/11 e passou a trazer sem que o nosso envio
+       * mudasse. O que o provedor descartava, agora ele escreve.
        */
-      it('nao declara regime de apuracao do Simples fora do Simples', async () => {
+      it('nao declara regime de apuracao do IBS/CBS fora do Simples', async () => {
         await emitirCom({ emitCrt: 3, regimeEspecialTributacao: null });
         const rps = regimeEnviado();
         expect(rps).not.toHaveProperty('regApIBSCBSSN');
         expect(rps.OptSN).toBe(2);
+      });
+
+      it('nao declara regime de apuracao do IBS/CBS nem para optante', async () => {
+        await emitirCom({ emitCrt: 1, regimeEspecialTributacao: null });
+        const rps = regimeEnviado();
+        expect(rps).not.toHaveProperty('regApIBSCBSSN');
+        // O optante continua identificado pelos campos que o 1.01 aceita.
+        expect(rps.OptSN).toBe(1);
+        expect(rps.regApTribSN).toBe(1);
       });
 
       it('declara MEI com regime 5, como optante e sem regApTribSN', async () => {
@@ -1203,7 +1215,8 @@ describe('NfseService', () => {
       const rps = documentos[0].Documento.RPS[0];
       const grupo = rps.Servico.Valores.IBSCBS;
 
-      expect(rps.regApIBSCBSSN).toBe(2);
+      // O regime continua decidindo os VALORES, mesmo sem a tag no RPS.
+      expect(rps).not.toHaveProperty('regApIBSCBSSN');
       // CBS pelo Simples, IBS pelo regime regular.
       expect(grupo.CBS).toHaveProperty('ValCBSSN');
       expect(grupo.CBS).not.toHaveProperty('ValCBS');
@@ -1230,7 +1243,7 @@ describe('NfseService', () => {
         mockInvoicyApiService.emitNfse.mock.calls.at(-1)[1][0].Documento.RPS[0];
       const grupo = rps.Servico.Valores.IBSCBS;
 
-      expect(rps.regApIBSCBSSN).toBe(3);
+      expect(rps).not.toHaveProperty('regApIBSCBSSN');
       expect(grupo.IBS).toHaveProperty('ValIBSTot');
       expect(grupo.CBS).toHaveProperty('ValCBS');
     });
