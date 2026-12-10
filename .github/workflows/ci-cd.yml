@@ -22,7 +22,18 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - run: npm run build
-      - run: npm run test
+      # A mesma receita do dev (01/12/2026). Os tipos do projeto inteiro,
+      # specs incluídos (o build não checa os specs), com 4 GB de heap.
+      - run: node node_modules/typescript/bin/tsc --noEmit --incremental false
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+      # Os testes sem checar tipos, porque o passo acima já checa. Com o
+      # 'npm run test' de antes, cada worker do ts-jest montava o programa
+      # inteiro, e a rodada com a proteção do cadastro (10/12/2026) estourou
+      # a memória do runner ("JavaScript heap out of memory"). Dois workers,
+      # reciclados ao passar de 1 GB.
+      - run: |
+          node node_modules/jest/bin/jest.js --passWithNoTests --maxWorkers=2 --workerIdleMemoryLimit=1024MB --transform '{"^.+[.](t|j)s$":["ts-jest",{"tsconfig":{"isolatedModules":true}}]}'
 
   build-image-homolog:
     needs: build-and-test
