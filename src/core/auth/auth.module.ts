@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { SignupProtectionModule } from '../signup-protection/signup-protection.module';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtModule } from '@nestjs/jwt';
@@ -31,6 +32,7 @@ import { BetaChannelController } from './beta-channel.controller';
     PlanControlModule,
     forwardRef(() => SubscriptionsModule),
     ActivityMonitorModule,
+    SignupProtectionModule,
   ],
   controllers: [AuthController, BetaChannelController],
   providers: [

@@ -3455,3 +3455,69 @@ model ReleaseNoteAcceptance {
   @@index([companyId])
   @@map("release_note_acceptances")
 }
+
+/// Proteção do cadastro de teste (09/12/2026): contas que se cadastram só para
+/// copiar o sistema. A conta de teste com um sinal de suspeita fica bloqueada
+/// até o suporte liberar; liberada, não é mais analisada.
+enum AccountReviewStatus {
+  BLOCKED
+  RELEASED
+}
+
+/// A análise de uma empresa em teste. Sem chave estrangeira, como os aceites:
+/// é registro de segurança, e apagar a empresa não pode ser barrado por ele.
+model AccountReview {
+  id              String              @id @default(uuid())
+  companyId       String              @unique
+  status          AccountReviewStatus
+  /// Os sinais que levaram ao bloqueio: [{ code, detail, at }].
+  reasons         Json
+  blockedAt       DateTime?
+  releasedAt      DateTime?
+  /// Quem liberou ou bloqueou à mão (Super Admin); nulo no bloqueio automático.
+  decidedByUserId String?
+  decidedByName   String?
+  note            String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([status])
+  @@map("account_reviews")
+}
+
+/// O cadastro de um teste gratuito: o aceite dos Termos de Uso do teste
+/// (versão, hash do texto, IP, navegador) e os dados que a análise compara com
+/// os outros cadastros (celular, IP, domínio do e-mail).
+model TrialSignup {
+  id           String   @id @default(uuid())
+  createdAt    DateTime @default(now())
+  userId       String
+  companyId    String
+  email        String
+  emailDomain  String
+  phoneDigits  String?
+  ipAddress    String?
+  userAgent    String?
+  /// O navegador se declarou automatizado (navigator.webdriver) no cadastro.
+  automation   Boolean  @default(false)
+  termsVersion Int
+  termsSha256  String
+
+  @@index([companyId])
+  @@index([ipAddress, createdAt])
+  @@index([phoneDigits])
+  @@map("trial_signups")
+}
+
+/// As telas abertas por uma conta em teste, para reconhecer o "passeio" de
+/// quem só quer ver tudo.
+model TrialPageView {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  companyId String
+  userId    String
+  path      String
+
+  @@index([companyId, createdAt])
+  @@map("trial_page_views")
+}

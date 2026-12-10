@@ -232,16 +232,23 @@ export class ReleaseNotesService {
    * publicada, visível pelo plano, com o contrato anexado (texto inteiro)
    * quando houver. Só o administrador recebe; os demais usuários seguem
    * usando. Não há o corte pela criação do usuário: o aceite é da empresa.
+   * Há o da empresa que já nasceu no beta (a conta nova entra nele no
+   * cadastro, 09/12/2026): a novidade anterior a ela fala do que mudou para
+   * quem já usava, e ela não tem o que aceitar.
    */
   async pending(reader: ReleaseReader, isAdmin: boolean) {
     if (!isAdmin || !reader.companyId || reader.isSystemAdmin) return null;
-    const where = await this.visibleWhere(reader);
+    const [where, bornInBeta] = await Promise.all([
+      this.visibleWhere(reader),
+      this.bornInBetaSince(reader.companyId),
+    ]);
     const note = await this.prisma.releaseNote.findFirst({
       where: {
         AND: [
           where,
           { requiresAcceptance: true },
           { acceptances: { none: { companyId: reader.companyId } } },
+          ...(bornInBeta ? [{ publishedAt: { gte: bornInBeta } }] : []),
         ],
       },
       orderBy: { publishedAt: 'desc' },
@@ -265,6 +272,24 @@ export class ReleaseNotesService {
           }
         : null,
     };
+  }
+
+  /**
+   * A criação da empresa, quando ela está no beta: a novidade publicada antes
+   * disso não vale para ela. Fora do beta não há corte. A empresa criada
+   * depois e que ficou fora dele ainda recebe a caixa e entra no beta pelo
+   * aceite: a migrada do legado, a liberada da análise do cadastro e a que
+   * não entrou no beta no cadastro por uma falha.
+   */
+  private async bornInBetaSince(companyId: string): Promise<Date | null> {
+    if (!this.betaChannel) return null;
+    const { enabled } = await this.betaChannel.status(companyId);
+    if (!enabled) return null;
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: { createdAt: true },
+    });
+    return company?.createdAt ?? null;
   }
 
   /**

@@ -21,6 +21,12 @@ import { MailerService } from '@nestjs-modules/mailer';
 import { CompanyService } from '../company/company.service';
 import { CreateCompanyDto } from '../company/dto/create-company.dto';
 import { EmployeeHistoryService } from '../employee/history/history.service';
+import { BetaChannelService } from '../auth/beta-channel.service';
+import { SignupProtectionService } from '../signup-protection/signup-protection.service';
+import {
+  AccountReviewService,
+  RequestMeta,
+} from '../signup-protection/account-review.service';
 
 @Injectable()
 export class UserRegistrationService {
@@ -33,6 +39,9 @@ export class UserRegistrationService {
     private readonly companyService: CompanyService,
     private readonly mailerService: MailerService,
     private readonly employeeHistoryService: EmployeeHistoryService,
+    private readonly protection: SignupProtectionService,
+    private readonly accountReview: AccountReviewService,
+    private readonly betaChannel: BetaChannelService,
   ) {}
 
   async sendEmailValidation(
@@ -43,6 +52,9 @@ export class UserRegistrationService {
   ) {
     // Normalizar email para evitar problemas de case e espaços
     email = email.toLowerCase().trim();
+    // O teste gratuito pede o e-mail da empresa. Conferido aqui, e não só no
+    // primeiro passo: o reenvio do código também abre a verificação.
+    await this.protection.assertEmailAllowed(email);
     const existToken = await this.prisma.mailVerification.findFirst({
       where: {
         email,
@@ -160,9 +172,16 @@ export class UserRegistrationService {
     return { message: 'Email verificado com sucesso.' };
   }
 
-  async createPassword(createUserDto: CreateUserDto) {
+  async createPassword(createUserDto: CreateUserDto, meta: RequestMeta = {}) {
     // Normalizar email
     createUserDto.email = createUserDto.email.toLowerCase().trim();
+    // Sem o aceite dos Termos de Uso do teste (a versão vigente) e sem o
+    // e-mail da empresa, a conta não é criada.
+    const terms = this.protection.assertTermsAccepted(
+      createUserDto.termsAccepted,
+      createUserDto.termsVersion,
+    );
+    await this.protection.assertEmailAllowed(createUserDto.email);
     const isVerified = await this.prisma.mailVerification.findFirst({
       where: { email: createUserDto.email, verified: true },
     });
@@ -303,13 +322,40 @@ export class UserRegistrationService {
       );
       this.logger.log('First access configured successfully');
 
+      // O aceite dos Termos de Uso do teste e os sinais do cadastro. Na
+      // suspeita, a conta já nasce bloqueada e a tela leva ao suporte.
+      const review = await this.accountReview.recordSignup({
+        userId: user.id,
+        companyId: company.id,
+        email: createUserDto.email,
+        phone: createUserDto.mobile,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        automation:
+          meta.automation === true || createUserDto.automation === true,
+        termsVersion: terms.version,
+        termsSha256: terms.sha256,
+      });
+
       await this.prisma.mailVerification.deleteMany({
         where: { email: createUserDto.email },
       });
 
+      // A conta nova começa no beta (09/12/2026), e o aceite dos Termos do
+      // teste, conferido acima, cobre a entrada. Fica de fora a conta que
+      // nasceu em análise, e nada entra enquanto o beta não estiver aberto.
+      // É o último passo, porque uma falha depois disto apagaria a empresa e
+      // deixaria a entrada dela na lista.
+      const beta =
+        !review.underReview && this.betaChannel.isBetaOpen()
+          ? await this.enterBeta(company.id, user.id)
+          : false;
+
       return {
         message: 'Usuário criado com sucesso com plano TRIAL.',
         eventId: signupEventId,
+        underReview: review.underReview,
+        beta,
       };
     } catch (error) {
       this.logger.error('Erro ao criar usuário:', error);
@@ -332,6 +378,23 @@ export class UserRegistrationService {
         }
       }
       throw error;
+    }
+  }
+
+  /**
+   * Põe a empresa recém-criada no beta. Uma falha aqui não desfaz o cadastro.
+   * A conta fica no endereço de sempre e entra no beta pelo aceite da caixa da
+   * novidade, que ela recebe por estar fora dele.
+   */
+  private async enterBeta(companyId: string, userId: string) {
+    try {
+      const status = await this.betaChannel.setCompany(companyId, true, userId);
+      return status.enabled;
+    } catch (error) {
+      this.logger.warn(
+        `RECONCILIAR: a conta nova ${companyId} não entrou no beta no cadastro e segue no endereço de sempre: ${error?.message}`,
+      );
+      return false;
     }
   }
 

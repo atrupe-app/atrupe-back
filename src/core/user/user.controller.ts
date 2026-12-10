@@ -38,6 +38,8 @@ import { HasPermission } from '../auth/abac/has-permission.decorator';
 import { HasAnyPermission } from '../auth/abac/has-any-permission.decorator';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { TurnstileService } from '../signup-protection/turnstile.service';
+import { browserMetaOf } from '../signup-protection/request-meta';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { AdminPasswordResetDto } from './dto/admin-password-reset.dto';
 
@@ -48,6 +50,7 @@ export class UserController {
     private readonly userService: UserService,
     private readonly planControl: PlanControlService,
     private readonly prisma: PrismaService,
+    private readonly turnstile: TurnstileService,
   ) {}
 
   @Get('teste')
@@ -83,6 +86,11 @@ export class UserController {
     description: 'Dados inválidos.',
   })
   async create(@Req() req, @Body() body: CreateMailVerificationDto) {
+    // A verificação contra robôs, antes de qualquer e-mail sair.
+    await this.turnstile.assertHuman(
+      body.turnstileToken,
+      browserMetaOf(req).ip,
+    );
     return await this.userService.create(body);
   }
 
@@ -451,9 +459,19 @@ export class UserController {
     status: 400,
     description: 'Usuário não encontrado ou email não verificado.',
   })
-  async createPassword(@Body() createUserDto: CreateUserDto) {
-    const result = await this.userService.createPassword(createUserDto);
-    return { message: 'Senha criada com sucesso.', eventId: result.eventId };
+  async createPassword(@Req() req, @Body() createUserDto: CreateUserDto) {
+    const result = await this.userService.createPassword(
+      createUserDto,
+      browserMetaOf(req),
+    );
+    return {
+      message: 'Senha criada com sucesso.',
+      eventId: result.eventId,
+      // A conta nasceu bloqueada para análise: o front leva à tela do suporte.
+      underReview: result.underReview === true,
+      // A conta começa no beta: o front leva ao login do endereço do beta.
+      beta: result.beta === true,
+    };
   }
 
   @Post('complete-registration')
