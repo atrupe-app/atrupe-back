@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import {
   AtendimentoEscolhas,
   AtendimentoKit,
+  ChatwootClients,
   loadAtendimentoKit,
   readEscolhas,
 } from './atendimento-kit';
@@ -13,6 +14,28 @@ import {
   parseSupportBase,
   readDefaultSupportBase,
 } from './atendimento-base-suporte';
+import {
+  AvisoPendente,
+  CanalOficial,
+  INTERVALO_POR_CONVERSA_MIN,
+  LEMBRETE_APOS_MIN,
+  MAX_NUMEROS,
+  MODELO_AVISO,
+  NumeroAviso,
+  RegistroAvisos,
+  ResultadoEnvio,
+  SituacaoModelo,
+  UltimoEnvio,
+  clienteDoAviso,
+  enviarModelo,
+  linkDaConversa,
+  numeroDoAviso,
+  pedirModelo,
+  semVencidos,
+  situacaoDoModelo,
+  telefoneLegivel,
+  variavelDoModelo,
+} from './atendimento-avisos';
 import { AtendimentoTools, PERFIS_DECLARADOS } from './atendimento-tools';
 import {
   AtendimentoPerson,
@@ -22,6 +45,7 @@ import {
 
 import type {
   BotRequest,
+  GapEventPayload,
   ProjectTool,
 } from '../../../atendimento/base/server/bot-contract.mjs';
 import type { SupportState } from '../../../atendimento/base/server/provision.mjs';
@@ -171,6 +195,22 @@ const forbidden = (message: string): Answer => ({
   body: { code: 'forbidden', message },
 });
 
+const invalid = (code: string, message: string): Answer => ({
+  status: 400,
+  body: { code, message },
+});
+
+/** O número cadastrado com o jeito de ler, para a tela. */
+const comLegivel = (item: { numero: string }) => ({
+  ...item,
+  legivel: telefoneLegivel(item.numero),
+});
+
+function comLegiveis(ultimo: UltimoEnvio | null) {
+  if (!ultimo) return null;
+  return { ...ultimo, resultados: ultimo.resultados.map(comLegivel) };
+}
+
 const CONTACT_CACHE_MS = 60_000;
 
 /** Só os dígitos, com o código do país: é o que o link wa.me aceita. */
@@ -193,6 +233,11 @@ export class AtendimentoService {
   private readonly logger = new Logger(AtendimentoService.name);
   private tools: Promise<ProjectTool[]> | null = null;
   private contactCache: { at: number; value: string | null } | null = null;
+  /** As conversas sendo avisadas agora: duas passagens seguidas viram um aviso. */
+  private readonly avisando = new Set<string>();
+  /** O relógio e a chamada à Meta, trocados nos testes. */
+  private now = () => Date.now();
+  private fetchImpl: typeof fetch = (input, init) => fetch(input, init);
 
   constructor(
     private readonly store: AtendimentoStore,
@@ -1201,6 +1246,427 @@ export class AtendimentoService {
     }
   }
 
+  /**
+   * O número oficial com o token e os IDs da Meta, lidos da caixa no Chatwoot:
+   * o token não fica guardado no Atrupe. Nulo sem o número oficial ligado.
+   */
+  private async officialChannel(
+    kit: AtendimentoKit,
+    state: SupportState | null,
+  ): Promise<CanalOficial | null> {
+    if (!state) return null;
+    const inbox = kit.health
+      .currentInboxes(state)
+      .find((item) => item.route === 'oficial');
+    const account = inbox ? this.officialAccount(kit, state) : null;
+    if (!inbox || !account) return null;
+    const config = (await account.inbox(inbox.id))?.provider_config ?? {};
+    const token = typeof config.api_key === 'string' ? config.api_key : '';
+    const phoneNumberId = String(config.phone_number_id ?? '');
+    if (!token || !phoneNumberId) return null;
+    return {
+      token,
+      phoneNumberId,
+      wabaId: config.business_account_id
+        ? String(config.business_account_id)
+        : null,
+    };
+  }
+
+  /**
+   * A tela "Avisar a equipe no WhatsApp" (Super Admin › Atendimento ›
+   * WhatsApp): os números cadastrados, se o número oficial está ligado, em que
+   * pé está o modelo na Meta e o último envio.
+   */
+  async teamAlerts(person: AtendimentoPerson | null): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Só quem administra o atendimento vê estes avisos.');
+    }
+    const kit = await this.kit();
+    const [config, registro, state, platform] = await Promise.all([
+      this.store.loadTeamAlerts(),
+      this.store.loadAlertLog(),
+      this.store.loadState(PLATFORM_TENANT),
+      this.platformSettings(),
+    ]);
+    let oficial = false;
+    let situacao: SituacaoModelo | null = null;
+    let problema: string | null = null;
+    try {
+      const canal = await this.officialChannel(kit, state);
+      oficial = Boolean(canal);
+      if (canal) {
+        situacao = await situacaoDoModelo({ canal, fetchImpl: this.fetchImpl });
+      }
+    } catch (error) {
+      problema = (error as Error).message;
+    }
+    return {
+      status: 200,
+      body: {
+        numeros: config.numeros.map(comLegivel),
+        oficial,
+        modelo: {
+          nome: MODELO_AVISO.nome,
+          idioma: MODELO_AVISO.idioma,
+          texto: MODELO_AVISO.texto,
+          situacao,
+          problema,
+        },
+        lembreteAposMin: LEMBRETE_APOS_MIN,
+        // O robô só conta as passagens ao sistema com o relatório das lacunas
+        // ligado na tela do robô; desligado, o aviso não sai.
+        relatorio: platform.report?.enabled !== false,
+        ultimo: comLegiveis(registro.ultimo),
+      },
+    };
+  }
+
+  /** Grava a lista de números avisados (até 10), no formato da Meta. */
+  async saveTeamAlerts(
+    person: AtendimentoPerson | null,
+    body: unknown,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode mudar estes avisos.');
+    }
+    const lista = (body as { numeros?: unknown } | null)?.numeros;
+    if (!Array.isArray(lista)) {
+      return invalid('numeros_invalidos', 'Mande a lista de números.');
+    }
+    if (lista.length > MAX_NUMEROS) {
+      return invalid('muitos_numeros', `Cadastre até ${MAX_NUMEROS} números.`);
+    }
+    const numeros: NumeroAviso[] = [];
+    for (const item of lista as Array<Record<string, unknown> | null>) {
+      const bruto = String(item?.numero ?? '').trim();
+      const numero = numeroDoAviso(bruto);
+      if (!numero) {
+        return invalid(
+          'numero_invalido',
+          `"${bruto.slice(0, 30)}" não parece um número de WhatsApp. Escreva com o DDD, por exemplo (47) 99262-1081.`,
+        );
+      }
+      if (numeros.some((salvo) => salvo.numero === numero)) continue;
+      numeros.push({
+        numero,
+        nome: String(item?.nome ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60),
+      });
+    }
+    await this.store.saveTeamAlerts({ numeros });
+    return {
+      status: 200,
+      body: { ok: true, numeros: numeros.map(comLegivel) },
+    };
+  }
+
+  /** acao "pedir_modelo" pede o modelo à Meta; acao "teste" manda um aviso de teste. */
+  async teamAlertAction(
+    person: AtendimentoPerson | null,
+    acao: unknown,
+  ): Promise<Answer> {
+    if (!person?.isSuperadmin) {
+      return forbidden('Você não pode mandar estes avisos.');
+    }
+    if (acao !== 'pedir_modelo' && acao !== 'teste') {
+      return invalid('acao_invalida', 'Ação desconhecida.');
+    }
+    const kit = await this.kit();
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    const canal = await this.officialChannel(kit, state);
+    if (!canal) {
+      return {
+        status: 409,
+        body: {
+          code: 'sem_numero_oficial',
+          message:
+            'O aviso sai pelo número oficial do atendimento, que não está ligado. Conecte o número oficial nesta tela.',
+        },
+      };
+    }
+    if (acao === 'pedir_modelo') {
+      const pedido = await pedirModelo({ canal, fetchImpl: this.fetchImpl });
+      if (!pedido.ok) {
+        return {
+          status: 502,
+          body: { code: pedido.codigo, message: pedido.erro },
+        };
+      }
+      const situacao = await situacaoDoModelo({
+        canal,
+        fetchImpl: this.fetchImpl,
+      }).catch(() => 'em_analise' as const);
+      return { status: 200, body: { ok: true, situacao } };
+    }
+    const { numeros } = await this.store.loadTeamAlerts();
+    if (!numeros.length) {
+      return {
+        status: 409,
+        body: {
+          code: 'sem_numeros',
+          message: 'Cadastre e salve pelo menos um número antes do teste.',
+        },
+      };
+    }
+    const resultados = await this.sendToTeam(canal, numeros, [
+      'teste do aviso',
+      'nenhuma conversa está esperando, é só um teste',
+      `${env.chatwootPublicUrl().replace(/\/+$/, '')}/app/accounts/${state?.account_id}/dashboard`,
+    ]);
+    this.logAlert('teste', null, resultados);
+    const ultimo: UltimoEnvio = {
+      em: new Date(this.now()).toISOString(),
+      tipo: 'teste',
+      conversa: null,
+      resultados,
+    };
+    await this.recordAlerts((registro) => ({ ...registro, ultimo }));
+    return { status: 200, body: { ultimo: comLegiveis(ultimo) } };
+  }
+
+  /**
+   * O robô passou a conversa para a equipe (rota events): avisa os números
+   * cadastrados. Um aviso por conversa a cada 30 minutos, porque o robô pode
+   * passar a mesma conversa de novo enquanto a pessoa espera. "nao_sei" não
+   * conta: nessa hora o robô só ofereceu a equipe, e a conversa segue com ele.
+   */
+  async notifyHandoff(accountId: number, event: GapEventPayload) {
+    if (event?.kind !== 'handoff' || event.category === 'nao_sei') return;
+    const conversa = Number(event.conversation_id);
+    if (!Number.isInteger(conversa) || conversa <= 0) return;
+    const chave = `${accountId}:${conversa}`;
+    if (this.avisando.has(chave)) return;
+    this.avisando.add(chave);
+    try {
+      const { numeros } = await this.store.loadTeamAlerts();
+      if (!numeros.length) return;
+      const agora = this.now();
+      const antes = (await this.store.loadAlertLog()).pendentes[chave];
+      if (
+        antes &&
+        agora - Date.parse(antes.desde) < INTERVALO_POR_CONVERSA_MIN * 60_000
+      ) {
+        return;
+      }
+      const kit = await this.kit();
+      const state = await this.store.loadState(PLATFORM_TENANT);
+      const canal = await this.officialChannel(kit, state);
+      if (!canal || !state) {
+        this.logger.warn(
+          `Aviso à equipe (conversa ${conversa}) não saiu: o número oficial não está ligado.`,
+        );
+        return;
+      }
+      const cliente = await this.clientOf(kit, state, conversa);
+      const assunto = variavelDoModelo(
+        event.category === 'falha'
+          ? `o robô não conseguiu responder. A pessoa escreveu: ${event.excerpt || 'não informado'}`
+          : event.topic || event.excerpt,
+      );
+      const resultados = await this.sendToTeam(canal, numeros, [
+        cliente,
+        assunto,
+        linkDaConversa(env.chatwootPublicUrl(), accountId, conversa),
+      ]);
+      this.logAlert('aviso', conversa, resultados);
+      const desde = new Date(agora).toISOString();
+      await this.recordAlerts((registro) => ({
+        pendentes: {
+          ...semVencidos(registro.pendentes, agora),
+          [chave]: {
+            conta: accountId,
+            conversa,
+            desde,
+            lembrado: false,
+            cliente,
+            assunto,
+          },
+        },
+        ultimo: { em: desde, tipo: 'aviso', conversa, resultados },
+      }));
+    } finally {
+      this.avisando.delete(chave);
+    }
+  }
+
+  /**
+   * A cada 5 minutos (AtendimentoAvisosCron): a conversa avisada há 30
+   * minutos ou mais, sem resposta de uma pessoa e ainda aberta, ganha um
+   * lembrete. A que foi respondida, resolvida ou adiada sai da lista; as
+   * outras saem depois de 24 horas.
+   */
+  async remindWaiting(): Promise<{ lembrados: number; encerrados: number }> {
+    const agora = this.now();
+    const registro = await this.store.loadAlertLog();
+    // Só o que está no prazo de guarda: depois de uma parada da API, uma
+    // conversa de ontem não ganha lembrete atrasado.
+    const guardados = semVencidos(registro.pendentes, agora);
+    const vencidos = Object.entries(guardados).filter(
+      ([, item]) =>
+        !item.lembrado &&
+        agora - Date.parse(item.desde) >= LEMBRETE_APOS_MIN * 60_000,
+    );
+    if (!vencidos.length) {
+      if (
+        Object.keys(guardados).length !== Object.keys(registro.pendentes).length
+      ) {
+        await this.recordAlerts((fresh) => ({
+          ...fresh,
+          pendentes: semVencidos(fresh.pendentes, agora),
+        }));
+      }
+      return { lembrados: 0, encerrados: 0 };
+    }
+    const kit = await this.kit();
+    const state = await this.store.loadState(PLATFORM_TENANT);
+    const account = state ? this.officialAccount(kit, state) : null;
+    const { numeros } = await this.store.loadTeamAlerts();
+    const canal = numeros.length
+      ? await this.officialChannel(kit, state).catch(() => null)
+      : null;
+    const mudancas = new Map<string, 'sai' | 'lembrado'>();
+    let ultimo: UltimoEnvio | null = null;
+    for (const [chave, item] of vencidos) {
+      if (!account) break;
+      let situacao: 'esperando' | 'encerrada';
+      try {
+        situacao = await this.waitingState(account, item);
+      } catch (error) {
+        // O Chatwoot não respondeu: a conversa fica para a próxima volta.
+        this.logger.warn(
+          `Lembrete à equipe (conversa ${item.conversa}) adiado: ${(error as Error).message}`,
+        );
+        continue;
+      }
+      if (situacao === 'encerrada') {
+        mudancas.set(chave, 'sai');
+        continue;
+      }
+      if (!canal || !state) continue;
+      const resultados = await this.sendToTeam(canal, numeros, [
+        item.cliente,
+        variavelDoModelo(
+          `lembrete, ${LEMBRETE_APOS_MIN} minutos sem resposta. ${item.assunto}`,
+        ),
+        linkDaConversa(env.chatwootPublicUrl(), item.conta, item.conversa),
+      ]);
+      this.logAlert('lembrete', item.conversa, resultados);
+      mudancas.set(chave, 'lembrado');
+      ultimo = {
+        em: new Date(this.now()).toISOString(),
+        tipo: 'lembrete',
+        conversa: item.conversa,
+        resultados,
+      };
+    }
+    await this.recordAlerts((fresh) => {
+      const pendentes = semVencidos(fresh.pendentes, agora);
+      for (const [chave, mudanca] of mudancas) {
+        const atual = pendentes[chave];
+        // Uma passagem nova da mesma conversa no meio da volta fica como veio.
+        if (!atual || atual.desde !== registro.pendentes[chave]?.desde) {
+          continue;
+        }
+        if (mudanca === 'sai') delete pendentes[chave];
+        else pendentes[chave] = { ...atual, lembrado: true };
+      }
+      return { pendentes, ultimo: ultimo ?? fresh.ultimo };
+    });
+    const contagem = [...mudancas.values()];
+    return {
+      lembrados: contagem.filter((item) => item === 'lembrado').length,
+      encerrados: contagem.filter((item) => item === 'sai').length,
+    };
+  }
+
+  /**
+   * A conversa avisada ainda espera a equipe? Uma resposta de pessoa (pelo
+   * painel ou pelo celular do número) depois do aviso, ou a conversa
+   * resolvida ou adiada, encerra a espera.
+   */
+  private async waitingState(
+    account: ReturnType<ChatwootClients['chatwootAccount']>,
+    item: AvisoPendente,
+  ): Promise<'esperando' | 'encerrada'> {
+    const desde = Date.parse(item.desde) / 1000;
+    const mensagens = await account.messages(item.conversa);
+    const respondida = mensagens.some(
+      (mensagem) =>
+        Number(mensagem.message_type) === 1 &&
+        !mensagem.private &&
+        mensagem.sender?.type === 'user' &&
+        Number(mensagem.created_at) >= desde,
+    );
+    if (respondida) return 'encerrada';
+    const conversa = await account.conversation(item.conversa);
+    return conversa?.status === 'resolved' || conversa?.status === 'snoozed'
+      ? 'encerrada'
+      : 'esperando';
+  }
+
+  /** Quem escreveu, pelo contato da conversa no Chatwoot. */
+  private async clientOf(
+    kit: AtendimentoKit,
+    state: SupportState,
+    conversa: number,
+  ): Promise<string> {
+    try {
+      const conversation = await this.officialAccount(kit, state)?.conversation(
+        conversa,
+      );
+      return variavelDoModelo(clienteDoAviso(conversation?.meta?.sender), 100);
+    } catch {
+      return 'não identificado';
+    }
+  }
+
+  /** Um número por vez: são poucos, e a falha de um não impede os outros. */
+  private async sendToTeam(
+    canal: CanalOficial,
+    numeros: NumeroAviso[],
+    variaveis: string[],
+  ): Promise<ResultadoEnvio[]> {
+    const resultados: ResultadoEnvio[] = [];
+    for (const item of numeros) {
+      resultados.push(
+        await enviarModelo({
+          canal,
+          para: item.numero,
+          variaveis,
+          fetchImpl: this.fetchImpl,
+        }),
+      );
+    }
+    return resultados;
+  }
+
+  private logAlert(
+    tipo: UltimoEnvio['tipo'],
+    conversa: number | null,
+    resultados: ResultadoEnvio[],
+  ) {
+    const falhas = resultados.filter((item) => !item.ok);
+    const resumo = `Aviso à equipe (${tipo}${conversa ? `, conversa ${conversa}` : ''}): ${resultados.length - falhas.length} de ${resultados.length} enviado(s)`;
+    if (falhas.length) {
+      this.logger.warn(
+        `${resumo}. ${[...new Set(falhas.map((item) => item.codigo))].join(', ')}`,
+      );
+    } else {
+      this.logger.log(resumo);
+    }
+  }
+
+  /** Relê antes de gravar: o aviso, o lembrete e o teste escrevem no mesmo registro. */
+  private async recordAlerts(
+    change: (registro: RegistroAvisos) => RegistroAvisos,
+  ) {
+    const fresh = await this.store.loadAlertLog();
+    await this.store.saveAlertLog(change(fresh));
+  }
+
   /** Guarda o número que a conferência viu em cada caixa (o do WhatsApp Web só vem dela). */
   private async rememberPhones(
     seen: Array<{ inbox_id: number; phone?: string | null }>,
@@ -1469,7 +1935,14 @@ export class AtendimentoService {
       },
       saveEvent: async (accountId, event) => {
         const tenantId = await this.store.tenantByAccount(accountId);
-        if (tenantId) await this.store.addEvent(tenantId, event);
+        if (!tenantId) return;
+        await this.store.addEvent(tenantId, event);
+        // O aviso à equipe não segura a resposta ao robô.
+        this.notifyHandoff(accountId, event).catch((error) =>
+          this.logger.warn(
+            `Aviso à equipe não saiu: ${(error as { code?: string }).code ?? (error as Error).message}`,
+          ),
+        );
       },
       saveSuggestions: async (accountId, payload) => {
         const tenantId = await this.store.tenantByAccount(accountId);
