@@ -39,7 +39,25 @@ export type ChatwootClients = {
       id: number,
       fields: Record<string, unknown>,
     ): Promise<ChatwootInbox | null>;
+    /** Para o aviso à equipe: quem escreveu e se a conversa segue aberta. */
+    conversation(id: number): Promise<ChatwootConversation | null>;
+    /** As últimas mensagens da conversa (o Chatwoot devolve uma página). */
+    messages(conversationId: number): Promise<ChatwootMessage[]>;
   };
+};
+
+export type ChatwootConversation = {
+  status?: string;
+  meta?: {
+    sender?: { name?: string | null; phone_number?: string | null } | null;
+  } | null;
+};
+
+export type ChatwootMessage = {
+  message_type?: number | string;
+  private?: boolean;
+  created_at?: number;
+  sender?: { type?: string } | null;
 };
 
 export type ChatwootInbox = {

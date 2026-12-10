@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MailModule } from '../mail/mail.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { AtendimentoAvisosCron } from './atendimento-avisos.cron';
 import { AtendimentoContatoController } from './atendimento-contato.controller';
 import { AtendimentoEquipeCron } from './atendimento-equipe.cron';
 import { AtendimentoNumeroCron } from './atendimento-numero.cron';
@@ -30,6 +31,7 @@ import { AtendimentoStore } from './atendimento.store';
     AtendimentoStore,
     AtendimentoTools,
     AtendimentoService,
+    AtendimentoAvisosCron,
     AtendimentoEquipeCron,
     AtendimentoNumeroCron,
     { provide: ATENDIMENTO_KIT, useValue: defaultKitSource },

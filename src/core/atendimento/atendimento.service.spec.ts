@@ -216,6 +216,19 @@ function makeStore(initial: Record<string, unknown> = {}) {
     takeSuggestion: jest.fn(async () => true),
     addEvent: jest.fn(),
     listEvents: jest.fn(async () => []),
+    loadTeamAlerts: jest.fn(async () => ({
+      numeros: data.avisos?.numeros ?? [],
+    })),
+    saveTeamAlerts: jest.fn(async (value) => {
+      data.avisos = value;
+    }),
+    loadAlertLog: jest.fn(async () => ({
+      pendentes: { ...(data.registro?.pendentes ?? {}) },
+      ultimo: data.registro?.ultimo ?? null,
+    })),
+    saveAlertLog: jest.fn(async (value) => {
+      data.registro = value;
+    }),
   };
   return { store, data };
 }
@@ -1919,6 +1932,472 @@ describe('AtendimentoService', () => {
       const answer = await service.renewVerifyToken(superadmin, 2);
       expect(answer.status).toBe(502);
       expect((answer.body as any).metaWebhook).toBeUndefined();
+    });
+  });
+
+  describe('aviso à equipe no WhatsApp', () => {
+    const official = { id: 2, route: 'oficial', phone: '+5547992621081' };
+    const state = { account_id: 7, service_token: 'svc', inboxes: [official] };
+    const AGORA = Date.parse('2026-12-09T22:05:00.000Z');
+    const minutos = (n: number) => new Date(AGORA - n * 60_000).toISOString();
+
+    /** A Meta de mentira: cada chamada responde com o que a fila manda, ou 200. */
+    function meta(respostas: Array<{ status: number; json: unknown }> = []) {
+      return jest.fn(async (_url: string, _init?: RequestInit) => {
+        const next = respostas.shift() ?? { status: 200, json: {} };
+        return new Response(JSON.stringify(next.json), {
+          status: next.status,
+        });
+      });
+    }
+
+    function make(
+      initial: Record<string, unknown> = {},
+      options: {
+        messages?: unknown[];
+        status?: string;
+        providerConfig?: Record<string, unknown> | null;
+      } = {},
+    ) {
+      const made = makeService({
+        store: makeStore({
+          state,
+          avisos: {
+            numeros: [
+              { nome: 'Nathiely', numero: '5547991110000' },
+              { nome: '', numero: '5547992220000' },
+            ],
+          },
+          ...initial,
+        }),
+      });
+      const account = {
+        inbox: jest.fn(async () => ({
+          provider_config:
+            options.providerConfig === undefined
+              ? {
+                  api_key: 'meta-token',
+                  phone_number_id: '111',
+                  business_account_id: '222',
+                }
+              : options.providerConfig,
+        })),
+        conversation: jest.fn(async () => ({
+          status: options.status ?? 'open',
+          meta: {
+            sender: { name: 'Maicol', phone_number: '+5547999994148' },
+          },
+        })),
+        messages: jest.fn(async () => options.messages ?? []),
+      };
+      (made.kit as any).chatwoot = { chatwootAccount: jest.fn(() => account) };
+      const fetchImpl = meta();
+      (made.service as any).fetchImpl = fetchImpl;
+      (made.service as any).now = () => AGORA;
+      return { ...made, account, fetchImpl };
+    }
+
+    const handoff = (fields: Record<string, unknown> = {}) =>
+      ({
+        kind: 'handoff',
+        account_id: 7,
+        conversation_id: 22,
+        category: 'pedido_humano',
+        topic: 'preço do plano Pro',
+        reason: 'a pessoa pediu a equipe',
+        excerpt: 'quero falar com alguém',
+        at: '2026-12-09T22:05:00.000Z',
+        ...fields,
+      }) as any;
+
+    const sent = (fetchImpl: jest.Mock) =>
+      fetchImpl.mock.calls
+        .filter(([url]) => String(url).endsWith('/111/messages'))
+        .map(([, init]) => JSON.parse(String(init.body)));
+
+    it('na passagem, manda o modelo a cada número com quem escreveu, o assunto e o link da conversa', async () => {
+      const { service, fetchImpl, data } = make();
+      await service.notifyHandoff(7, handoff());
+      const bodies = sent(fetchImpl);
+      expect(bodies.map((body) => body.to)).toEqual([
+        '5547991110000',
+        '5547992220000',
+      ]);
+      expect(bodies[0].template).toEqual({
+        name: 'atendimento_equipe_chamada',
+        language: { code: 'pt_BR' },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: 'Maicol, (47) 99999-4148' },
+              { type: 'text', text: 'preço do plano Pro' },
+              {
+                type: 'text',
+                text: 'https://atendimento.atrupe.com.br/app/accounts/7/conversations/22',
+              },
+            ],
+          },
+        ],
+      });
+      const [, init] = fetchImpl.mock.calls[0];
+      expect((init.headers as Record<string, string>).authorization).toBe(
+        'Bearer meta-token',
+      );
+      expect(data.registro.pendentes['7:22']).toMatchObject({
+        conversa: 22,
+        lembrado: false,
+        desde: '2026-12-09T22:05:00.000Z',
+      });
+      expect(data.registro.ultimo).toMatchObject({
+        tipo: 'aviso',
+        conversa: 22,
+      });
+    });
+
+    it('a mesma conversa passada de novo em menos de 30 minutos não avisa outra vez', async () => {
+      const { service, fetchImpl } = make({
+        registro: {
+          pendentes: {
+            '7:22': {
+              conta: 7,
+              conversa: 22,
+              desde: minutos(10),
+              lembrado: false,
+              cliente: 'Maicol',
+              assunto: 'x',
+            },
+          },
+        },
+      });
+      await service.notifyHandoff(7, handoff());
+      expect(sent(fetchImpl)).toHaveLength(0);
+    });
+
+    it('a falha do robô vira o assunto do aviso, e "não sei" não avisa', async () => {
+      const { service, fetchImpl } = make();
+      await service.notifyHandoff(7, handoff({ category: 'nao_sei' }));
+      expect(sent(fetchImpl)).toHaveLength(0);
+      await service.notifyHandoff(
+        7,
+        handoff({ category: 'falha', topic: '', excerpt: 'Teste' }),
+      );
+      expect(sent(fetchImpl)[0].template.components[0].parameters[1].text).toBe(
+        'o robô não conseguiu responder. A pessoa escreveu: Teste',
+      );
+    });
+
+    it('sem números cadastrados ou sem o número oficial, não chama a Meta', async () => {
+      const semNumeros = make({ avisos: { numeros: [] } });
+      await semNumeros.service.notifyHandoff(7, handoff());
+      expect(semNumeros.fetchImpl).not.toHaveBeenCalled();
+
+      const semOficial = make({}, { providerConfig: null });
+      (semOficial.service as any).logger.warn = jest.fn();
+      await semOficial.service.notifyHandoff(7, handoff());
+      expect(semOficial.fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('a rota events do robô grava a passagem e dispara o aviso', async () => {
+      const { service, kit, store } = make();
+      kit.contract.handleBotRequest.mockImplementation(
+        async (_request, handlers) => handlers,
+      );
+      const notify = jest
+        .spyOn(service, 'notifyHandoff')
+        .mockResolvedValue(undefined);
+      const handlers: any = await service.botHandler({
+        method: 'POST',
+        pathWithQuery: '/atendimento/robo/events',
+        route: 'events',
+        query: {},
+        rawBody: '{}',
+        headers: {},
+      });
+      await handlers.saveEvent(7, handoff());
+      expect(store.addEvent).toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ conversation_id: 22 }),
+      );
+    });
+
+    it('30 minutos sem resposta de uma pessoa: manda o lembrete e marca a conversa', async () => {
+      const pendente = {
+        conta: 7,
+        conversa: 22,
+        desde: minutos(31),
+        lembrado: false,
+        cliente: 'Maicol, (47) 99999-4148',
+        assunto: 'preço do plano Pro',
+      };
+      const { service, fetchImpl, data } = make(
+        { registro: { pendentes: { '7:22': pendente } } },
+        {
+          // A resposta do robô não conta como resposta da equipe.
+          messages: [
+            {
+              message_type: 1,
+              private: false,
+              created_at: AGORA / 1000 - 60,
+              sender: { type: 'agent_bot' },
+            },
+          ],
+        },
+      );
+      const result = await service.remindWaiting();
+      expect(result).toEqual({ lembrados: 1, encerrados: 0 });
+      const bodies = sent(fetchImpl);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0].template.components[0].parameters[1].text).toBe(
+        'lembrete, 30 minutos sem resposta. preço do plano Pro',
+      );
+      expect(data.registro.pendentes['7:22'].lembrado).toBe(true);
+      // Já lembrada: a próxima volta não manda de novo.
+      fetchImpl.mockClear();
+      await service.remindWaiting();
+      expect(sent(fetchImpl)).toHaveLength(0);
+    });
+
+    it('respondida por uma pessoa ou resolvida, a conversa sai da lista sem lembrete', async () => {
+      const pendente = (conversa: number) => ({
+        conta: 7,
+        conversa,
+        desde: minutos(40),
+        lembrado: false,
+        cliente: 'Maicol',
+        assunto: 'x',
+      });
+      const respondida = make(
+        { registro: { pendentes: { '7:22': pendente(22) } } },
+        {
+          messages: [
+            {
+              message_type: 1,
+              private: false,
+              created_at: AGORA / 1000 - 120,
+              sender: { type: 'user' },
+            },
+          ],
+        },
+      );
+      expect(await respondida.service.remindWaiting()).toEqual({
+        lembrados: 0,
+        encerrados: 1,
+      });
+      expect(respondida.data.registro.pendentes).toEqual({});
+      expect(sent(respondida.fetchImpl)).toHaveLength(0);
+
+      const resolvida = make(
+        { registro: { pendentes: { '7:23': pendente(23) } } },
+        { status: 'resolved' },
+      );
+      expect(await resolvida.service.remindWaiting()).toEqual({
+        lembrados: 0,
+        encerrados: 1,
+      });
+      expect(sent(resolvida.fetchImpl)).toHaveLength(0);
+    });
+
+    it('antes dos 30 minutos, a volta não chama o Chatwoot nem a Meta', async () => {
+      const { service, fetchImpl, account } = make({
+        registro: {
+          pendentes: {
+            '7:22': {
+              conta: 7,
+              conversa: 22,
+              desde: minutos(5),
+              lembrado: false,
+              cliente: 'Maicol',
+              assunto: 'x',
+            },
+          },
+        },
+      });
+      expect(await service.remindWaiting()).toEqual({
+        lembrados: 0,
+        encerrados: 0,
+      });
+      expect(account.messages).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('a conversa avisada há mais de 24 horas sai da lista sem lembrete atrasado', async () => {
+      const { service, fetchImpl, account, data } = make({
+        registro: {
+          pendentes: {
+            '7:22': {
+              conta: 7,
+              conversa: 22,
+              desde: minutos(25 * 60),
+              lembrado: false,
+              cliente: 'Maicol',
+              assunto: 'x',
+            },
+          },
+        },
+      });
+      expect(await service.remindWaiting()).toEqual({
+        lembrados: 0,
+        encerrados: 0,
+      });
+      expect(account.messages).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(data.registro.pendentes).toEqual({});
+    });
+
+    it('grava os números no formato da Meta, sem repetir, e recusa o que não é número', async () => {
+      const { service, data } = make({ avisos: { numeros: [] } });
+      const answer = await service.saveTeamAlerts(superadmin, {
+        numeros: [
+          { nome: '  Nathiely  ', numero: '(47) 99111-0000' },
+          { nome: 'repetido', numero: '+55 47 99111-0000' },
+          { nome: '', numero: '5511988887777' },
+        ],
+      });
+      expect(answer.status).toBe(200);
+      expect(data.avisos.numeros).toEqual([
+        { nome: 'Nathiely', numero: '5547991110000' },
+        { nome: '', numero: '5511988887777' },
+      ]);
+      expect((answer.body as any).numeros[0].legivel).toBe('(47) 99111-0000');
+
+      const errado = await service.saveTeamAlerts(superadmin, {
+        numeros: [{ numero: '1234' }],
+      });
+      expect(errado.status).toBe(400);
+      expect((errado.body as any).code).toBe('numero_invalido');
+      const demais = await service.saveTeamAlerts(superadmin, {
+        numeros: Array.from({ length: 11 }, (_, i) => ({
+          numero: `479911100${String(i).padStart(2, '0')}`,
+        })),
+      });
+      expect(demais.status).toBe(400);
+      expect(
+        (await service.saveTeamAlerts(outsider, { numeros: [] })).status,
+      ).toBe(403);
+    });
+
+    it('a tela traz os números, o número oficial e a situação do modelo na Meta', async () => {
+      const { service, fetchImpl } = make();
+      fetchImpl.mockImplementationOnce(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: [
+                {
+                  name: 'atendimento_equipe_chamada',
+                  language: 'pt_BR',
+                  status: 'APPROVED',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+      );
+      const answer = await service.teamAlerts(superadmin);
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({
+        oficial: true,
+        modelo: { nome: 'atendimento_equipe_chamada', situacao: 'aprovado' },
+        lembreteAposMin: 30,
+        relatorio: true,
+        numeros: [
+          {
+            nome: 'Nathiely',
+            numero: '5547991110000',
+            legivel: '(47) 99111-0000',
+          },
+          { nome: '', numero: '5547992220000', legivel: '(47) 99222-0000' },
+        ],
+      });
+      expect(String(fetchImpl.mock.calls[0][0])).toContain(
+        '/222/message_templates?name=atendimento_equipe_chamada',
+      );
+      expect((await service.teamAlerts(outsider)).status).toBe(403);
+    });
+
+    it('pede o modelo à Meta na conta do WhatsApp Business', async () => {
+      const { service, fetchImpl } = make();
+      fetchImpl
+        .mockImplementationOnce(
+          async () =>
+            new Response(JSON.stringify({ id: '9', status: 'PENDING' }), {
+              status: 200,
+            }),
+        )
+        .mockImplementationOnce(
+          async () =>
+            new Response(
+              JSON.stringify({
+                data: [
+                  {
+                    name: 'atendimento_equipe_chamada',
+                    language: 'pt_BR',
+                    status: 'PENDING',
+                  },
+                ],
+              }),
+              { status: 200 },
+            ),
+        );
+      const answer = await service.teamAlertAction(superadmin, 'pedir_modelo');
+      expect(answer).toEqual({
+        status: 200,
+        body: { ok: true, situacao: 'em_analise' },
+      });
+      const [url, init] = fetchImpl.mock.calls[0];
+      expect(String(url)).toMatch(/\/222\/message_templates$/);
+      const pedido = JSON.parse(String(init.body));
+      expect(pedido).toMatchObject({
+        name: 'atendimento_equipe_chamada',
+        language: 'pt_BR',
+        category: 'UTILITY',
+      });
+      expect(pedido.components[0].text).toContain('{{3}}');
+      expect(pedido.components[0].example.body_text[0]).toHaveLength(3);
+    });
+
+    it('o teste manda a todos os números e mostra o que a Meta recusou', async () => {
+      const { service, fetchImpl, data } = make();
+      fetchImpl
+        .mockImplementationOnce(async () => new Response('{}', { status: 200 }))
+        .mockImplementationOnce(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: {
+                  code: 132001,
+                  message: 'Template name does not exist',
+                },
+              }),
+              { status: 404 },
+            ),
+        );
+      (service as any).logger.warn = jest.fn();
+      const answer = await service.teamAlertAction(superadmin, 'teste');
+      expect(answer.status).toBe(200);
+      const ultimo = (answer.body as any).ultimo;
+      expect(ultimo.tipo).toBe('teste');
+      expect(ultimo.resultados).toEqual([
+        { numero: '5547991110000', ok: true, legivel: '(47) 99111-0000' },
+        expect.objectContaining({
+          numero: '5547992220000',
+          ok: false,
+          codigo: 'modelo_nao_aprovado',
+        }),
+      ]);
+      expect(data.registro.ultimo.tipo).toBe('teste');
+    });
+
+    it('sem o número oficial, o teste e o pedido do modelo explicam o que falta', async () => {
+      const { service } = make({}, { providerConfig: null });
+      const answer = await service.teamAlertAction(superadmin, 'teste');
+      expect(answer.status).toBe(409);
+      expect((answer.body as any).code).toBe('sem_numero_oficial');
+      expect((await service.teamAlertAction(outsider, 'teste')).status).toBe(
+        403,
+      );
     });
   });
 });
