@@ -4,6 +4,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { UserResponseDto } from './dto/response.dto';
 import { CacheService } from 'src/svc/cache/cache.service';
@@ -108,8 +109,17 @@ export class UserCrudService {
   }
 
   findByEmail(email: string) {
+    return this.findForLogin({ email: { equals: email, mode: 'insensitive' } });
+  }
+
+  /** O usuário do login pelo id: a entrada no beta por ingresso. */
+  findActiveById(id: string) {
+    return this.findForLogin({ id });
+  }
+
+  private findForLogin(where: Prisma.UserWhereInput) {
     return this.prisma.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' }, isActive: true },
+      where: { ...where, isActive: true },
       include: {
         customer: {
           include: {

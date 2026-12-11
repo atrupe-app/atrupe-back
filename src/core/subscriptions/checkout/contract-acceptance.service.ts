@@ -10,7 +10,9 @@ export type AcceptanceContext =
   | 'COMPLEMENTS'
   | 'OWNERSHIP_TRANSFER'
   // A versão nova aceita pela caixa de aviso das novidades (04/12/2026)
-  | 'VERSION_UPDATE';
+  | 'VERSION_UPDATE'
+  // O contrato inteiro assinado pela conta nova ao entrar no beta (11/12/2026)
+  | 'BETA_ENTRY';
 
 export interface CurrentTerms {
   id: string;

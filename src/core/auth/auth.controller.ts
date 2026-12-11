@@ -1,4 +1,11 @@
-import { Controller, Headers, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { BetaHandoffService } from './beta-handoff.service';
@@ -6,6 +13,7 @@ import { ActivityMonitorService } from '../activity-monitor/activity-monitor.ser
 import { AuthThrottlerGuard } from './guards/auth-throttler.guard';
 import { LocalAuthGuard } from './guards/local.guard';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard';
+import { LoginResponse } from './interfaces/auth.interfaces';
 import {
   ApiOperation,
   ApiResponse,
@@ -14,6 +22,7 @@ import {
   ApiBearerAuth,
 } from '@nestjs/swagger';
 import { IsEmail, IsString, MinLength, MaxLength } from 'class-validator';
+import { browserMetaOf } from '../signup-protection/request-meta';
 import { ApiProperty } from '@nestjs/swagger';
 
 class LoginDto {
@@ -30,6 +39,13 @@ class LoginDto {
 
   @ApiProperty({ example: false, required: false })
   remember?: boolean;
+}
+
+class BetaHandoffDto {
+  @ApiProperty({ description: 'O ingresso dado pelo endereço de sempre' })
+  @IsString()
+  @MaxLength(2000)
+  ticket: string;
 }
 
 @Controller('auth')
@@ -114,23 +130,7 @@ export class AuthController {
     const response = await this.authService.login(req.user, {
       remember: req.body?.remember === true,
     });
-    this.activityMonitorService
-      .trackActivity({
-        userId: response.id,
-        companyId: response.company?.id,
-        employeeId: response.employeeId || undefined,
-        sessionId: response.sessionId,
-        endpoint: '/auth/login',
-        method: 'POST',
-        ipAddress:
-          req.headers['x-user-ip'] ||
-          req.headers['x-forwarded-for'] ||
-          req.connection.remoteAddress,
-        userAgent: req.headers['x-user-agent'] || req.headers['user-agent'],
-      })
-      .catch((error) => {
-        console.error('Erro ao rastrear login:', error);
-      });
+    this.trackLogin(req, response);
     return response;
   }
 
@@ -187,5 +187,51 @@ export class AuthController {
   @ApiOperation({ summary: 'Ingresso de uso único para entrar no beta' })
   betaHandoffTicket(@Headers('authorization') authorization?: string) {
     return this.betaHandoff.issueFromSession(authorization);
+  }
+
+  /**
+   * A entrada no beta com o ingresso do endereço de sempre (11/12/2026): a
+   * mesma resposta do login. Sem o refresh token: o front não o usa, e a
+   * sessão aberta por ingresso não deve durar mais que a de origem.
+   */
+  @Post('beta-handoff/enter')
+  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Entra no beta com o ingresso' })
+  async enterBeta(@Req() req, @Body() dto: BetaHandoffDto) {
+    const { user, remember, expiresInSeconds } = await this.betaHandoff.redeem(
+      dto.ticket,
+      browserMetaOf(req),
+    );
+    const { refresh_token: _refresh, ...response } =
+      await this.authService.login(user, { remember, expiresInSeconds });
+    this.trackLogin(req, response);
+    return response;
+  }
+
+  /** A entrada no monitor de atividade. Falhar aqui não impede o login. */
+  private trackLogin(
+    req: any,
+    response: Pick<
+      LoginResponse,
+      'id' | 'company' | 'employeeId' | 'sessionId'
+    >,
+  ) {
+    this.activityMonitorService
+      .trackActivity({
+        userId: response.id,
+        companyId: response.company?.id,
+        employeeId: response.employeeId || undefined,
+        sessionId: response.sessionId,
+        endpoint: '/auth/login',
+        method: 'POST',
+        ipAddress:
+          req.headers['x-user-ip'] ||
+          req.headers['x-forwarded-for'] ||
+          req.connection.remoteAddress,
+        userAgent: req.headers['x-user-agent'] || req.headers['user-agent'],
+      })
+      .catch((error) => {
+        console.error('Erro ao rastrear login:', error);
+      });
   }
 }

@@ -94,6 +94,10 @@ export class UserService {
     return this.crud.findByEmail(email);
   }
 
+  findActiveById(id: string) {
+    return this.crud.findActiveById(id);
+  }
+
   update(id: string, updateUserDto: UpdateUserDto, actor?: any) {
     return this.crud.update(id, updateUserDto, actor);
   }

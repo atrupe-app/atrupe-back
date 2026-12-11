@@ -282,6 +282,13 @@ describe('AuthService', () => {
       });
     });
 
+    it('a sessão aberta por ingresso dura o que restava da de origem', async () => {
+      await service.login(mockUser, { expiresInSeconds: 1234 });
+      expect(jwtService.sign).toHaveBeenCalledWith(expect.any(Object), {
+        expiresIn: 1234,
+      });
+    });
+
     it('should return login response for system admin', async () => {
       const result = await service.login(mockSystemAdminUser);
 

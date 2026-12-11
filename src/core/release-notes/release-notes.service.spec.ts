@@ -224,7 +224,7 @@ describe('ReleaseNotesService', () => {
         prisma.company = {
           findUnique: jest.fn().mockResolvedValue({ createdAt }),
         };
-        betaChannel = { status: jest.fn() };
+        betaChannel = { status: jest.fn(), isBetaApi: () => false };
         service = new ReleaseNotesService(prisma, planControl, betaChannel);
       });
 
@@ -244,6 +244,112 @@ describe('ReleaseNotesService', () => {
           publishedAt: { gte: expect.any(Date) },
         });
         expect(prisma.company.findUnique).not.toHaveBeenCalled();
+      });
+    });
+
+    // 11/12/2026: a conta nova assina o contrato inteiro ao entrar no beta
+    describe('o contrato inteiro, para a conta nova', () => {
+      const contract = {
+        id: 'ct-2',
+        name: 'Contrato — versão 1.2',
+        version: 2,
+        contentUrl: '<p>inteiro</p>',
+      };
+      let betaChannel: any;
+
+      beforeEach(() => {
+        prisma.releaseNote.findFirst.mockResolvedValue(null);
+        prisma.company = {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'c-1',
+            name: 'Gráfica',
+            legalName: null,
+            cnpj: null,
+            email: null,
+            createdAt: new Date('2026-12-10T12:00:00Z'),
+          }),
+        };
+        prisma.contract = { findFirst: jest.fn().mockResolvedValue(contract) };
+        prisma.contractAcceptance = {
+          findFirst: jest.fn().mockResolvedValue(null),
+        };
+        betaChannel = {
+          status: jest.fn().mockResolvedValue({ enabled: true }),
+          isBetaApi: jest.fn(() => true),
+          setCompany: jest.fn(),
+        };
+        service = new ReleaseNotesService(prisma, planControl, betaChannel);
+      });
+
+      it('no beta, sem a assinatura da versão em vigor, é pedido', async () => {
+        const pending = await service.pending(reader, true);
+        expect(pending).toMatchObject({
+          id: 'ct-2',
+          fullContract: true,
+          movesToNewVersion: false,
+          contract: { id: 'ct-2', version: 2, html: '<p>inteiro</p>' },
+        });
+        expect(prisma.contractAcceptance.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { companyId: 'c-1', contractId: 'ct-2' },
+          }),
+        );
+      });
+
+      it('quem já assinou esta versão não é chamado', async () => {
+        prisma.contractAcceptance.findFirst.mockResolvedValue({ id: 'ca-1' });
+        expect(await service.pending(reader, true)).toBeNull();
+      });
+
+      it('fora da API do beta não é pedido', async () => {
+        betaChannel.isBetaApi.mockReturnValue(false);
+        expect(await service.pending(reader, true)).toBeNull();
+        expect(prisma.contract.findFirst).not.toHaveBeenCalled();
+      });
+
+      it('a novidade a aceitar vem antes: ela já traz o contrato', async () => {
+        prisma.releaseNote.findFirst.mockResolvedValue(note);
+        const pending = await service.pending(reader, true);
+        expect(pending).toMatchObject({ id: 'n-1', fullContract: false });
+      });
+
+      it('a assinatura grava o contrato, sem aceite de novidade', async () => {
+        prisma.user.findUnique.mockResolvedValue({
+          name: 'Ana',
+          email: 'ana@x.com',
+        });
+        const tx = {
+          contractAcceptance: {
+            create: jest.fn().mockResolvedValue({ id: 'ca-1' }),
+          },
+          userContract: { upsert: jest.fn() },
+          releaseNoteAcceptance: { create: jest.fn() },
+          releaseNoteRead: { upsert: jest.fn() },
+        };
+        prisma.$transaction = jest.fn(async (fn) => fn(tx));
+        const result = await service.accept(reader, 'ct-2', true, {
+          ipAddress: '1.2.3.4',
+          userAgent: 'teste',
+        });
+        expect(result).toMatchObject({
+          id: 'ct-2',
+          contractAcceptanceId: 'ca-1',
+          moved: false,
+        });
+        expect(tx.contractAcceptance.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              contractId: 'ct-2',
+              context: 'BETA_ENTRY',
+              companyId: 'c-1',
+              ipAddress: '1.2.3.4',
+            }),
+          }),
+        );
+        expect(tx.userContract.upsert).toHaveBeenCalled();
+        expect(tx.releaseNoteAcceptance.create).not.toHaveBeenCalled();
+        expect(tx.releaseNoteRead.upsert).not.toHaveBeenCalled();
+        expect(betaChannel.setCompany).not.toHaveBeenCalled();
       });
     });
 

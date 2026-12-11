@@ -5,8 +5,14 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHmac, randomUUID } from 'crypto';
-import { AccountReviewService } from '../signup-protection/account-review.service';
+import { blockedError } from '../access-guard/blocked-error';
+import {
+  AccountReviewService,
+  RequestMeta,
+} from '../signup-protection/account-review.service';
+import { UserService } from '../user/user.service';
 import { BetaChannelService } from './beta-channel.service';
+import { AuthUser } from './interfaces/auth.interfaces';
 import { SessionAccessService } from './session-access.service';
 
 /** Do aviso "Sua empresa está no beta" até o clique em "Entrar no beta". */
@@ -23,6 +29,20 @@ export interface HandoffClaims {
   /** Fim da sessão de origem (epoch, em segundos): a do beta não passa dele. */
   until?: number;
 }
+
+/** Quem entrou pelo ingresso, e por quanto tempo a sessão vale. */
+export interface HandoffEntry {
+  user: AuthUser;
+  remember: boolean;
+  /** Segundos até o fim da sessão de origem; sem ela, o prazo do login. */
+  expiresInSeconds?: number;
+}
+
+const ticketRefused = () =>
+  new UnauthorizedException({
+    code: 'HANDOFF_EXPIRED',
+    message: 'O acesso direto expirou. Entre com seu e-mail e senha.',
+  });
 
 /**
  * A chave do ingresso sai do segredo da sessão, mas não é ele: assim um
@@ -48,11 +68,18 @@ export function handoffSecret(): string {
  */
 @Injectable()
 export class BetaHandoffService {
+  /**
+   * Os ingressos já usados, até vencerem. Na memória basta: a API do beta roda
+   * numa cópia só, e o ingresso vence em minutos.
+   */
+  private readonly used = new Map<string, number>();
+
   constructor(
     private readonly jwt: JwtService,
     private readonly betaChannel: BetaChannelService,
     private readonly sessionAccess: SessionAccessService,
     private readonly accountReview: AccountReviewService,
+    private readonly users: UserService,
   ) {}
 
   private issue(
@@ -119,5 +146,66 @@ export class BetaHandoffService {
       });
     }
     return { ticket: this.issue(claims.sub, { until: claims.exp }) };
+  }
+
+  /**
+   * A troca do ingresso pela entrada, na API do beta. A senha já foi
+   * conferida no endereço de sempre; tudo o mais que o login confere, confere
+   * aqui também.
+   */
+  async redeem(ticket: unknown, meta: RequestMeta): Promise<HandoffEntry> {
+    if (!this.betaChannel.isBetaApi() || typeof ticket !== 'string') {
+      throw ticketRefused();
+    }
+    let claims: HandoffClaims & { exp: number };
+    try {
+      claims = this.jwt.verify(ticket, {
+        secret: handoffSecret(),
+        audience: HANDOFF_AUDIENCE,
+      });
+    } catch {
+      throw ticketRefused();
+    }
+    if (!claims.sub || !claims.jti || !this.consume(claims)) {
+      throw ticketRefused();
+    }
+
+    const { remember = false, until } = claims;
+    const expiresInSeconds =
+      until === undefined ? undefined : until - Math.floor(Date.now() / 1000);
+    if (expiresInSeconds !== undefined && expiresInSeconds <= 0) {
+      throw ticketRefused();
+    }
+
+    const user = (await this.users.findActiveById(
+      claims.sub,
+    )) as unknown as AuthUser | null;
+    if (!user) throw ticketRefused();
+    if (await this.sessionAccess.isBlockedForAutomation(user.id)) {
+      throw blockedError();
+    }
+    const companyId = user.employee?.[0]?.company?.id ?? null;
+    await this.betaChannel.assertChannel(companyId);
+    await this.accountReview.checkLogin(
+      {
+        email: user.email,
+        companyId,
+        isSystemAdmin:
+          user.userRole?.some((role) => role.isSystemAdmin === true) ?? false,
+      },
+      meta,
+    );
+    return { user, remember, expiresInSeconds };
+  }
+
+  /** Marca o ingresso como usado; falso se já tinha sido. */
+  private consume({ jti, exp }: { jti: string; exp: number }): boolean {
+    const now = Date.now() / 1000;
+    for (const [id, until] of this.used) {
+      if (until <= now) this.used.delete(id);
+    }
+    if (this.used.has(jti)) return false;
+    this.used.set(jti, exp);
+    return true;
   }
 }

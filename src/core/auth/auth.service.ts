@@ -28,6 +28,13 @@ import {
 /** Quanto dura a sessão com "Continuar conectado" marcado. */
 export const REMEMBER_EXPIRES_IN = '24h';
 
+export interface LoginOptions {
+  /** "Continuar conectado" */
+  remember?: boolean;
+  /** O prazo exato da sessão, em segundos (a entrada no beta por ingresso) */
+  expiresInSeconds?: number;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -125,9 +132,16 @@ export class AuthService {
 
   /**
    * O token da sessão: 4 horas, ou 24 com "Continuar conectado" marcado no
-   * login (Maicol, 28/11/2026).
+   * login (Maicol, 28/11/2026). A sessão que veio do endereço de sempre por
+   * ingresso acaba quando aquela acabaria.
    */
-  private signAccess(payload: object, remember?: boolean): string {
+  private signAccess(
+    payload: object,
+    { remember, expiresInSeconds }: LoginOptions,
+  ): string {
+    if (expiresInSeconds) {
+      return this.jwtService.sign(payload, { expiresIn: expiresInSeconds });
+    }
     return remember
       ? this.jwtService.sign(payload, { expiresIn: REMEMBER_EXPIRES_IN })
       : this.jwtService.sign(payload);
@@ -135,7 +149,7 @@ export class AuthService {
 
   async login(
     user: AuthUser,
-    options: { remember?: boolean } = {},
+    options: LoginOptions = {},
   ): Promise<LoginResponse> {
     try {
       // Gerar sessionId único para rastreamento de atividade
@@ -160,7 +174,7 @@ export class AuthService {
           pwd: this.sessionAccess.passwordStamp(user.password),
         };
 
-        const accessToken = this.signAccess(payload, options.remember);
+        const accessToken = this.signAccess(payload, options);
         const refreshToken = this.generateRefreshToken(payload);
 
         return {
@@ -241,7 +255,7 @@ export class AuthService {
         pwd: this.sessionAccess.passwordStamp(user.password),
       };
 
-      const accessToken = this.signAccess(payload, options.remember);
+      const accessToken = this.signAccess(payload, options);
       const refreshToken = this.generateRefreshToken(payload);
 
       return {
