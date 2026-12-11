@@ -80,9 +80,9 @@ const GERENTE_GERAL = Array.from(
     ...GERENTE_DE_PRODUCAO,
     ...grant('dashboard:financial', 'view'),
     ...grant('sale:quotation_result', 'view'),
+    // O fluxo já mostra o a pagar e o a receber: as telas separadas são de
+    // quem trabalha só com uma parte (Maicol, 11/12/2026)
     ...grant('financial:flow', 'view'),
-    ...grant('financial:payable', 'view'),
-    ...grant('financial:receivable', 'view'),
     ...grant('financial:cash_control', 'view'),
     ...grant('reports:sector_result', 'view'),
     ...grant('reports:financial', 'view'),

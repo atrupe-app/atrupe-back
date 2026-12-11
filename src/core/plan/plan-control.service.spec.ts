@@ -1,6 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { applyBusinessLines, PlanControlService } from './plan-control.service';
+import {
+  applyBusinessLines,
+  PlanControlService,
+  turnedOffByCompany,
+} from './plan-control.service';
 import { PrismaService } from 'nestjs-prisma';
 import { convertCompanyFlows } from '../assembly/flow-conversion';
 
@@ -748,5 +752,23 @@ describe('O que a empresa faz e os recursos do plano (27/11/2026)', () => {
     expect(
       applyBusinessLines({ cost_base: true }, { worksWithQuickPrint: true }),
     ).toEqual({ cost_base: true });
+  });
+});
+
+describe('A frente de caixa ligada pela empresa (11/12/2026)', () => {
+  const plan = () => ({ pdv_screen: true, cash_control: true });
+
+  it('desligada, a frente de caixa some mesmo com o plano incluindo', () => {
+    expect(applyBusinessLines(plan(), {})).toEqual({ cash_control: true });
+    expect(turnedOffByCompany(plan(), {})).toEqual(['pdv_screen']);
+  });
+
+  it('ligada, a frente de caixa fica', () => {
+    expect(applyBusinessLines(plan(), { usesCashFront: true })).toEqual(plan());
+    expect(turnedOffByCompany(plan(), { usesCashFront: true })).toEqual([]);
+  });
+
+  it('sem o recurso no plano, não conta como desligada', () => {
+    expect(turnedOffByCompany({ cash_control: true }, {})).toEqual([]);
   });
 });

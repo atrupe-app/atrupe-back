@@ -51,6 +51,10 @@ model Company {
   worksWithQuickPrint    Boolean                        @default(false)
   worksWithOffset        Boolean                        @default(false)
   worksWithRental        Boolean                        @default(false)
+  /// A frente de caixa (PDV) ligada pela empresa em Configurações ›
+  /// Financeiro › Frente de caixa (Maicol, 11/12/2026): desligada, ela não
+  /// aparece no menu nem no resto do sistema, mesmo com o plano incluindo
+  usesCashFront          Boolean                        @default(false)
   /// O padrão da gráfica na empresa (27/11/2026; antes era do setor): a
   /// sangria por lado, em mm (nulo = 2 mm), e as folhas de acerto por
   /// trabalho (nulo = nenhuma). O produto pode ter os dele

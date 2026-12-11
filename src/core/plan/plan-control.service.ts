@@ -27,6 +27,8 @@ interface PlanInfo {
   trialEndsAt?: Date | null;
   /** No teste: o plano que a empresa está experimentando (START ou LITE). */
   trialPlanType?: string | null;
+  /** Recursos do plano que a empresa desligou (ex.: a frente de caixa) */
+  turnedOff?: string[];
 }
 
 /** Corpo do 403 de recurso fora do plano: a tela reconhece pelo `code`. */
@@ -60,6 +62,7 @@ export type BusinessLines = {
   worksWithQuickPrint?: boolean | null;
   worksWithOffset?: boolean | null;
   worksWithRental?: boolean | null;
+  usesCashFront?: boolean | null;
 };
 
 export const BUSINESS_LINE_FEATURES: Record<
@@ -72,6 +75,9 @@ export const BUSINESS_LINE_FEATURES: Record<
     !!lines.worksWithQuickPrint || !!lines.worksWithOffset,
   // A locação: o tipo Locação do produto, a reserva e o contrato
   rental: (lines) => !!lines.worksWithRental,
+  // A frente de caixa: a empresa liga em Configurações › Financeiro › Frente
+  // de caixa (Maicol, 11/12/2026); desligada, some do menu e do sistema
+  pdv_screen: (lines) => !!lines.usesCashFront,
 };
 
 export const applyBusinessLines = (
@@ -83,6 +89,15 @@ export const applyBusinessLines = (
   }
   return features;
 };
+
+/** O que o plano dá e a empresa desligou: a tela da chave precisa saber. */
+export const turnedOffByCompany = (
+  features: Record<string, boolean>,
+  lines: BusinessLines,
+) =>
+  Object.entries(BUSINESS_LINE_FEATURES)
+    .filter(([key, enabled]) => features[key] && !enabled(lines))
+    .map(([key]) => key);
 
 @Injectable()
 export class PlanControlService {
@@ -119,6 +134,7 @@ export class PlanControlService {
         worksWithQuickPrint: true,
         worksWithOffset: true,
         worksWithRental: true,
+        usesCashFront: true,
         flowsConvertedAt: true,
         Subscription: {
           where: {
@@ -223,6 +239,7 @@ export class PlanControlService {
     });
 
     // O que a empresa não faz não aparece, mesmo com o plano incluindo
+    const turnedOff = turnedOffByCompany(features, company);
     applyBusinessLines(features, company);
 
     // A troca do LITE para o PRO (Maicol, 28/11/2026): na primeira vez que
@@ -287,6 +304,7 @@ export class PlanControlService {
       trialEndsAt: plan.planType === 'TRIAL' ? subscription.nextDueDate : null,
       trialPlanType:
         plan.planType === 'TRIAL' ? (trialPlan?.planType ?? 'START') : null,
+      turnedOff,
     };
   }
 
