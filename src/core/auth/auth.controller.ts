@@ -1,6 +1,7 @@
-import { Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Headers, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
+import { BetaHandoffService } from './beta-handoff.service';
 import { ActivityMonitorService } from '../activity-monitor/activity-monitor.service';
 import { AuthThrottlerGuard } from './guards/auth-throttler.guard';
 import { LocalAuthGuard } from './guards/local.guard';
@@ -38,6 +39,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly activityMonitorService: ActivityMonitorService,
+    private readonly betaHandoff: BetaHandoffService,
   ) {}
 
   @Post('login')
@@ -172,5 +174,18 @@ export class AuthController {
         console.error('Erro ao rastrear refresh:', error);
       });
     return response;
+  }
+
+  /**
+   * O ingresso para entrar no beta já logado, para quem está com a sessão
+   * aberta no endereço de sempre. Sem o JwtAuthGuard, que recusaria justamente
+   * quem está no beta: o serviço confere o token.
+   */
+  @Post('beta-handoff')
+  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Ingresso de uso único para entrar no beta' })
+  betaHandoffTicket(@Headers('authorization') authorization?: string) {
+    return this.betaHandoff.issueFromSession(authorization);
   }
 }

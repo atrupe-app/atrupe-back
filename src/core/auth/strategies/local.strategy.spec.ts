@@ -10,6 +10,7 @@ import {
 import { LocalStrategy } from './local.strategy';
 import { AuthService } from '../auth.service';
 import { BetaChannelService } from '../beta-channel.service';
+import { BetaHandoffService } from '../beta-handoff.service';
 import { AccountReviewService } from '../../signup-protection/account-review.service';
 
 /** A requisição do login, como o servidor do front a repassa. */
@@ -25,10 +26,12 @@ describe('LocalStrategy', () => {
   let authService: jest.Mocked<Pick<AuthService, 'validateUser'>>;
   let betaChannel: { assertChannel: jest.Mock };
   let accountReview: { checkLogin: jest.Mock };
+  let betaHandoff: { withTicket: jest.Mock };
 
   beforeEach(async () => {
     betaChannel = { assertChannel: jest.fn().mockResolvedValue(undefined) };
     accountReview = { checkLogin: jest.fn().mockResolvedValue(undefined) };
+    betaHandoff = { withTicket: jest.fn((error) => error) };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LocalStrategy,
@@ -38,6 +41,7 @@ describe('LocalStrategy', () => {
         },
         { provide: BetaChannelService, useValue: betaChannel },
         { provide: AccountReviewService, useValue: accountReview },
+        { provide: BetaHandoffService, useValue: betaHandoff },
       ],
     }).compile();
 
@@ -70,6 +74,29 @@ describe('LocalStrategy', () => {
     await expect(
       strategy.validate(req, 'user@test.com', 'senha'),
     ).rejects.toThrow(ConflictException);
+  });
+
+  it('a recusa de quem está no beta leva o ingresso, com o "Continuar conectado"', async () => {
+    (authService.validateUser as jest.Mock).mockResolvedValue({
+      id: 'u-1',
+      employee: [{ company: { id: 'c-1' } }],
+    });
+    const refused = new ConflictException({ code: 'WRONG_CHANNEL_BETA' });
+    const withTicket = new ConflictException({
+      code: 'WRONG_CHANNEL_BETA',
+      ticket: 'ingresso',
+    });
+    betaChannel.assertChannel.mockRejectedValue(refused);
+    betaHandoff.withTicket.mockReturnValue(withTicket);
+
+    await expect(
+      strategy.validate(
+        { ...req, body: { remember: true } },
+        'user@test.com',
+        'senha',
+      ),
+    ).rejects.toBe(withTicket);
+    expect(betaHandoff.withTicket).toHaveBeenCalledWith(refused, 'u-1', true);
   });
 
   it('com a senha errada não diz nada sobre a versão', async () => {
