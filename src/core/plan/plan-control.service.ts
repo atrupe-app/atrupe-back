@@ -25,6 +25,8 @@ interface PlanInfo {
   additionalUsers: number;
   isTrialActive: boolean;
   trialEndsAt?: Date | null;
+  /** No teste: o plano que a empresa está experimentando (START ou LITE). */
+  trialPlanType?: string | null;
 }
 
 /** Corpo do 403 de recurso fora do plano: a tela reconhece pelo `code`. */
@@ -126,6 +128,7 @@ export class PlanControlService {
             id: true,
             additionalUsers: true,
             nextDueDate: true,
+            trialPlanId: true,
             plan: {
               select: {
                 id: true,
@@ -174,7 +177,33 @@ export class PlanControlService {
       return null;
     }
 
-    const plan = subscription.plan;
+    // No teste, a empresa pode experimentar o LITE (Maicol, 11/12/2026): os
+    // recursos e limites passam a ser os dele, e a assinatura continua sendo
+    // o teste (planType TRIAL), sem cobrança.
+    const trialPlan =
+      subscription.plan.planType === 'TRIAL' && subscription.trialPlanId
+        ? await this.prisma.plan.findFirst({
+            where: { id: subscription.trialPlanId, isActive: true },
+            select: {
+              planType: true,
+              planFeatures: {
+                where: { isActive: true, feature: { isActive: true } },
+                include: { feature: true },
+              },
+              planLimits: {
+                where: { isActive: true },
+                include: { limit: true },
+              },
+            },
+          })
+        : null;
+    const plan = trialPlan
+      ? {
+          ...subscription.plan,
+          planFeatures: trialPlan.planFeatures,
+          planLimits: trialPlan.planLimits,
+        }
+      : subscription.plan;
 
     // Processar features (do plano + adicionais da subscription)
     const features: CompanyFeatures = {};
@@ -256,6 +285,8 @@ export class PlanControlService {
       additionalUsers: subscription.additionalUsers,
       isTrialActive: !!isTrialActive,
       trialEndsAt: plan.planType === 'TRIAL' ? subscription.nextDueDate : null,
+      trialPlanType:
+        plan.planType === 'TRIAL' ? (trialPlan?.planType ?? 'START') : null,
     };
   }
 

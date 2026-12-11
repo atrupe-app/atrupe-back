@@ -26,6 +26,7 @@ describe('PlanControlService', () => {
     },
     plan: {
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
   };
 
@@ -70,6 +71,7 @@ describe('PlanControlService', () => {
     additionalUsers?: number;
     nextDueDate?: Date;
     subscriptionFeatures?: { key: string; isActive: boolean }[];
+    trialPlanId?: string | null;
   }) {
     const {
       planType = 'START',
@@ -79,6 +81,7 @@ describe('PlanControlService', () => {
       additionalUsers = 0,
       nextDueDate = new Date(Date.now() + 86400000),
       subscriptionFeatures = [],
+      trialPlanId = null,
     } = overrides;
 
     mockPrismaService.company.findUnique.mockResolvedValue({
@@ -87,6 +90,7 @@ describe('PlanControlService', () => {
           id: 'sub-1',
           additionalUsers,
           nextDueDate,
+          trialPlanId,
           plan: {
             id: 'plan-1',
             name: planName,
@@ -263,6 +267,44 @@ describe('PlanControlService', () => {
 
       expect(result.isTrialActive).toBe(true);
       expect(result.trialEndsAt).toBeDefined();
+    });
+
+    it('no teste com o LITE escolhido, valem os recursos e limites do LITE', async () => {
+      mockCompanyWithPlan({
+        planType: 'TRIAL',
+        features: [{ key: 'nfe' }],
+        limits: [{ key: 'max_users', value: 2 }],
+        additionalUsers: 1,
+        nextDueDate: new Date(Date.now() + 86400000 * 3),
+        trialPlanId: 'plan-LITE',
+      });
+      mockPrismaService.plan.findFirst.mockResolvedValue({
+        planType: 'LITE',
+        planFeatures: [
+          { feature: { key: 'nfe' } },
+          { feature: { key: 'product_composition' } },
+        ],
+        planLimits: [{ limit: { key: 'max_users' }, value: 3 }],
+      });
+
+      const result = await service.getCompanyPlanInfo('company-1');
+
+      expect(result.planType).toBe('TRIAL');
+      expect(result.trialPlanType).toBe('LITE');
+      expect(result.features.product_composition).toBe(true);
+      expect(result.limits.max_users).toBe(4);
+      expect(result.isTrialActive).toBe(true);
+    });
+
+    it('no teste sem plano escolhido, vale como START', async () => {
+      mockCompanyWithPlan({
+        planType: 'TRIAL',
+        nextDueDate: new Date(Date.now() + 86400000 * 3),
+      });
+
+      const result = await service.getCompanyPlanInfo('company-1');
+
+      expect(result.trialPlanType).toBe('START');
     });
 
     it('should detect trial as expired when TRIAL + past date', async () => {

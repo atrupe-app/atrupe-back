@@ -195,8 +195,8 @@ describe('SubscriptionQuoteService', () => {
   });
 
   describe('sem contratação em curso', () => {
-    it('só o START é oferecido, com o preço', async () => {
-      withCatalog();
+    it('o START e o LITE são oferecidos, com o preço', async () => {
+      withCatalog(true);
       withSubscriptions(null, null);
 
       const result = await service.getPlanStates('company-1');
@@ -209,6 +209,10 @@ describe('SubscriptionQuoteService', () => {
       });
       expect(result.plans[1]).toMatchObject({
         planType: 'LITE',
+        state: 'ELEGIVEL',
+      });
+      expect(result.plans[2]).toMatchObject({
+        planType: 'PRO',
         state: 'BLOQUEADO',
       });
     });

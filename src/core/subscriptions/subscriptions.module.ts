@@ -17,6 +17,7 @@ import { CheckoutService } from './checkout/checkout.service';
 import { RegularizationService } from './checkout/regularization.service';
 import { CompanyRegistryService } from './checkout/company-registry.service';
 import { CompanySessionService } from './checkout/company-session.service';
+import { TrialService } from './checkout/trial.service';
 import { ContractAcceptanceService } from './checkout/contract-acceptance.service';
 import { EvolutionService } from './checkout/evolution.service';
 import { ComplementsService } from './checkout/complements.service';
@@ -47,6 +48,7 @@ import { InstallmentRenewalService } from './installment-renewal.service';
     EvolutionService,
     ComplementsService,
     InstallmentRenewalService,
+    TrialService,
   ],
   exports: [
     SubscriptionsService,

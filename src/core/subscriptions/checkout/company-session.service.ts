@@ -48,6 +48,8 @@ export interface CompanySessionBlock {
     name: string;
     active: boolean;
     trialEndsAt: string | null;
+    /** No teste: o plano experimentado (START ou LITE). Fora dele, null. */
+    trialPlanType: string | null;
     features: string[];
     limits: Record<string, any>;
   };
@@ -186,6 +188,7 @@ export class CompanySessionService {
         name: planInfo?.planType ?? 'TRIAL',
         active: !!planInfo && planInfo.planType !== 'TRIAL',
         trialEndsAt: trialEndsAt ? new Date(trialEndsAt).toISOString() : null,
+        trialPlanType: planInfo?.trialPlanType ?? null,
         features,
         limits: planInfo?.limits ?? {},
       },

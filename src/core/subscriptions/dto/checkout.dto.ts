@@ -323,3 +323,21 @@ export class RegularizationDto {
   @Type(() => CheckoutTermsDto)
   termsAcceptance: CheckoutTermsDto;
 }
+
+/** No teste gratuito: o plano experimentado e os usuários a mais. */
+export class TrialChangeDto {
+  @ApiProperty({ required: false, enum: ['START', 'LITE'] })
+  @IsOptional()
+  @IsIn(['START', 'LITE'])
+  planType?: 'START' | 'LITE';
+
+  @ApiProperty({
+    required: false,
+    description: 'Quantos usuários a mais o teste passa a ter',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_ADDITIONAL_USERS)
+  additionalUsers?: number;
+}

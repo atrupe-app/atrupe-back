@@ -510,6 +510,10 @@ export function computePlanStates(input: {
     ? indexOf(input.currentPlanType)
     : -1;
   const targetIndex = currentIndex < 0 ? 0 : currentIndex + 1;
+  // Sem plano contratado (no teste ou depois dele), a entrada pode ser o
+  // START ou já o LITE (Maicol, 11/12/2026). Daí em diante, um por vez.
+  const isTarget = (index: number) =>
+    currentIndex < 0 ? index <= 1 : index === targetIndex;
 
   return input.plans
     .filter((p) => indexOf(p.planType) >= 0)
@@ -521,7 +525,7 @@ export function computePlanStates(input: {
         return { ...base, state: 'CONCLUIDO' };
       }
       if (index === currentIndex) return { ...base, state: 'ATUAL' };
-      if (index === targetIndex) {
+      if (isTarget(index)) {
         if (input.hasOpenCharge) {
           return { ...base, state: 'BLOQUEADO', reason: 'OPEN_CHARGE' };
         }

@@ -465,9 +465,9 @@ describe('pricing.engine', () => {
         ]),
       );
 
-    it('sem contratação, só o START é oferecido; o TRIAL fica fora', () => {
+    it('sem contratação, o START e o LITE são oferecidos; o TRIAL fica fora', () => {
       const items = computePlanStates({
-        plans: plans(['START']),
+        plans: plans(['START', 'LITE']),
         currentPlanType: null,
         hasOpenCharge: false,
       });
@@ -480,10 +480,23 @@ describe('pricing.engine', () => {
       ]);
       expect(states(items)).toEqual({
         START: 'ELEGIVEL',
-        LITE: 'BLOQUEADO:SEQUENCE',
+        LITE: 'ELEGIVEL',
         PRO: 'BLOQUEADO:SEQUENCE',
         ELITE: 'BLOQUEADO:SEQUENCE',
         FULL: 'BLOQUEADO:SEQUENCE',
+      });
+    });
+
+    it('sem contratação e com o LITE não liberado, ele aparece em breve', () => {
+      const items = computePlanStates({
+        plans: plans(['START']),
+        currentPlanType: null,
+        hasOpenCharge: false,
+      });
+      expect(states(items)).toMatchObject({
+        START: 'ELEGIVEL',
+        LITE: 'EM_BREVE:NOT_RELEASED',
+        PRO: 'BLOQUEADO:SEQUENCE',
       });
     });
 

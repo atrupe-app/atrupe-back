@@ -18,6 +18,7 @@ import {
   ComplementsDto,
   ComplementsQuoteDto,
   EvolutionDto,
+  TrialChangeDto,
   RegularizationDto,
   RepresentativeCheckDto,
 } from '../dto/checkout.dto';
@@ -27,6 +28,7 @@ import { CompanyRegistryService } from './company-registry.service';
 import { CompanySessionService } from './company-session.service';
 import { ComplementsService } from './complements.service';
 import { EvolutionService } from './evolution.service';
+import { TrialService } from './trial.service';
 import { RegularizationService } from './regularization.service';
 import { checkRepresentative } from './contractor';
 
@@ -49,6 +51,7 @@ export class CheckoutController {
     private readonly regularizationService: RegularizationService,
     private readonly registry: CompanyRegistryService,
     private readonly session: CompanySessionService,
+    private readonly trialService: TrialService,
   ) {}
 
   @Get('checkout/company/:cnpj')
@@ -120,6 +123,24 @@ export class CheckoutController {
       dto,
       this.metaOf(req),
     );
+  }
+
+  @Get('trial')
+  @ApiOperation({
+    summary: 'O teste gratuito em curso: plano experimentado e usuários a mais',
+  })
+  async trial(@Req() req) {
+    return this.trialService.view(req.user.companyId);
+  }
+
+  @Post('trial')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'No teste gratuito: experimentar o START ou o LITE e incluir usuários, sem cobrança',
+  })
+  async changeTrial(@Body() dto: TrialChangeDto, @Req() req) {
+    return this.trialService.change(this.userOf(req), dto);
   }
 
   @Post('complements/quote')

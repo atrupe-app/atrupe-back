@@ -77,6 +77,7 @@ describe('CompanySessionService', () => {
       name: 'START',
       active: true,
       trialEndsAt: null,
+      trialPlanType: null,
       features: ['nfe'],
       limits: { max_users: 3 },
     });

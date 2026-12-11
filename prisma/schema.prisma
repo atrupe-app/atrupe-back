@@ -2871,6 +2871,9 @@ model Subscription {
   billingMode            String?
   installmentCount       Int? // em quantas vezes o anual é parcelado
   asaasInstallmentId     String? // o parcelamento do período em curso
+  // No teste gratuito, o plano que a empresa está experimentando (START ou
+  // LITE). Nulo: o teste vale como o START, com os recursos do plano Trial.
+  trialPlanId            String?
   Company                Company?              @relation(fields: [companyId], references: [id])
   customer               Customer              @relation(fields: [customerId], references: [id])
   plan                   Plan                  @relation(fields: [planId], references: [id])
