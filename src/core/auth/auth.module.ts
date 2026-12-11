@@ -17,6 +17,7 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { ActivityMonitorModule } from '../activity-monitor/activity-monitor.module';
 import { SessionAccessService } from './session-access.service';
 import { BetaChannelService } from './beta-channel.service';
+import { BetaHandoffService } from './beta-handoff.service';
 import { BetaChannelController } from './beta-channel.controller';
 
 @Module({
@@ -44,6 +45,7 @@ import { BetaChannelController } from './beta-channel.controller';
     LocalStrategy,
     SessionAccessService,
     BetaChannelService,
+    BetaHandoffService,
   ],
   exports: [
     AuthService,
