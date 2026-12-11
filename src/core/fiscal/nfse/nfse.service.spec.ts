@@ -1431,6 +1431,109 @@ describe('NfseService', () => {
      * sem ente governamental. O gate antigo (so' com tpEnteGov) descartava o
      * valor nos tres caminhos de emissao.
      */
+    /**
+     * Caso Terabyte, 10/12/2026: o Ambiente Nacional recusou com E0245 porque
+     * o municipio do endereco do tomador nao batia com o cadastro do CPF dele
+     * na base federal — com o CEP comprovadamente certo (56120-000 =
+     * Verdejante/PE, confirmado no ViaCEP e no BrasilAPI). Todo o grupo
+     * Tomador e' 0-1 no layout do provedor, entao a saida e' nao mandar
+     * endereco de pessoa fisica: sem o dado, nao ha o que divergir. O imposto
+     * nao depende disso — quem define a incidencia e' o local da prestacao.
+     */
+    describe('tomador pessoa fisica', () => {
+      const comTomador = (tomador: Record<string, unknown>) => ({
+        tomador,
+        codigoServico: '1.05',
+        codigoMunicipio: '4314902',
+        discriminacao: 'teste',
+        valorServicos: 100,
+        aliquotaIss: 2,
+        naturezaOperacao: 1,
+      });
+
+      const enderecoCompleto = {
+        endereco: 'Projetada Sitio Cedro Velho',
+        numero: '135',
+        bairro: 'Cedro Velho',
+        cep: '56120000',
+        codigoMunicipio: '2616100',
+        municipio: 'Verdejante',
+        uf: 'PE',
+      };
+
+      const tomadorEnviado = () =>
+        invoicyApiService.emitNfse.mock.calls.at(-1)[1][0].Documento.RPS[0]
+          .Tomador;
+
+      it('nao leva endereco quando o tomador e CPF', async () => {
+        await service.emit(
+          mockCompanyId,
+          comTomador({
+            cpf: '07126073402',
+            razaoSocial: 'Martta Magna',
+            ...enderecoCompleto,
+          }) as any,
+        );
+
+        const tomador = tomadorEnviado();
+        expect(tomador.TomaCPF).toBe('07126073402');
+        expect(tomador.TomaRazaoSocial).toBe('Martta Magna');
+        for (const campo of [
+          'TomaEndereco',
+          'TomaNumero',
+          'TomaBairro',
+          'TomacMun',
+          'TomaxMun',
+          'TomaUF',
+          'TomaCEP',
+        ]) {
+          expect(tomador).not.toHaveProperty(campo);
+        }
+      });
+
+      it('emite mesmo sem o municipio do tomador pessoa fisica', async () => {
+        await service.emit(
+          mockCompanyId,
+          comTomador({
+            cpf: '07126073402',
+            razaoSocial: 'Martta Magna',
+          }) as any,
+        );
+
+        expect(invoicyApiService.emitNfse).toHaveBeenCalled();
+      });
+
+      // Pessoa juridica segue como antes: o endereco vai, e a falta do
+      // municipio continua barrando antes de transmitir.
+      it('mantem o endereco quando o tomador e CNPJ', async () => {
+        await service.emit(
+          mockCompanyId,
+          comTomador({
+            cnpj: '12345678901234',
+            razaoSocial: 'Cliente Teste LTDA',
+            ...enderecoCompleto,
+          }) as any,
+        );
+
+        const tomador = tomadorEnviado();
+        expect(tomador.TomacMun).toBe(2616100);
+        expect(tomador.TomaCEP).toBe(56120000);
+        expect(tomador.TomaEndereco).toBe('Projetada Sitio Cedro Velho');
+      });
+
+      it('recusa pessoa juridica sem o municipio do tomador', async () => {
+        await expect(
+          service.emit(
+            mockCompanyId,
+            comTomador({
+              cnpj: '12345678901234',
+              razaoSocial: 'Cliente Teste LTDA',
+            }) as any,
+          ),
+        ).rejects.toThrow(/município do tomador/);
+      });
+    });
+
     describe('tpOper sem tpEnteGov', () => {
       const rpsEnviado = () =>
         invoicyApiService.emitNfse.mock.calls.at(-1)[1][0].Documento.RPS[0];

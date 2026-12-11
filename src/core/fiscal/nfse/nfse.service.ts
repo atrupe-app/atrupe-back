@@ -1672,6 +1672,12 @@ export class NfseService {
     // com o cabeçalho (cIndOp e afins) e a prefeitura rejeita com E1235.
     const grupoIbsCbsCompleto = Boolean(dto.cstIbsCbs && dto.codClassificacao);
 
+    /** Tomador pessoa física: CPF informado e sem CNPJ. */
+    const tomadorPessoaFisica = Boolean(
+      (dto.tomador?.cpf || '').replace(/\D/g, '') &&
+        !(dto.tomador?.cnpj || '').replace(/\D/g, ''),
+    );
+
     const codTribNacionalDigitos = dto.codTribNacional?.replace(/\D/g, '');
 
     const tributMunicipio: string | number =
@@ -1997,14 +2003,29 @@ export class NfseService {
                 ? dto.tomador.cpf.replace(/\D/g, '')
                 : undefined,
               TomaRazaoSocial: dto.tomador.razaoSocial,
-              TomaEndereco: dto.tomador.endereco,
-              TomaNumero: dto.tomador.numero,
-              TomaBairro: dto.tomador.bairro,
-              TomacMun: parseInt(dto.tomador.codigoMunicipio || '0', 10),
-              TomaxMun: dto.tomador.municipio,
-              TomaUF: dto.tomador.uf,
-              TomaCEP:
-                parseInt((dto.tomador.cep || '').replace(/\D/g, ''), 10) || 0,
+              // Pessoa fisica vai sem endereco. Todo o grupo Tomador e' 0-1 no
+              // layout do provedor (C251 e filhos), entao nada obriga a
+              // mandar; e, quando mandamos, o Ambiente Nacional compara o
+              // municipio com o cadastro daquele CPF e recusa com E0245 se
+              // divergir — foi o caso da Terabyte em 10/12/2026, com CEP
+              // comprovadamente certo (56120-000 = Verdejante/PE). O imposto
+              // nao depende disso: quem define a incidencia e' o local da
+              // prestacao (cLocPrestacao), que continua indo.
+              ...(tomadorPessoaFisica
+                ? {}
+                : {
+                    TomaEndereco: dto.tomador.endereco,
+                    TomaNumero: dto.tomador.numero,
+                    TomaBairro: dto.tomador.bairro,
+                    TomacMun: parseInt(dto.tomador.codigoMunicipio || '0', 10),
+                    TomaxMun: dto.tomador.municipio,
+                    TomaUF: dto.tomador.uf,
+                    TomaCEP:
+                      parseInt(
+                        (dto.tomador.cep || '').replace(/\D/g, ''),
+                        10,
+                      ) || 0,
+                  }),
             },
           },
         ],
@@ -2515,7 +2536,10 @@ export class NfseService {
       );
     }
 
-    if (!tomadorMunicipio || Number(tomadorMunicipio) <= 0) {
+    // Só para pessoa jurídica. O endereço do tomador é 0-1 no layout, e para
+    // pessoa física ele nem é enviado (ver o grupo Tomador no montador do
+    // RPS): exigir aqui barrava a emissão por um dado que a nota não leva.
+    if (!cpf && (!tomadorMunicipio || Number(tomadorMunicipio) <= 0)) {
       throw new BadRequestException(
         'Código IBGE do município do tomador é obrigatório para emitir NFS-e.',
       );

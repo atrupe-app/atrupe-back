@@ -405,19 +405,25 @@ export interface InvoicyNfsePrestador {
   };
 }
 
+/**
+ * Grupo Tomador. Todo ele e' 0-1 no layout de recepcao do RPS (C251 e
+ * filhos), endereco incluido: tomador pessoa fisica vai so' com CPF e nome,
+ * para nao dar ao Ambiente Nacional um municipio que ele compara com o
+ * cadastro do CPF e recusa com E0245.
+ */
 export interface InvoicyNfseTomador {
   TomaCNPJ?: string;
   TomaCPF?: string;
   TomaIdEstrangeiro?: string;
   TomaRazaoSocial: string;
   TomatpLgr?: string;
-  TomaEndereco: string;
-  TomaNumero: string;
-  TomaBairro: string;
-  TomacMun: number;
-  TomaxMun: string;
-  TomaUF: string;
-  TomaCEP: number;
+  TomaEndereco?: string;
+  TomaNumero?: string;
+  TomaBairro?: string;
+  TomacMun?: number;
+  TomaxMun?: string;
+  TomaUF?: string;
+  TomaCEP?: number;
   TomacPais?: number;
 }
 
