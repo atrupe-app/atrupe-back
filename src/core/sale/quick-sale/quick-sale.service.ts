@@ -213,7 +213,9 @@ export class QuickSaleService {
           )?.name ?? '')
         : (fallback?.clientName ?? '');
     return {
-      enabled: saved?.enabled ?? true,
+      // Desligada até a empresa configurar e ligar: é recurso de poucos
+      // (Maicol, 11/12/2026)
+      enabled: saved?.enabled ?? false,
       payment: saved?.payment ?? 'CASH_ONLY',
       cashMethods: saved?.cashMethods ?? ALL_METHODS,
       downPaymentRequired: saved?.downPaymentRequired ?? false,

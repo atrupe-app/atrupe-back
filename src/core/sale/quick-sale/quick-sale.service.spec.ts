@@ -45,3 +45,38 @@ describe('QuickSaleService.cleanupEmpty', () => {
     expect(logError).toHaveBeenCalled();
   });
 });
+
+/**
+ * A venda rápida vem desligada até a empresa configurar e ligar: é recurso de
+ * poucos (Maicol, 11/12/2026).
+ */
+describe('QuickSaleService.settings', () => {
+  const build = (saved: unknown) =>
+    new QuickSaleService(
+      {
+        quickSaleSettings: { findUnique: jest.fn().mockResolvedValue(saved) },
+        saleSeries: { findMany: jest.fn().mockResolvedValue([]) },
+        contactSource: { findMany: jest.fn().mockResolvedValue([]) },
+        client: { findFirst: jest.fn().mockResolvedValue(null) },
+        cashFront: { findFirst: jest.fn().mockResolvedValue(null) },
+      } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+  it('sem configuração salva, vem desligada', async () => {
+    const settings = await build(null).settings('company-1');
+    expect(settings.enabled).toBe(false);
+  });
+
+  it('ligada pela empresa, continua ligada', async () => {
+    const settings = await build({
+      enabled: true,
+      clientId: '',
+      seriesId: '',
+    }).settings('company-1');
+    expect(settings.enabled).toBe(true);
+  });
+});

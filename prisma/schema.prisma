@@ -5365,7 +5365,8 @@ enum ProductionAttachmentKind {
 model QuickSaleSettings {
   id                  String           @id @default(uuid())
   companyId           String           @unique
-  enabled             Boolean          @default(true)
+  /// Desligada até a empresa configurar e ligar (11/12/2026)
+  enabled             Boolean          @default(false)
   /// Cobrar na hora, ou enviar à frente de caixa (VR-5)
   payment             QuickSalePayment @default(CASH_ONLY)
   /// dinheiro, pix, cartao
