@@ -12,6 +12,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { NfseStatus, OrderStatus } from '@prisma/client';
+import { fetchCepData } from '../utils/cep.util';
 
 // Mock fetchCepData para evitar chamadas HTTP reais
 jest.mock('../utils/cep.util', () => ({
@@ -1491,12 +1492,16 @@ describe('NfseService', () => {
         }
       });
 
+      // O CEP e' exigencia daqui (recipient-check), e nao do main, e e' dele
+      // que sai o municipio: nos dois casos abaixo, o CEP nao e' encontrado.
       it('emite mesmo sem o municipio do tomador pessoa fisica', async () => {
+        (fetchCepData as jest.Mock).mockResolvedValueOnce(null);
         await service.emit(
           mockCompanyId,
           comTomador({
             cpf: '07126073402',
             razaoSocial: 'Martta Magna',
+            cep: '56120000',
           }) as any,
         );
 
@@ -1522,12 +1527,14 @@ describe('NfseService', () => {
       });
 
       it('recusa pessoa juridica sem o municipio do tomador', async () => {
+        (fetchCepData as jest.Mock).mockResolvedValueOnce(null);
         await expect(
           service.emit(
             mockCompanyId,
             comTomador({
               cnpj: '12345678901234',
               razaoSocial: 'Cliente Teste LTDA',
+              cep: '56120000',
             }) as any,
           ),
         ).rejects.toThrow(/município do tomador/);
