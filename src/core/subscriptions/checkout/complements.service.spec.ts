@@ -503,7 +503,8 @@ describe('ComplementsService', () => {
 
   describe('faixas de espaço dos arquivos de produção (GP-48 item 27)', () => {
     const GB = 1024 ** 3;
-    const tier = (gb: number, price: number, listed = true) => ({
+    // Todas fora do catálogo desde 11/12/2026: só quando o espaço acaba
+    const tier = (gb: number, price: number, listed = false) => ({
       id: `f-${gb}`,
       key: `production_storage_${gb}gb`,
       name: `Arquivos de produção · ${gb} GB`,
@@ -514,7 +515,7 @@ describe('ComplementsService', () => {
     });
     const T50 = tier(50, 3990);
     const T200 = tier(200, 9990);
-    const T1TB = tier(1000, 39990, false);
+    const T1TB = tier(1000, 39990);
     const com50 = startSubscription({
       value: 186.9,
       recurringValueCents: 18690,
@@ -537,6 +538,7 @@ describe('ComplementsService', () => {
     it('contratar outra faixa troca a contratada: a mensalidade sobe só a diferença', async () => {
       withSubscription(com50);
       prisma.feature.findMany.mockResolvedValue([T200]);
+      used(45 * GB);
       const quote: any = await service.quote('company-1', {
         modules: ['production_storage_200gb'],
       } as any);
@@ -544,19 +546,35 @@ describe('ComplementsService', () => {
       expect(quote.recurringCents).toBe(24690);
     });
 
-    it('não deixa descer para uma faixa menor que os arquivos guardados', async () => {
+    it('uma faixa menor que a contratada não é oferecida', async () => {
       withSubscription(com200);
       prisma.feature.findMany.mockResolvedValue([T50]);
-      used(80 * GB);
+      used(180 * GB);
       await expect(
         service.quote('company-1', {
           modules: ['production_storage_50gb'],
         } as any),
-      ).rejects.toMatchObject({ response: { code: 'STORAGE_IN_USE' } });
+      ).rejects.toMatchObject({ response: { code: 'MODULE_NOT_AVAILABLE' } });
+    });
+
+    it('sem faixa, nenhuma aparece até a cota grátis passar de 80%', async () => {
+      prisma.feature.findMany.mockResolvedValue([T50, T200, T1TB]);
+      used(100 * 1024 ** 2);
+      let view: any = await service.current('company-1');
+      expect(view.availableModules.map((m) => m.key)).toEqual([]);
+
+      used(900 * 1024 ** 2);
+      view = await service.current('company-1');
+      expect(view.availableModules.map((m) => m.key)).toEqual([
+        'production_storage_50gb',
+        'production_storage_200gb',
+        'production_storage_1000gb',
+      ]);
     });
 
     it('duas faixas de uma vez é recusado', async () => {
       prisma.feature.findMany.mockResolvedValue([T50, T200]);
+      used(900 * 1024 ** 2);
       await expect(
         service.quote('company-1', {
           modules: ['production_storage_50gb', 'production_storage_200gb'],
@@ -564,19 +582,16 @@ describe('ComplementsService', () => {
       ).rejects.toMatchObject({ response: { code: 'STORAGE_TIER_SINGLE' } });
     });
 
-    it('o 1 TB fica fora do catálogo até a faixa contratada passar de 80%', async () => {
+    it('com faixa, a maior só aparece quando a contratada passa de 80%', async () => {
       withSubscription(com200);
       prisma.feature.findMany.mockResolvedValue([T50, T200, T1TB]);
       used(100 * GB);
       let view: any = await service.current('company-1');
-      expect(view.availableModules.map((m) => m.key)).toEqual([
-        'production_storage_50gb',
-      ]);
+      expect(view.availableModules.map((m) => m.key)).toEqual([]);
 
       used(170 * GB);
       view = await service.current('company-1');
       expect(view.availableModules.map((m) => m.key)).toEqual([
-        'production_storage_50gb',
         'production_storage_1000gb',
       ]);
     });
@@ -589,8 +604,8 @@ describe('ComplementsService', () => {
 
       beforeEach(() => prisma.feature.findMany.mockResolvedValue([T1TB]));
 
-      it('sem faixa contratada, é recusado como módulo indisponível', async () => {
-        used(900 * 1024 ** 2);
+      it('sem faixa e com a cota grátis folgada, é recusado como módulo indisponível', async () => {
+        used(100 * 1024 ** 2);
         await expect(pedir1TB()).rejects.toMatchObject({
           response: { code: 'MODULE_NOT_AVAILABLE' },
         });

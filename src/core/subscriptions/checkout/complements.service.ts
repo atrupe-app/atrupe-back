@@ -914,9 +914,11 @@ export class ComplementsService {
   }
 
   /**
-   * Se o complemento é oferecido à empresa. A faixa fora do catálogo (1 TB)
-   * aparece só para quem já tem uma faixa e passou de 80% do espaço; outro
-   * recurso fora do catálogo, nunca.
+   * Se o complemento é oferecido à empresa. As faixas de espaço ficam fora do
+   * catálogo e só aparecem quando o espaço está acabando: passou de 80% do que
+   * a empresa tem (a cota grátis do plano ou a faixa contratada), e só as
+   * faixas maiores que a atual (Maicol, 11/12/2026: espaço se contrata quando
+   * o sistema acusa a falta). Outro recurso fora do catálogo, nunca.
    */
   private offered(
     feature: { listed?: boolean | null; storageGb?: number | null },
@@ -943,7 +945,6 @@ export class ComplementsService {
       quotaBytes: summary.quotaBytes,
       tierGb,
       nearFull:
-        tierGb > 0 &&
         summary.quotaBytes !== null &&
         summary.usedBytes >= summary.quotaBytes * OFFER_RATIO,
     };

@@ -420,7 +420,8 @@ export const BASE_FEATURES = [
     price: 3990, // R$ 39,90
     isActive: true,
     storageGb: 50,
-    listed: true,
+    // Fora do catálogo: só quando o espaço está acabando (11/12/2026)
+    listed: false,
   },
   {
     key: 'production_storage_200gb',
@@ -431,7 +432,8 @@ export const BASE_FEATURES = [
     price: 9990, // R$ 99,90
     isActive: true,
     storageGb: 200,
-    listed: true,
+    // Fora do catálogo: só quando o espaço está acabando (11/12/2026)
+    listed: false,
   },
   {
     key: 'production_storage_1tb',
