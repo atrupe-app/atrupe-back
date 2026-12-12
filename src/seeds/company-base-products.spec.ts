@@ -17,14 +17,14 @@ const all = (name: string) =>
   baseProductsOfSector(name).map((product) => product.code);
 
 describe('Base de produtos da conta nova (27/11/2026)', () => {
-  it('178 produtos em 13 setores, com código único', () => {
-    expect(BASE_PRODUCTS).toHaveLength(178);
+  it('176 produtos em 13 setores, com código único', () => {
+    expect(BASE_PRODUCTS).toHaveLength(176);
     expect(SECTORS_WITH_BASE_PRODUCTS.size).toBe(13);
     const codes = [
       ...BASE_PRODUCTS.map((product) => product.codigo),
       ...sectorBaseProducts().map((product) => product.codigo),
     ];
-    expect(new Set(codes).size).toBe(178 + 13);
+    expect(new Set(codes).size).toBe(176 + 13);
   });
 
   it('todo setor e toda etapa existem nos setores da conta', () => {
@@ -69,7 +69,7 @@ describe('Base de produtos da conta nova (27/11/2026)', () => {
         baseProductRows('empresa', sectorOf(name), sectors, (g) => g, all(name))
           .items,
     );
-    expect(items).toHaveLength(178);
+    expect(items).toHaveLength(176);
     expect(items.every((item) => item.salePrice === 10000)).toBe(true);
     const of = (name: string) => items.find((item) => item.name === name)!;
     expect(of('Lona impressa')).toMatchObject({

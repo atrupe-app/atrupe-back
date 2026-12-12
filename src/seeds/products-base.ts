@@ -1,6 +1,8 @@
-// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 178
-// produtos, do jeito que o cliente vende. O grupo é o tipo de trabalho onde o
-// setor junta vários (em Impressão: Solvente, UV, Sublimação, DTF, Recorte, Flexografia).
+// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 176
+// produtos, do jeito que o cliente vende. Na Gráfica Rápida o nome não leva
+// cento nem milheiro (12/12/2026): a quantidade vai nos valores por quantidade
+// do produto. O grupo é o tipo de trabalho onde o setor junta vários (em
+// Impressão: Solvente, UV, Sublimação, DTF, Recorte, Flexografia).
 // Vale só para contas novas; as que já existem não são alteradas.
 // A lista vem das regras (base-inicial-start-nos-setores-de-hoje.md).
 
@@ -255,14 +257,12 @@ const ROWS: Row[] = [
   ['APOS', 'Gráfica Rápida', 'Gráfica rápida', 'Impressão A4 colorida', 'un', ['Gráfica Rápida']],
   ['GRA001', 'Gráfica Rápida', 'Gráfica rápida', 'Impressão A4 preto e branco', 'un', ['Gráfica Rápida']],
   ['GRA002', 'Gráfica Rápida', 'Gráfica rápida', 'Impressão A3 colorida', 'un', ['Gráfica Rápida']],
-  ['GRA003', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×0 — cento', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA004', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×4 — cento', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA005', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×4 com laminação fosca — cento', 'un', ['Gráfica Rápida', 'Produção']],
-  ['CARTV', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×4 — milheiro', 'un', []],
-  ['GRA006', 'Gráfica Rápida', 'Gráfica rápida', 'Panfleto A5 — cento', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA007', 'Gráfica Rápida', 'Gráfica rápida', 'Panfleto A6 — cento', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA003', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×0', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA005', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×4 com laminação fosca', 'un', ['Gráfica Rápida', 'Produção']],
+  ['CARTV', 'Gráfica Rápida', 'Gráfica rápida', 'Cartão de visita 4×4', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA006', 'Gráfica Rápida', 'Gráfica rápida', 'Panfleto A5', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA007', 'Gráfica Rápida', 'Gráfica rápida', 'Panfleto A6', 'un', ['Gráfica Rápida', 'Produção']],
   ['GRA008', 'Gráfica Rápida', 'Gráfica rápida', 'Folder', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA009', 'Gráfica Rápida', 'Gráfica rápida', 'Panfleto — milheiro', 'un', []],
   ['GRA010', 'Gráfica Rápida', 'Gráfica rápida', 'Convite', 'un', ['Gráfica Rápida', 'Produção']],
   ['GRA011', 'Gráfica Rápida', 'Gráfica rápida', 'Cardápio', 'un', ['Gráfica Rápida', 'Produção']],
   ['GRA012', 'Gráfica Rápida', 'Gráfica rápida', 'Adesivo em folha A3', 'un', ['Gráfica Rápida', 'Impressão']],
@@ -273,16 +273,16 @@ const ROWS: Row[] = [
   ['GRA017', 'Gráfica Rápida', 'Gráfica rápida', 'Crachá em PVC', 'un', []],
   ['GRA018', 'Gráfica Rápida', 'Gráfica rápida', 'Encadernação espiral', 'un', ['Gráfica Rápida']],
   ['GRA019', 'Gráfica Rápida', 'Gráfica rápida', 'Plastificação', 'un', ['Gráfica Rápida']],
-  ['GRA020', 'Gráfica Rápida', 'Offset', 'Cartão de visita 4×0 — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA021', 'Gráfica Rápida', 'Offset', 'Cartão de visita 4×4 — milheiro (offset)', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA022', 'Gráfica Rápida', 'Offset', 'Panfleto 10×15 — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA023', 'Gráfica Rápida', 'Offset', 'Folder — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA024', 'Gráfica Rápida', 'Offset', 'Papel timbrado — milheiro', 'un', ['Gráfica Rápida']],
-  ['GRA025', 'Gráfica Rápida', 'Offset', 'Envelope — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA026', 'Gráfica Rápida', 'Offset', 'Pasta com orelha — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA020', 'Gráfica Rápida', 'Offset', 'Cartão de visita 4×0 (offset)', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA021', 'Gráfica Rápida', 'Offset', 'Cartão de visita 4×4 (offset)', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA022', 'Gráfica Rápida', 'Offset', 'Panfleto 10×15 (offset)', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA023', 'Gráfica Rápida', 'Offset', 'Folder (offset)', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA024', 'Gráfica Rápida', 'Offset', 'Papel timbrado', 'un', ['Gráfica Rápida']],
+  ['GRA025', 'Gráfica Rápida', 'Offset', 'Envelope', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA026', 'Gráfica Rápida', 'Offset', 'Pasta com orelha', 'un', ['Gráfica Rápida', 'Produção']],
   ['GRA027', 'Gráfica Rápida', 'Offset', 'Bloco (receituário, pedido)', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA028', 'Gráfica Rápida', 'Offset', 'Caixa — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
-  ['GRA029', 'Gráfica Rápida', 'Offset', 'Tag — milheiro', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA028', 'Gráfica Rápida', 'Offset', 'Caixa', 'un', ['Gráfica Rápida', 'Produção']],
+  ['GRA029', 'Gráfica Rápida', 'Offset', 'Tag', 'un', ['Gráfica Rápida', 'Produção']],
   // Produção
   ['PRO001', 'Produção', 'Brindes', 'Caneta personalizada', 'un', ['Produção']],
   ['PRO002', 'Produção', 'Brindes', 'Caneca personalizada', 'un', ['Produção']],
