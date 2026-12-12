@@ -36,6 +36,7 @@ import {
   ConciliationImportDto,
   ConciliationLiquidateDto,
   ConciliationMatchDto,
+  ConciliationTransferDto,
 } from './dto/conciliation.dto';
 
 const UUID = new ParseUUIDPipe({ version: '4' });
@@ -189,6 +190,24 @@ export class ConciliationController {
     @Body() dto: ConciliationLiquidateDto,
   ) {
     return this.conciliation.liquidate(
+      req.user.companyId,
+      id,
+      dto,
+      await this.actor(req),
+    );
+  }
+
+  @Post('line/:id/transfer')
+  @HasPermission('edit', 'financial:cash_control')
+  @ApiOperation({
+    summary: 'A linha é transferência entre as contas da empresa',
+  })
+  async transfer(
+    @Req() req,
+    @Param('id', UUID) id: string,
+    @Body() dto: ConciliationTransferDto,
+  ) {
+    return this.conciliation.transfer(
       req.user.companyId,
       id,
       dto,

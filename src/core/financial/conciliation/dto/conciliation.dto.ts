@@ -88,3 +88,12 @@ export class ConciliationLiquidateDto {
   @Min(1)
   gross: number;
 }
+
+/** A linha que é dinheiro entre as contas da empresa (11/12/2026). */
+export class ConciliationTransferDto {
+  @ApiProperty({
+    description: 'A outra conta: de onde o dinheiro veio ou para onde foi',
+  })
+  @IsUUID()
+  accountId: string;
+}

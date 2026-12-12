@@ -22,6 +22,7 @@ import {
   ConciliationFilterDto,
   ConciliationLiquidateDto,
   ConciliationMatchDto,
+  ConciliationTransferDto,
 } from './dto/conciliation.dto';
 
 import { rankByName, usefulMemoKey } from './conciliation-name';
@@ -37,6 +38,9 @@ const LINE_NOT_FOUND = 'Linha do extrato não encontrada';
 
 /** Até 3 dias úteis o sistema reconhece; até 10 dias, só sugere. */
 const SUGGEST_DAYS = 10;
+// A outra ponta da transferência entre as contas: o PIX cai no mesmo dia;
+// a folga cobre o fim de semana e o feriado
+const PAIR_DAYS = 3;
 
 const addDays = (day: string, days: number) => {
   const date = new Date(`${day}T12:00:00Z`);
@@ -1007,6 +1011,87 @@ export class ConciliationService {
       },
     });
     return { ...(await this.lineView(id)), fee: dto.gross - line.amount };
+  }
+
+  /**
+   * A linha que é dinheiro entre as contas da empresa (PIX de um banco para
+   * outro, 11/12/2026): vira a transferência do controle de caixa, sem
+   * receita nem despesa. A outra conta escolhida é a origem do que entrou ou
+   * o destino do que saiu. Se o extrato da outra conta já tem a linha do
+   * mesmo valor, ela casa com a outra ponta.
+   */
+  async transfer(
+    companyId: string,
+    id: string,
+    dto: ConciliationTransferDto,
+    actor: CashActor,
+  ) {
+    const line = await this.line(companyId, id);
+    if (line.status !== 'UNMATCHED') bad('Esta linha já está conciliada');
+    const other = await this.account(companyId, dto.accountId);
+    if (other.id === line.bankAccountId) {
+      bad('Escolha a outra conta da transferência');
+    }
+    if (other.kind === 'CARD') {
+      bad('O depósito da operadora de cartão é pela liquidação do cartão');
+    }
+    const incoming = line.amount > 0;
+    const day = lineDay(line.date);
+    const transfer = await this.cashDay.transfer(
+      companyId,
+      {
+        fromId: incoming ? other.id : line.bankAccountId,
+        toId: incoming ? line.bankAccountId : other.id,
+        amount: Math.abs(line.amount),
+        date: day,
+      },
+      actor,
+    );
+    const now = new Date();
+    // A outra ponta no extrato da outra conta, se já foi importado
+    const pair = await this.prisma.bankStatementLine.findMany({
+      where: {
+        companyId,
+        bankAccountId: other.id,
+        status: 'UNMATCHED',
+        amount: -line.amount,
+        date: {
+          gte: new Date(`${lineDay(addDays(day, -PAIR_DAYS))}T00:00:00Z`),
+          lte: new Date(`${lineDay(addDays(day, PAIR_DAYS))}T00:00:00Z`),
+        },
+      },
+      select: { id: true, date: true },
+    });
+    const closest = pair.sort(
+      (a, b) =>
+        Math.abs(a.date.getTime() - line.date.getTime()) -
+        Math.abs(b.date.getTime() - line.date.getTime()),
+    )[0];
+    await this.prisma.$transaction([
+      this.prisma.bankStatementLine.update({
+        where: { id: line.id },
+        data: {
+          status: 'MATCHED',
+          transactionId: incoming ? transfer.in.id : transfer.out.id,
+          matchedAt: now,
+          matchedByName: actor.name,
+        },
+      }),
+      ...(closest
+        ? [
+            this.prisma.bankStatementLine.update({
+              where: { id: closest.id },
+              data: {
+                status: 'MATCHED',
+                transactionId: incoming ? transfer.out.id : transfer.in.id,
+                matchedAt: now,
+                matchedByName: actor.name,
+              },
+            }),
+          ]
+        : []),
+    ]);
+    return { ...(await this.lineView(id)), pairLineId: closest?.id ?? null };
   }
 
   private async lineView(id: string) {
