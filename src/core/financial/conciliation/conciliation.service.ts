@@ -14,6 +14,7 @@ import {
   toReais,
 } from '../cash-control/cash-ledger';
 import { CashDayService } from '../cash-control/cash-day.service';
+import { attachPaidTitle } from '../cash-control/paid-title';
 import { ModuleRef } from '@nestjs/core';
 import { releaseHeldSales } from 'src/core/sale/quotation/payment-hold';
 import { OfxError, businessDaysBetween, parseOfx } from './ofx';
@@ -931,6 +932,39 @@ export class ConciliationService {
    * esquecido) vira lançamento com valor, data e conta preenchidos; o
    * usuário completa o plano de contas (CX-6.6, CX-5).
    */
+  /**
+   * A forma da baixa: a pedida, se o banco do extrato a aceita; senão a
+   * padrão do banco. Só a que baixa na hora: o extrato é dinheiro que já
+   * passou pela conta
+   */
+  private async cashConfig(
+    bankAccountId: string,
+    kind: 'payable' | 'receivable',
+    preferId?: string | null,
+  ) {
+    const configs = await this.prisma.bankAccountCashControl.findMany({
+      where: { bankAccountId },
+      select: {
+        paymentConditionId: true,
+        isDefault: true,
+        acceptPayments: true,
+        paymentType: true,
+        acceptIncomes: true,
+        incomeType: true,
+      },
+    });
+    const usable = configs.filter((config) =>
+      kind === 'payable'
+        ? config.acceptPayments && config.paymentType !== 'PROVISION'
+        : config.acceptIncomes && config.incomeType !== 'PROVISION',
+    );
+    return (
+      usable.find((item) => item.paymentConditionId === preferId) ??
+      usable.find((item) => item.isDefault) ??
+      usable[0]
+    );
+  }
+
   async create(
     companyId: string,
     id: string,
@@ -946,16 +980,21 @@ export class ConciliationService {
     if (!category) bad('Informe o plano de contas do lançamento');
     const day = lineDay(line.date);
     const date = new Date(`${day}T12:00:00Z`);
+    const type: 'INCOME' | 'OUTCOME' = line.amount > 0 ? 'INCOME' : 'OUTCOME';
+    const config = await this.cashConfig(
+      line.bankAccountId,
+      type === 'INCOME' ? 'receivable' : 'payable',
+    );
+    const description =
+      dto.description?.trim() || line.memo || 'Lançamento do extrato';
     await this.prisma.$transaction(async (tx) => {
       const target = await baixaTarget(tx, line.bankAccountId, date);
-      const type: TransactionType = line.amount > 0 ? 'INCOME' : 'OUTCOME';
       const amount = toReais(Math.abs(line.amount));
       const created = await tx.transaction.create({
         data: {
           type,
           amount,
-          description:
-            dto.description?.trim() || line.memo || 'Lançamento do extrato',
+          description,
           transactionDate: date,
           operationDate: date,
           bankAccountId: line.bankAccountId,
@@ -963,6 +1002,7 @@ export class ConciliationService {
           retroactive: target.retroactive,
           natureId: category.natureId,
           subCategoryId: category.id,
+          paymentConditionId: config?.paymentConditionId ?? null,
           responsibleId: actor.id,
           responsibleName: actor.name,
         },
@@ -976,11 +1016,29 @@ export class ConciliationService {
               : { totalOutcomes: { increment: amount } },
         });
       }
+      // O lançamento vira conta paga: aparece no fluxo como as outras
+      const title = await attachPaidTitle(tx, {
+        companyId,
+        transactionId: created.id,
+        type,
+        amount,
+        date,
+        bankAccountId: line.bankAccountId,
+        natureId: category.natureId!,
+        subCategoryId: category.id,
+        description,
+        paymentConditionId: config?.paymentConditionId ?? null,
+        actor,
+        origin: 'Lançada pela conciliação bancária',
+      });
       await tx.bankStatementLine.update({
         where: { id: line.id },
         data: {
           status: 'CREATED',
           transactionId: created.id,
+          ...(title.kind === 'payable'
+            ? { payableInstallmentId: title.installmentId }
+            : { receivableInstallmentId: title.installmentId }),
           matchedAt: new Date(),
           matchedByName: actor.name,
         },
@@ -1288,28 +1346,11 @@ export class ConciliationService {
     // A forma da baixa: a da conta, se o banco do extrato a aceita; senão a
     // padrão do banco. Só a que baixa na hora: o extrato é dinheiro que já
     // passou pela conta
-    const configs = await this.prisma.bankAccountCashControl.findMany({
-      where: { bankAccountId: line.bankAccountId },
-      select: {
-        paymentConditionId: true,
-        isDefault: true,
-        acceptPayments: true,
-        paymentType: true,
-        acceptIncomes: true,
-        incomeType: true,
-      },
-    });
-    const usable = configs.filter((config) =>
-      dto.kind === 'payable'
-        ? config.acceptPayments && config.paymentType !== 'PROVISION'
-        : config.acceptIncomes && config.incomeType !== 'PROVISION',
+    const config = await this.cashConfig(
+      line.bankAccountId,
+      dto.kind,
+      installment.paymentConditionId,
     );
-    const config =
-      usable.find(
-        (item) => item.paymentConditionId === installment.paymentConditionId,
-      ) ??
-      usable.find((item) => item.isDefault) ??
-      usable[0];
     if (!config) {
       bad(
         `Esta conta não tem forma de pagamento que ${dto.kind === 'payable' ? 'pague' : 'receba'} na hora: configure em Bancos e contas`,

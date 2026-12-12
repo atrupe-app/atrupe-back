@@ -20,6 +20,7 @@ import {
   toCents,
   toReais,
 } from './cash-ledger';
+import { attachPaidTitle } from './paid-title';
 import {
   CashAdjustmentDto,
   CashDayCloseDto,
@@ -666,6 +667,20 @@ export class CashDayService {
           dto.amount > 0
             ? { totalIncomes: { increment: amount } }
             : { totalOutcomes: { increment: amount } },
+      });
+      // O ajuste vira conta paga: aparece no fluxo como as outras
+      await attachPaidTitle(tx, {
+        companyId,
+        transactionId: row.id,
+        type: dto.amount > 0 ? 'INCOME' : 'OUTCOME',
+        amount,
+        date: day.openingDate,
+        bankAccountId: day.bankAccountId,
+        natureId: dto.natureId!,
+        subCategoryId: dto.categoryId!,
+        description: `${dto.amount > 0 ? 'Ajuste de entrada' : 'Ajuste de saída'} · ${reason}`,
+        actor,
+        origin: 'Lançada pelo ajuste do controle de caixa',
       });
       return row;
     });
