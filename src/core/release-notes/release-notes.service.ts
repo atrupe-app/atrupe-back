@@ -232,16 +232,13 @@ export class ReleaseNotesService {
    * publicada, visível pelo plano, com o contrato anexado (texto inteiro)
    * quando houver. Só o administrador recebe; os demais usuários seguem
    * usando. Não há o corte pela criação do usuário: o aceite é da empresa.
-   * Há o da empresa que já nasceu no beta (a conta nova entra nele no
-   * cadastro, 09/12/2026): a novidade anterior a ela fala do que mudou para
-   * quem já usava. Ela recebe, no lugar, o contrato inteiro para assinar
-   * (pendingContract).
+   * Há o da criação da empresa (appliesSince).
    */
   async pending(reader: ReleaseReader, isAdmin: boolean) {
     if (!isAdmin || !reader.companyId || reader.isSystemAdmin) return null;
-    const [where, bornInBeta] = await Promise.all([
+    const [where, since] = await Promise.all([
       this.visibleWhere(reader),
-      this.bornInBetaSince(reader.companyId),
+      this.appliesSince(reader.companyId),
     ]);
     const note = await this.prisma.releaseNote.findFirst({
       where: {
@@ -249,7 +246,7 @@ export class ReleaseNotesService {
           where,
           { requiresAcceptance: true },
           { acceptances: { none: { companyId: reader.companyId } } },
-          ...(bornInBeta ? [{ publishedAt: { gte: bornInBeta } }] : []),
+          ...(since ? [{ publishedAt: { gte: since } }] : []),
         ],
       },
       orderBy: { publishedAt: 'desc' },
@@ -260,11 +257,10 @@ export class ReleaseNotesService {
         },
       },
     });
-    if (!note) return this.pendingContract(reader.companyId);
+    if (!note) return null;
     const { contract, ...rest } = note;
     return {
       ...rest,
-      fullContract: false,
       contract: contract
         ? {
             id: contract.id,
@@ -277,69 +273,32 @@ export class ReleaseNotesService {
   }
 
   /**
-   * No beta, a empresa sem novidade a aceitar e que não assinou o contrato em
-   * vigor assina o contrato inteiro ao entrar (11/12/2026): é a conta nova,
-   * que aceitou no cadastro só os Termos do teste. Quem aceitou a atualização
-   * ou contratou já assinou esta versão e não é chamado.
+   * Desde quando as novidades com aceite valem para a empresa: desde a
+   * criação dela, no beta ou fora dele. A novidade anterior fala do que mudou
+   * para quem já usava o sistema. A conta nova já nasce atualizada: ela aceita
+   * os Termos do teste no cadastro e, ao contratar, a versão do contrato em
+   * vigor. Por isso não recebe a caixa da atualização nem nenhum contrato para
+   * assinar (12/12/2026; a caixa do contrato inteiro de 11/12 saiu).
+   *
+   * Fica fora do corte a empresa trazida do sistema anterior (migração
+   * concluída). Ela é cliente antiga mesmo quando foi criada agora, e por
+   * isso recebe a caixa e aceita a atualização.
    */
-  private async pendingContract(companyId: string) {
-    if (!this.betaChannel?.isBetaApi()) return null;
-    const contract = await this.prisma.contract.findFirst({
-      orderBy: { version: 'desc' },
-      select: {
-        id: true,
-        name: true,
-        version: true,
-        contentUrl: true,
-        createdAt: true,
-      },
-    });
-    if (!contract?.contentUrl) return null;
-    const signed = await this.prisma.contractAcceptance.findFirst({
-      where: { companyId, contractId: contract.id },
-      select: { id: true },
-    });
-    if (signed) return null;
-    return {
-      id: contract.id,
-      title: 'O contrato da sua empresa com a Atrupe.',
-      summary:
-        'Para usar o Atrupe, leia e assine o contrato. Quem assina é o administrador, em nome da empresa, e vale para todos os usuários dela.',
-      version: null,
-      items: [] as Prisma.JsonValue,
-      plans: [] as PlanType[],
-      highlight: false,
-      publishedAt: null,
-      requiresAcceptance: true,
-      contractId: contract.id,
-      contractSummary: null,
-      movesToNewVersion: false,
-      fullContract: true,
-      contract: {
-        id: contract.id,
-        name: contract.name,
-        version: contract.version,
-        html: contract.contentUrl,
-      },
-    };
-  }
-
-  /**
-   * A criação da empresa, quando ela está no beta: a novidade publicada antes
-   * disso não vale para ela. Fora do beta não há corte. A empresa criada
-   * depois e que ficou fora dele ainda recebe a caixa e entra no beta pelo
-   * aceite: a migrada do legado, a liberada da análise do cadastro e a que
-   * não entrou no beta no cadastro por uma falha.
-   */
-  private async bornInBetaSince(companyId: string): Promise<Date | null> {
-    if (!this.betaChannel) return null;
-    const { enabled } = await this.betaChannel.status(companyId);
-    if (!enabled) return null;
+  private async appliesSince(companyId: string): Promise<Date | null> {
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
-      select: { createdAt: true },
+      select: {
+        createdAt: true,
+        migrationRuns: {
+          where: { dryRun: false, status: 'COMPLETED' },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
-    return company?.createdAt ?? null;
+    if (!company?.createdAt) return null;
+    if (company.migrationRuns?.length) return null;
+    return company.createdAt;
   }
 
   /**
@@ -429,8 +388,7 @@ export class ReleaseNotesService {
 
   /**
    * Grava o aceite numa transação: o registro jurídico do contrato, o
-   * UserContract, o aceite da novidade e a leitura (no contrato assinado na
-   * entrada do beta, só os dois primeiros). Devolve null quando a
+   * UserContract, o aceite da novidade e a leitura. Devolve null quando a
    * empresa já tinha aceitado (a chave única de release_note_acceptances).
    */
   private async recordAcceptance(
@@ -461,7 +419,7 @@ export class ReleaseNotesService {
                 .digest('hex'),
               companyId: company.id,
               subscriptionId: null,
-              context: pending.fullContract ? 'BETA_ENTRY' : 'VERSION_UPDATE',
+              context: 'VERSION_UPDATE',
               acceptedByUserId: userId,
               acceptedByName: who.name,
               acceptedByEmail: who.email,
@@ -492,11 +450,6 @@ export class ReleaseNotesService {
             },
             update: {},
           });
-        }
-        // O contrato assinado na entrada do beta não vem de uma novidade: não
-        // há aceite de novidade nem leitura a marcar
-        if (pending.fullContract) {
-          return { id, acceptedAt: now, contractAcceptanceId };
         }
         await tx.releaseNoteAcceptance.create({
           data: {

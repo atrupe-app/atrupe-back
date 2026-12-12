@@ -11,7 +11,9 @@ export type AcceptanceContext =
   | 'OWNERSHIP_TRANSFER'
   // A versão nova aceita pela caixa de aviso das novidades (04/12/2026)
   | 'VERSION_UPDATE'
-  // O contrato inteiro assinado pela conta nova ao entrar no beta (11/12/2026)
+  // O contrato inteiro assinado pela conta nova ao entrar no beta, só entre
+  // 11 e 12/12/2026. A caixa saiu e nada grava este contexto, mas os aceites
+  // daqueles dias continuam valendo e o histórico do contrato os mostra
   | 'BETA_ENTRY';
 
 export interface CurrentTerms {
