@@ -28,6 +28,7 @@ describe('ReleaseNotesService', () => {
         delete: jest.fn(),
       },
       releaseNoteRead: { upsert: jest.fn((args) => args) },
+      company: { findUnique: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn(async (ops) => ops),
     };
     planControl = {
@@ -213,37 +214,68 @@ describe('ReleaseNotesService', () => {
       });
     });
 
-    // A conta nova entra no beta no cadastro (09/12/2026): a novidade de
-    // antes dela fala do que mudou para quem já usava
+    // A conta nova já nasce atualizada (12/12/2026): a novidade de antes
+    // dela fala do que mudou para quem já usava, no beta ou fora dele
     describe('a empresa que nasceu depois da novidade', () => {
       const createdAt = new Date('2026-12-09T12:00:00Z');
-      let betaChannel: any;
 
       beforeEach(() => {
         prisma.releaseNote.findFirst.mockResolvedValue(null);
         prisma.company = {
-          findUnique: jest.fn().mockResolvedValue({ createdAt }),
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ createdAt, migrationRuns: [] }),
         };
-        betaChannel = { status: jest.fn() };
-        service = new ReleaseNotesService(prisma, planControl, betaChannel);
       });
 
-      it('no beta, só recebe a novidade publicada depois de ela existir', async () => {
-        betaChannel.status.mockResolvedValue({ enabled: true });
+      it('só recebe a novidade publicada depois de ela existir', async () => {
         await service.pending(reader, true);
         const where = prisma.releaseNote.findFirst.mock.calls[0][0].where;
         expect(where.AND).toContainEqual({ publishedAt: { gte: createdAt } });
-        expect(betaChannel.status).toHaveBeenCalledWith('c-1');
       });
 
-      it('fora do beta não há corte: ela ainda entra no beta pelo aceite', async () => {
-        betaChannel.status.mockResolvedValue({ enabled: false });
+      it('o corte vale também fora do beta: ele não depende do canal', async () => {
+        const betaChannel = {
+          status: jest.fn().mockResolvedValue({ enabled: false }),
+        };
+        service = new ReleaseNotesService(
+          prisma,
+          planControl,
+          betaChannel as any,
+        );
+        await service.pending(reader, true);
+        const where = prisma.releaseNote.findFirst.mock.calls[0][0].where;
+        expect(where.AND).toContainEqual({ publishedAt: { gte: createdAt } });
+        expect(betaChannel.status).not.toHaveBeenCalled();
+      });
+
+      it('a trazida do sistema anterior recebe a novidade de antes dela', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          createdAt,
+          migrationRuns: [{ id: 'm-1' }],
+        });
         await service.pending(reader, true);
         const where = prisma.releaseNote.findFirst.mock.calls[0][0].where;
         expect(where.AND).not.toContainEqual({
           publishedAt: { gte: expect.any(Date) },
         });
-        expect(prisma.company.findUnique).not.toHaveBeenCalled();
+        expect(prisma.company.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({
+            select: expect.objectContaining({
+              migrationRuns: expect.objectContaining({
+                where: { dryRun: false, status: 'COMPLETED' },
+              }),
+            }),
+          }),
+        );
+      });
+
+      it('sem novidade a aceitar não há caixa nem contrato para assinar', async () => {
+        prisma.contract = { findFirst: jest.fn() };
+        prisma.contractAcceptance = { findFirst: jest.fn() };
+        expect(await service.pending(reader, true)).toBeNull();
+        expect(prisma.contract.findFirst).not.toHaveBeenCalled();
+        expect(prisma.contractAcceptance.findFirst).not.toHaveBeenCalled();
       });
     });
 

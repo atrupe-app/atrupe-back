@@ -232,15 +232,13 @@ export class ReleaseNotesService {
    * publicada, visível pelo plano, com o contrato anexado (texto inteiro)
    * quando houver. Só o administrador recebe; os demais usuários seguem
    * usando. Não há o corte pela criação do usuário: o aceite é da empresa.
-   * Há o da empresa que já nasceu no beta (a conta nova entra nele no
-   * cadastro, 09/12/2026): a novidade anterior a ela fala do que mudou para
-   * quem já usava, e ela não tem o que aceitar.
+   * Há o da criação da empresa (appliesSince).
    */
   async pending(reader: ReleaseReader, isAdmin: boolean) {
     if (!isAdmin || !reader.companyId || reader.isSystemAdmin) return null;
-    const [where, bornInBeta] = await Promise.all([
+    const [where, since] = await Promise.all([
       this.visibleWhere(reader),
-      this.bornInBetaSince(reader.companyId),
+      this.appliesSince(reader.companyId),
     ]);
     const note = await this.prisma.releaseNote.findFirst({
       where: {
@@ -248,7 +246,7 @@ export class ReleaseNotesService {
           where,
           { requiresAcceptance: true },
           { acceptances: { none: { companyId: reader.companyId } } },
-          ...(bornInBeta ? [{ publishedAt: { gte: bornInBeta } }] : []),
+          ...(since ? [{ publishedAt: { gte: since } }] : []),
         ],
       },
       orderBy: { publishedAt: 'desc' },
@@ -275,21 +273,32 @@ export class ReleaseNotesService {
   }
 
   /**
-   * A criação da empresa, quando ela está no beta: a novidade publicada antes
-   * disso não vale para ela. Fora do beta não há corte. A empresa criada
-   * depois e que ficou fora dele ainda recebe a caixa e entra no beta pelo
-   * aceite: a migrada do legado, a liberada da análise do cadastro e a que
-   * não entrou no beta no cadastro por uma falha.
+   * Desde quando as novidades com aceite valem para a empresa: desde a
+   * criação dela, no beta ou fora dele. A novidade anterior fala do que mudou
+   * para quem já usava o sistema. A conta nova já nasce atualizada: ela aceita
+   * os Termos do teste no cadastro e, ao contratar, a versão do contrato em
+   * vigor. Por isso não recebe a caixa da atualização nem nenhum contrato para
+   * assinar (12/12/2026; a caixa do contrato inteiro de 11/12 saiu).
+   *
+   * Fica fora do corte a empresa trazida do sistema anterior (migração
+   * concluída). Ela é cliente antiga mesmo quando foi criada agora, e por
+   * isso recebe a caixa e aceita a atualização.
    */
-  private async bornInBetaSince(companyId: string): Promise<Date | null> {
-    if (!this.betaChannel) return null;
-    const { enabled } = await this.betaChannel.status(companyId);
-    if (!enabled) return null;
+  private async appliesSince(companyId: string): Promise<Date | null> {
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
-      select: { createdAt: true },
+      select: {
+        createdAt: true,
+        migrationRuns: {
+          where: { dryRun: false, status: 'COMPLETED' },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
-    return company?.createdAt ?? null;
+    if (!company?.createdAt) return null;
+    if (company.migrationRuns?.length) return null;
+    return company.createdAt;
   }
 
   /**
