@@ -400,26 +400,38 @@ describe('AccountReviewService', () => {
 });
 
 describe('SignupProtectionService', () => {
-  it('recusa o e-mail pessoal e libera o que o suporte autorizou', async () => {
-    const { protection } = setup({ allowedEmails: ['dono@gmail.com'] });
+  it('o e-mail pessoal abre o teste; o temporário, não (12/12/2026)', async () => {
+    const { protection } = setup();
 
     await expect(
-      protection.assertEmailAllowed('outro@gmail.com'),
-    ).rejects.toMatchObject({
-      response: expect.objectContaining({ code: 'EMAIL_NOT_CORPORATE' }),
-    });
-    await expect(
-      protection.assertEmailAllowed('Dono@Gmail.com'),
+      protection.assertEmailAllowed('dono@gmail.com'),
     ).resolves.toBeUndefined();
     await expect(
       protection.assertEmailAllowed('joao@graficabonita.com.br'),
     ).resolves.toBeUndefined();
+    await expect(
+      protection.assertEmailAllowed('x@mailinator.com'),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'EMAIL_DISPOSABLE' }),
+    });
+    await expect(
+      protection.assertEmailAllowed('sem-arroba'),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'EMAIL_INVALID' }),
+    });
   });
 
-  it('com a regra desligada aceita qualquer e-mail', async () => {
+  it('o temporário liberado pelo suporte passa', async () => {
+    const { protection } = setup({ allowedEmails: ['x@mailinator.com'] });
+    await expect(
+      protection.assertEmailAllowed('X@Mailinator.com'),
+    ).resolves.toBeUndefined();
+  });
+
+  it('com a regra desligada o temporário também passa', async () => {
     const { protection } = setup({ corporateEmailRequired: false });
     await expect(
-      protection.assertEmailAllowed('x@gmail.com'),
+      protection.assertEmailAllowed('x@mailinator.com'),
     ).resolves.toBeUndefined();
   });
 

@@ -9,7 +9,11 @@ export type SuspicionRule =
   | 'tour';
 
 export interface SignupProtectionSettings {
-  /** O teste gratuito pede o e-mail da empresa (sem Gmail, Hotmail...). */
+  /**
+   * Barra os e-mails temporários no cadastro. O nome é o antigo: até
+   * 12/12/2026 barrava também o e-mail pessoal (Gmail, Hotmail...), que agora
+   * passa sempre.
+   */
   corporateEmailRequired: boolean;
   /** Bloqueia a conta de teste no primeiro sinal de suspeita. */
   blockOnSuspicion: boolean;

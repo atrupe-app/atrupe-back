@@ -76,12 +76,13 @@ export class SignupProtectionService {
   }
 
   /**
-   * O teste gratuito pede o e-mail da empresa: recusa os provedores
-   * gratuitos e as caixas temporárias, salvo o endereço liberado pelo suporte.
+   * O e-mail do cadastro: o pessoal (Gmail, Hotmail, Outlook...) abre o teste
+   * normalmente; a caixa temporária, não, enquanto a regra estiver ligada
+   * (decisão de 12/12/2026: muita empresa pequena só tem o e-mail pessoal). O
+   * endereço liberado pelo suporte e os domínios isentos sempre passam.
    */
   async assertEmailAllowed(email: string): Promise<void> {
     const settings = await this.settings();
-    if (!settings.corporateEmailRequired) return;
     if (this.isAllowedEmail(email, settings)) return;
     if (this.isExempt(email, settings)) return;
 
@@ -92,13 +93,13 @@ export class SignupProtectionService {
         message: 'Informe um e-mail válido.',
       });
     }
-    if (kind === 'FREE' || kind === 'DISPOSABLE') {
+    // A chave do Super Admin (corporateEmailRequired, o nome antigo) passa a
+    // barrar só os e-mails temporários
+    if (kind === 'DISPOSABLE' && settings.corporateEmailRequired) {
       throw new BadRequestException({
-        code: 'EMAIL_NOT_CORPORATE',
+        code: 'EMAIL_DISPOSABLE',
         message:
-          kind === 'FREE'
-            ? 'Use o e-mail da sua empresa, como nome@suaempresa.com.br. E-mails pessoais (Gmail, Hotmail, Outlook e parecidos) não abrem o teste gratuito. Se a sua empresa não tem e-mail próprio, fale com o suporte.'
-            : 'E-mails temporários não abrem o teste gratuito. Use o e-mail da sua empresa.',
+          'E-mails temporários não abrem o teste gratuito. Use um e-mail que você acesse sempre.',
       });
     }
   }
