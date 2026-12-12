@@ -47,6 +47,7 @@ const startSubscription = (overrides: Record<string, any> = {}) => ({
   additionalUsers: 0,
   nextDueDate: new Date('2099-02-15T00:00:00.000Z'),
   customer: {
+    asaasCustomerId: 'cus_1',
     document: '11222333000181',
     name: 'STUDIO NORTE ARQUITETURA LTDA',
     email: 'financeiro@studio.com',
@@ -78,7 +79,7 @@ describe('ComplementsService', () => {
     $executeRaw: jest.fn(),
     subscription: { findFirst: jest.fn(), update: jest.fn() },
     subscriptionFeature: { upsert: jest.fn(), delete: jest.fn() },
-    payment: { updateMany: jest.fn() },
+    payment: { updateMany: jest.fn(), create: jest.fn() },
     subscriptionHistory: { create: jest.fn() },
     contractAcceptance: { findFirst: jest.fn() },
   };
@@ -106,6 +107,9 @@ describe('ComplementsService', () => {
     getAsaasSubscriptionPayments: jest.fn(),
     updateAsaasSubscription: jest.fn(),
     updateAsaasPayment: jest.fn(),
+    getChargesOf: jest.fn(),
+    createCharge: jest.fn(),
+    deleteAsaasPayment: jest.fn(),
   };
   const quoteService = { getBillingContext: jest.fn() };
   const acceptance = { currentTerms: jest.fn(), record: jest.fn() };
@@ -170,6 +174,12 @@ describe('ComplementsService', () => {
     ]);
     gateway.updateAsaasSubscription.mockResolvedValue({});
     gateway.updateAsaasPayment.mockResolvedValue({});
+    gateway.getChargesOf.mockResolvedValue([]);
+    gateway.createCharge.mockResolvedValue({
+      id: 'pay_dif',
+      dueDate: '2099-01-01',
+      invoiceUrl: 'https://asaas/i/dif',
+    });
     acceptance.currentTerms.mockResolvedValue(TERMS);
     acceptance.record.mockResolvedValue({ id: 'acc-1' });
     session.build.mockResolvedValue({ plan: { name: 'START', active: true } });
@@ -297,12 +307,15 @@ describe('ComplementsService', () => {
       expect(gateway.updateAsaasSubscription).not.toHaveBeenCalled();
     });
 
-    it('orça: nada agora, e a mensalidade passa de 147 para 217', async () => {
+    // A renovação de 2099 está a um ciclo inteiro: a diferença proporcional é
+    // o ciclo todo do complemento.
+    it('orça: a diferença pelos dias até a renovação agora, e a mensalidade passa de 147 para 217', async () => {
       const quote = await service.quote('company-1', {
         modules: ['nota_fiscal'],
       });
       expect(quote).toMatchObject({
-        chargedNowCents: 0,
+        chargedNowCents: 7000,
+        cycle: 'MONTHLY',
         currentRecurringCents: 14700,
         recurringCents: 21700,
         nextChargeDate: PROXIMA_RENOVACAO.toISOString(),
@@ -351,10 +364,132 @@ describe('ComplementsService', () => {
         subscriptionId: 'sub-1',
         contractor: { document: '11222333000181' },
       });
-      expect(result).toMatchObject({
-        chargedNowCents: 0,
-        recurringCents: 21700,
+      // A diferença é cobrada agora, avulsa, ligada à assinatura
+      expect(gateway.createCharge).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customer: 'cus_1',
+          billingType: 'UNDEFINED',
+          value: 70,
+          externalReference: 'proporcional:sub-1',
+        }),
+      );
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          subscriptionId: 'sub-1',
+          asaasPaymentId: 'pay_dif',
+          value: 70,
+          kind: 'PRORATION',
+        }),
       });
+      expect(result).toMatchObject({
+        chargedNowCents: 7000,
+        recurringCents: 21700,
+        paymentUrl: 'https://asaas/i/dif',
+      });
+    });
+
+    it('no anual: a anuidade sobe 11 mensalidades do módulo e a diferença é proporcional ao resto do ano', async () => {
+      withSubscription(
+        startSubscription({
+          cycle: 'YEARLY',
+          value: 1617,
+          recurringValueCents: 161700,
+        }),
+      );
+      withGatewayPayments([]);
+      const result = await service.apply(
+        ADMIN,
+        { modules: ['nota_fiscal'], termsAcceptance: ACCEPT },
+        META,
+      );
+      expect(gateway.updateAsaasSubscription).toHaveBeenCalledWith('sub_1', {
+        value: 2387,
+        updatePendingPayments: false,
+      });
+      expect(tx.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            additionalUsers: 0,
+            value: 2387,
+            recurringValueCents: 238700,
+          },
+        }),
+      );
+      expect(result).toMatchObject({ cycle: 'YEARLY', chargedNowCents: 77000 });
+    });
+
+    it('no anual parcelado: não há assinatura no Asaas; o valor novo fica para a renovação e a diferença é cobrada agora', async () => {
+      withSubscription(
+        startSubscription({
+          cycle: 'YEARLY',
+          billingMode: 'ASAAS_INSTALLMENT',
+          asaasSubscriptionId: 'inst_sub-1',
+          asaasInstallmentId: 'ins_1',
+          value: 1617,
+          recurringValueCents: 161700,
+        }),
+      );
+      const result = await service.apply(
+        ADMIN,
+        { additionalUsers: 1, termsAcceptance: ACCEPT },
+        META,
+      );
+      expect(gateway.getAsaasSubscription).not.toHaveBeenCalled();
+      expect(gateway.updateAsaasSubscription).not.toHaveBeenCalled();
+      expect(tx.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            additionalUsers: 1,
+            value: 1782,
+            recurringValueCents: 178200,
+          },
+        }),
+      );
+      expect(result).toMatchObject({ chargedNowCents: 16500 });
+    });
+
+    it('no anual parcelado com parcela vencida: pede regularização', async () => {
+      withSubscription(
+        startSubscription({
+          cycle: 'YEARLY',
+          billingMode: 'ASAAS_INSTALLMENT',
+          asaasSubscriptionId: 'inst_sub-1',
+          asaasInstallmentId: 'ins_1',
+          value: 1617,
+        }),
+      );
+      gateway.getChargesOf.mockResolvedValue([
+        { id: 'pay_p3', status: 'OVERDUE', dueDate: '2000-01-10' },
+      ]);
+      await expect(
+        service.apply(
+          ADMIN,
+          { additionalUsers: 1, termsAcceptance: ACCEPT },
+          META,
+        ),
+      ).rejects.toMatchObject({
+        response: { code: 'REGULARIZATION_REQUIRED' },
+      });
+      expect(gateway.createCharge).not.toHaveBeenCalled();
+    });
+
+    it('a diferença abaixo do mínimo do Asaas não é cobrada', async () => {
+      // Renovação amanhã: 1 dia de R$ 70 por mês não chega a R$ 5
+      const amanha = new Date(Date.now() + 86_400_000);
+      withSubscription(startSubscription(), {
+        current: {
+          id: 'sub-1',
+          payments: [{ status: 'PENDING', dueDate: amanha }],
+        },
+      });
+      const result = await service.apply(
+        ADMIN,
+        { modules: ['nota_fiscal'], termsAcceptance: ACCEPT },
+        META,
+      );
+      expect(gateway.createCharge).not.toHaveBeenCalled();
+      expect(tx.payment.create).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ chargedNowCents: 0, paymentUrl: null });
     });
 
     it('usuários adicionais entram pela quantidade nova', async () => {
@@ -427,8 +562,11 @@ describe('ComplementsService', () => {
         'USERS_REDUCTION_NOT_AVAILABLE',
       ],
       [
-        'plano anual',
-        () => withSubscription(startSubscription({ cycle: 'YEARLY' })),
+        'assinatura sem cobrança no gateway',
+        () =>
+          withSubscription(
+            startSubscription({ asaasSubscriptionId: 'manual_1' }),
+          ),
         { modules: ['nota_fiscal'] },
         'COMPLEMENTS_NOT_AVAILABLE',
       ],
@@ -681,7 +819,19 @@ describe('ComplementsService', () => {
         'sub_1',
         { value: 147, updatePendingPayments: false },
       );
+      // A cobrança da diferença também sai
+      expect(gateway.deleteAsaasPayment).toHaveBeenCalledWith('pay_dif');
       expect(acceptance.record).not.toHaveBeenCalled();
+    });
+
+    it('Asaas recusa a cobrança da diferença: o valor da assinatura volta', async () => {
+      gateway.createCharge.mockRejectedValue(new Error('fora'));
+      await expect(include()).rejects.toThrow(BadGatewayException);
+      expect(gateway.updateAsaasSubscription).toHaveBeenLastCalledWith(
+        'sub_1',
+        { value: 147, updatePendingPayments: false },
+      );
+      expect(tx.subscriptionFeature.upsert).not.toHaveBeenCalled();
     });
   });
 
@@ -882,19 +1032,23 @@ describe('ComplementsService', () => {
       expect(gateway.updateAsaasSubscription).not.toHaveBeenCalled();
     });
 
-    it('plano anual: ainda não disponível', async () => {
+    it('plano anual: a anuidade cai 11 mensalidades por usuário, sem devolução agora', async () => {
+      // 1617 + 4 × 15 × 11 = 2277 por ano
       withSubscription(
         startSubscription({
-          ...comQuatroUsuarios,
+          value: 2277,
+          recurringValueCents: 227700,
           additionalUsers: 4,
           cycle: 'YEARLY',
         }),
       );
-      await expect(
-        service.removeAdditionalUsers(ADMIN, 'sub-1', 0),
-      ).rejects.toMatchObject({
-        response: { code: 'COMPLEMENTS_NOT_AVAILABLE' },
+      withGatewayPayments([]);
+      await service.removeAdditionalUsers(ADMIN, 'sub-1', 0);
+      expect(gateway.updateAsaasSubscription).toHaveBeenCalledWith('sub_1', {
+        value: 1617,
+        updatePendingPayments: false,
       });
+      expect(gateway.createCharge).not.toHaveBeenCalled();
     });
   });
 });

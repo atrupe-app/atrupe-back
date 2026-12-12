@@ -1336,7 +1336,7 @@ export class SubscriptionBlockService {
           // renovação, que já está na assinatura.
           const nextPending = isInstallmentBilling(subscription)
             ? null
-            : asaasPayments.find(
+            : AsaasGatewayService.withoutProrated(asaasPayments).find(
                 (p) => p.status === 'PENDING' && p.dueDate >= todayStr,
               );
           if (nextPending) {

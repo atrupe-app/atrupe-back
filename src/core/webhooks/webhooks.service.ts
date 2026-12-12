@@ -9,6 +9,7 @@ import { SubscriptionBlockService } from '../subscriptions/subscription-block.se
 import { AsaasGatewayService } from '../subscriptions/asaas-gateway.service';
 import { CouponExpiryService } from '../subscriptions/coupon-expiry.service';
 import { isInstallmentBilling } from '../subscriptions/billing-mode';
+import { PRORATED_PAYMENT_KIND } from '../subscriptions/prorated-charge';
 
 @Injectable()
 export class WebhooksService {
@@ -426,10 +427,14 @@ export class WebhooksService {
         );
         // No anual parcelado, a parcela paga não diz quando vem a próxima
         // cobrança: ela é a renovação, que já está na assinatura.
-        const nextDueDate = isInstallmentBilling(subscription)
-          ? subscription.nextDueDate
-          : (this.addCycle(paidDueDate, subscription.cycle) ??
-            subscription.nextDueDate);
+        // A cobrança da diferença de uma inclusão também não: ela paga o
+        // resto do período em curso, e a renovação continua onde estava.
+        const nextDueDate =
+          isInstallmentBilling(subscription) ||
+          payment?.kind === PRORATED_PAYMENT_KIND
+            ? subscription.nextDueDate
+            : (this.addCycle(paidDueDate, subscription.cycle) ??
+              subscription.nextDueDate);
 
         // Desativar o trial e ativar a paga são um ato só: quando isso rodava
         // solto, uma falha no meio deixava a empresa sem nenhuma assinatura ativa.

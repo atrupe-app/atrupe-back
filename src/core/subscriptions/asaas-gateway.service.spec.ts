@@ -42,6 +42,65 @@ describe('AsaasGatewayService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('getChargesOf', () => {
+    it('com o id local, junta as cobranças da diferença, avulsas no Asaas', async () => {
+      mockApi.get.mockImplementation((route: string, { params }: any) => {
+        if (route === '/subscriptions/sub_1/payments') {
+          return Promise.resolve({
+            data: { data: [{ id: 'pay_1' }], hasMore: false },
+          });
+        }
+        expect(params.externalReference).toBe('proporcional:sub-local');
+        return Promise.resolve({
+          data: {
+            data: [
+              { id: 'pay_dif', externalReference: 'proporcional:sub-local' },
+              { id: 'pay_apagada', deleted: true },
+            ],
+          },
+        });
+      });
+
+      const charges = await service.getChargesOf({
+        id: 'sub-local',
+        asaasSubscriptionId: 'sub_1',
+      });
+
+      expect(charges.map((c) => c.id)).toEqual(['pay_1', 'pay_dif']);
+      expect(AsaasGatewayService.withoutProrated(charges)).toEqual([
+        { id: 'pay_1' },
+      ]);
+    });
+
+    it('sem o id local, só as da assinatura', async () => {
+      mockApi.get.mockResolvedValue({
+        data: { data: [{ id: 'pay_1' }], hasMore: false },
+      });
+      const charges = await service.getChargesOf({
+        asaasSubscriptionId: 'sub_1',
+      });
+      expect(charges).toEqual([{ id: 'pay_1' }]);
+      expect(mockApi.get).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('createCharge', () => {
+    it('cria a cobrança avulsa', async () => {
+      mockApi.post.mockResolvedValue({ data: { id: 'pay_dif' } });
+      const payload = {
+        customer: 'cus_1',
+        billingType: 'UNDEFINED',
+        value: 86.5,
+        dueDate: '2026-06-18',
+        externalReference: 'proporcional:sub-1',
+      };
+      await expect(service.createCharge(payload)).resolves.toEqual({
+        id: 'pay_dif',
+      });
+      expect(mockApi.post).toHaveBeenCalledWith('/payments', payload);
+    });
+  });
+
   describe('cancelAsaasSubscription', () => {
     it('should call DELETE on the correct route', async () => {
       mockApi.delete.mockResolvedValue({});

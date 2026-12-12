@@ -10,6 +10,7 @@ import {
   AsaasUpdatePaymentPayload,
   AsaasPaymentResponse,
 } from './interfaces/asaas.interfaces';
+import { isProratedCharge, proratedReferenceOf } from './prorated-reference';
 
 @Injectable()
 export class AsaasGatewayService {
@@ -233,6 +234,46 @@ export class AsaasGatewayService {
     }
   }
 
+  /**
+   * Cria uma cobrança avulsa: a diferença proporcional de uma inclusão
+   * (`prorated-charge.ts`). Com `billingType: 'UNDEFINED'`, o cliente escolhe
+   * na fatura como pagar.
+   */
+  async createCharge(data: {
+    customer: string;
+    billingType: string;
+    value: number;
+    dueDate: string;
+    description?: string;
+    externalReference?: string;
+  }): Promise<AsaasPaymentResponse> {
+    const route = '/payments';
+    try {
+      const api = await this.asaasApi();
+      const response = await api.post(route, data);
+      return response.data;
+    } catch (error) {
+      const errorDescription = error.response?.data?.errors
+        ?.map((err) => err.description)
+        .join(', ');
+      this.logger.error(
+        'Erro ao criar cobrança avulsa no Asaas:',
+        JSON.stringify({
+          message: error.message,
+          response: error.response?.data?.errors,
+          status: error.response?.status,
+          route,
+          data,
+        }),
+      );
+      throw new Error(
+        errorDescription ||
+          error.message ||
+          'Falha ao criar a cobrança no Asaas',
+      );
+    }
+  }
+
   /** As parcelas de um parcelamento, em ordem de vencimento. */
   async getInstallmentPayments(installmentId: string): Promise<any[]> {
     try {
@@ -259,14 +300,34 @@ export class AsaasGatewayService {
   /**
    * As cobranças de uma assinatura local, qualquer que seja o modo: as da
    * assinatura recorrente do Asaas, ou as parcelas do parcelamento em curso.
+   * Com o id local, também as cobranças da diferença de uma inclusão, que são
+   * avulsas no Asaas: elas vencem e bloqueiam como as demais. Elas vêm por
+   * último e não são renovação — quem procura o próximo vencimento as deixa
+   * de fora (`isProratedCharge`).
    */
   async getChargesOf(subscription: {
+    id?: string;
     asaasSubscriptionId: string;
     asaasInstallmentId?: string | null;
   }): Promise<any[]> {
-    return subscription.asaasInstallmentId
-      ? this.getInstallmentPayments(subscription.asaasInstallmentId)
-      : this.getAsaasSubscriptionPayments(subscription.asaasSubscriptionId);
+    const own = subscription.asaasInstallmentId
+      ? await this.getInstallmentPayments(subscription.asaasInstallmentId)
+      : await this.getAsaasSubscriptionPayments(
+          subscription.asaasSubscriptionId,
+        );
+    if (!subscription.id) return own;
+    const prorated = await this.findPaymentsByExternalReference(
+      proratedReferenceOf(subscription.id),
+    );
+    const known = new Set(own.map((p) => p.id));
+    return [...own, ...prorated.filter((p) => !p.deleted && !known.has(p.id))];
+  }
+
+  /** As cobranças da diferença de uma assinatura, sem as renovações. */
+  static withoutProrated<T extends { externalReference?: string | null }>(
+    charges: T[],
+  ): T[] {
+    return charges.filter((c) => !isProratedCharge(c));
   }
 
   /** Cobranças criadas com esta referência: é o que torna a renovação idempotente. */

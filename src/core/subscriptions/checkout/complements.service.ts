@@ -28,6 +28,14 @@ import {
   isStorageTier,
 } from '../pricing/storage-tiers';
 import { ContractAcceptanceService } from './contract-acceptance.service';
+import { billingModeOf, isBilledByGateway } from '../billing-mode';
+import {
+  cancelProratedCharge,
+  computeProration,
+  openProratedCharge,
+  OpenedProratedCharge,
+  recordProratedCharge,
+} from '../prorated-charge';
 import { CompanySessionService } from './company-session.service';
 import { RequestMeta } from './checkout.service';
 import {
@@ -68,9 +76,13 @@ interface Actor {
   email: string;
 }
 
-/** O que foi alterado no Asaas, para desfazer se o registro local falhar. */
+/**
+ * O que foi alterado no Asaas, para desfazer se o registro local falhar. No
+ * anual parcelado não há assinatura no Asaas para alterar (`null`): o valor
+ * novo fica na assinatura local e entra na próxima renovação.
+ */
 interface GatewayChange {
-  asaasSubscriptionId: string;
+  asaasSubscriptionId: string | null;
   previousValue: number;
   value: number;
   renewals: { id: string; previous: number; value: number }[];
@@ -96,8 +108,10 @@ type Prepared = Awaited<ReturnType<ComplementsService['prepare']>>;
 /**
  * Complementos (módulos e usuários adicionais) numa assinatura em curso.
  *
- * Decisão de produto: o complemento é liberado na hora e entra na PRÓXIMA
- * mensalidade — sem cobrança proporcional agora e, por isso, sem cupom. As
+ * Decisão de produto (12/12/2026, antes era só na próxima mensalidade): o
+ * complemento é liberado na hora e cobrado na hora, só pelos dias que faltam
+ * até a renovação (`prorated-charge.ts`); da renovação em diante, entra na
+ * mensalidade ou na anuidade. Sem cupom. Vale no mensal e no anual. As
  * renovações que o Asaas já gerou passam a incluí-lo também: a "próxima
  * mensalidade" pode já existir, e deixá-la com o valor antigo daria um ciclo
  * inteiro de graça.
@@ -279,7 +293,12 @@ export class ComplementsService {
         return null;
       });
 
-    return { ...result.quote, subscriptionId: result.subscription.id, session };
+    return {
+      ...result.quote,
+      subscriptionId: result.subscription.id,
+      paymentUrl: result.paymentUrl,
+      session,
+    };
   }
 
   /**
@@ -407,16 +426,46 @@ export class ComplementsService {
       const gateway = await this.applyInGateway(prepared, now, {
         requireNoOpenCharge: options.requireNoOpenCharge,
       });
+      let charge: OpenedProratedCharge | null = null;
+      try {
+        charge = await openProratedCharge(this.asaasGateway, {
+          subscriptionId: prepared.sub.id,
+          asaasCustomerId: prepared.sub.customer.asaasCustomerId,
+          proration: prepared.proration,
+          description: this.chargeDescription(prepared),
+          now,
+        });
+      } catch (error) {
+        await this.revertInGateway(gateway);
+        throw this.gatewayError(error, prepared.sub.id);
+      }
       try {
         const subscription = await this.recordLocally(
           tx,
           prepared,
           gateway,
           options.actor,
+          charge,
         );
+        if (charge) {
+          await recordProratedCharge(tx, {
+            subscriptionId: prepared.sub.id,
+            asaasCustomerId: prepared.sub.customer.asaasCustomerId,
+            billingType: prepared.sub.billingType,
+            charge,
+            description: this.chargeDescription(prepared),
+            now,
+            periodEnd: prepared.nextChargeDate,
+          });
+        }
         await options.recordAcceptance?.(tx, prepared);
-        return { subscription, quote: this.quoteView(prepared) };
+        return {
+          subscription,
+          quote: this.quoteView(prepared),
+          paymentUrl: charge?.invoiceUrl ?? null,
+        };
       } catch (error) {
+        await cancelProratedCharge(this.asaasGateway, charge, this.logger);
         await this.revertInGateway(gateway);
         throw error;
       }
@@ -447,14 +496,7 @@ export class ComplementsService {
       });
     }
 
-    if (sub.cycle === 'YEARLY') {
-      throw new UnprocessableEntityException({
-        code: 'COMPLEMENTS_NOT_AVAILABLE',
-        message:
-          'A alteração de complementos no plano anual ainda não está disponível.',
-      });
-    }
-    if (!sub.asaasSubscriptionId?.startsWith('sub_')) {
+    if (!isBilledByGateway(sub)) {
       throw new UnprocessableEntityException({
         code: 'COMPLEMENTS_NOT_AVAILABLE',
         message:
@@ -558,9 +600,10 @@ export class ComplementsService {
       });
     }
 
+    const cycle = sub.cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY';
     const change = computeComplementsChange({
       currentRecurringCents: this.recurringCents(sub),
-      cycle: 'MONTHLY',
+      cycle,
       additionalUserPriceCents: Math.round(sub.plan.additionalUserPrice ?? 0),
       currentAdditionalUsers: sub.additionalUsers,
       targetAdditionalUsers: targetUsers,
@@ -576,6 +619,16 @@ export class ComplementsService {
       })),
     });
 
+    const nextChargeDate = this.nextChargeDate(sub, ctx, now);
+    // O que se inclui é cobrado agora pelos dias até a renovação; retirar não
+    // devolve nada.
+    const proration = computeProration({
+      deltaCycleCents: change.deltaCycleCents,
+      cycle,
+      periodEnd: nextChargeDate,
+      now,
+    });
+
     return {
       sub,
       change,
@@ -583,7 +636,8 @@ export class ComplementsService {
       removing,
       contracted,
       targetUsers,
-      nextChargeDate: this.nextChargeDate(sub, ctx, now),
+      nextChargeDate,
+      proration,
     };
   }
 
@@ -597,6 +651,9 @@ export class ComplementsService {
     now: Date,
     options: { requireNoOpenCharge: boolean },
   ): Promise<GatewayChange> {
+    if (billingModeOf(prepared.sub) === 'ASAAS_INSTALLMENT') {
+      return this.checkInstallment(prepared, now, options);
+    }
     const asaasId = prepared.sub.asaasSubscriptionId;
     const deltaCents = prepared.change.deltaCycleCents;
 
@@ -689,7 +746,49 @@ export class ComplementsService {
     return applied;
   }
 
+  /**
+   * No anual parcelado não há assinatura no Asaas: o ano em curso já está
+   * parcelado e o valor novo entra na renovação, que é nossa. Só se confere
+   * que não há parcela em aberto.
+   */
+  private async checkInstallment(
+    prepared: Prepared,
+    now: Date,
+    options: { requireNoOpenCharge: boolean },
+  ): Promise<GatewayChange> {
+    if (options.requireNoOpenCharge) {
+      let charges: any[];
+      try {
+        charges = await this.asaasGateway.getChargesOf(prepared.sub);
+      } catch (error) {
+        throw this.gatewayError(error, prepared.sub.id);
+      }
+      const today = now.toISOString().slice(0, 10);
+      if (
+        charges.some(
+          (p) =>
+            p.status === 'OVERDUE' ||
+            p.status === 'AWAITING_RISK_ANALYSIS' ||
+            (p.status === 'PENDING' && String(p.dueDate) < today),
+        )
+      ) {
+        throw new ConflictException({
+          code: 'REGULARIZATION_REQUIRED',
+          message:
+            'Há uma cobrança em aberto. Regularize-a antes de contratar complementos.',
+        });
+      }
+    }
+    return {
+      asaasSubscriptionId: null,
+      previousValue: prepared.change.currentRecurringCents / 100,
+      value: prepared.change.recurringCents / 100,
+      renewals: [],
+    };
+  }
+
   private async revertInGateway(applied: GatewayChange) {
+    if (!applied.asaasSubscriptionId) return;
     try {
       for (const renewal of applied.renewals) {
         await this.asaasGateway.updateAsaasPayment(renewal.id, {
@@ -712,6 +811,7 @@ export class ComplementsService {
     prepared: Prepared,
     gateway: GatewayChange,
     actor: Actor,
+    charge: OpenedProratedCharge | null,
   ) {
     const { sub, change, features, removing, contracted, targetUsers } =
       prepared;
@@ -790,7 +890,8 @@ export class ComplementsService {
         metadata: {
           added: features.map((f) => f.key),
           removed,
-          chargedNowCents: 0,
+          chargedNowCents: charge?.valueCents ?? 0,
+          chargeId: charge?.asaasPaymentId ?? null,
           nextChargeDate: prepared.nextChargeDate.toISOString(),
           renewalsUpdated: gateway.renewals.map((r) => r.id),
         },
@@ -803,7 +904,8 @@ export class ComplementsService {
   }
 
   private describe(prepared: Prepared): string {
-    const { sub, features, removing, targetUsers, nextChargeDate } = prepared;
+    const { sub, features, removing, targetUsers, nextChargeDate, proration } =
+      prepared;
     const when = nextChargeDate.toLocaleDateString('pt-BR', {
       timeZone: 'UTC',
     });
@@ -818,8 +920,11 @@ export class ComplementsService {
     }
     const texts: string[] = [];
     if (parts.length > 0) {
+      const renewal = sub.cycle === 'YEARLY' ? 'anuidade' : 'mensalidade';
       texts.push(
-        `Complementos incluídos: ${parts.join(', ')}. Cobrados a partir da mensalidade de ${when}.`,
+        proration.cents > 0
+          ? `Complementos incluídos: ${parts.join(', ')}. R$ ${(proration.cents / 100).toFixed(2).replace('.', ',')} cobrados agora pelos ${proration.remainingDays} dias até ${when}; a partir da ${renewal} de ${when}, no valor da assinatura.`
+          : `Complementos incluídos: ${parts.join(', ')}. Cobrados a partir da ${renewal} de ${when}.`,
       );
     }
     if (removing.length > 0) {
@@ -836,12 +941,24 @@ export class ComplementsService {
     return texts.join(' ');
   }
 
+  /** O texto da cobrança da diferença, como aparece na fatura. */
+  private chargeDescription(prepared: Prepared): string {
+    const when = prepared.nextChargeDate.toLocaleDateString('pt-BR', {
+      timeZone: 'UTC',
+    });
+    return `Complementos ${prepared.sub.plan.name}: proporcional até ${when}`;
+  }
+
   private quoteView(prepared: Prepared) {
     const change: ComplementsChange = prepared.change;
     return {
       ...change,
+      cycle: prepared.sub.cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY',
       additionalUsers: prepared.targetUsers,
       nextChargeDate: prepared.nextChargeDate.toISOString(),
+      // Cobrado agora, pelos dias até a renovação (0: nada agora).
+      chargedNowCents: prepared.proration.cents,
+      remainingDays: prepared.proration.remainingDays,
     };
   }
 
@@ -850,10 +967,7 @@ export class ComplementsService {
     sub: LoadedSubscription,
   ): ComplementsRestriction | null {
     if (ctx.hasOpenCharge) return 'OPEN_CHARGE';
-    if (sub.cycle === 'YEARLY') return 'ANNUAL_CYCLE';
-    if (!sub.asaasSubscriptionId?.startsWith('sub_')) {
-      return 'NOT_BILLED_BY_GATEWAY';
-    }
+    if (!isBilledByGateway(sub)) return 'NOT_BILLED_BY_GATEWAY';
     return null;
   }
 

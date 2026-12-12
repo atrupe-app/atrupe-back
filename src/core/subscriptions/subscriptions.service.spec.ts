@@ -51,7 +51,12 @@ describe('SubscriptionsService', () => {
     plan: { findUnique: jest.fn() },
     feature: { findUnique: jest.fn() },
     planFeature: { findFirst: jest.fn() },
-    payment: { deleteMany: jest.fn(), findFirst: jest.fn() },
+    payment: {
+      deleteMany: jest.fn(),
+      findFirst: jest.fn(),
+      create: jest.fn(),
+      updateMany: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
 
@@ -60,6 +65,7 @@ describe('SubscriptionsService', () => {
     updateAsaasSubscription: jest.fn(),
     getAsaasSubscriptionPayments: jest.fn(),
     getChargesOf: jest.fn(),
+    createCharge: jest.fn(),
     updateAsaasPayment: jest.fn(),
     deleteAsaasPayment: jest.fn(),
   };
@@ -209,7 +215,12 @@ describe('SubscriptionsService', () => {
       asaasSubscriptionId: 'sub_123',
       additionalUsers: 2,
       cycle: 'MONTHLY',
+      billingType: 'PIX',
+      value: 157,
+      recurringValueCents: null,
+      nextDueDate: new Date('2026-07-01T12:00:00.000Z'),
       plan: { name: 'Start' },
+      customer: { asaasCustomerId: 'cus_1' },
       subscriptionFeatures: [
         { isActive: true, price: 7000, feature: { key: 'nota_fiscal' } },
       ],
@@ -223,6 +234,22 @@ describe('SubscriptionsService', () => {
       additionalUserPrice: 1500,
     };
 
+    beforeEach(() => {
+      mockPrismaService.$transaction.mockImplementation((fn: any) =>
+        fn(mockPrismaService),
+      );
+      mockAsaasGatewayService.getChargesOf.mockResolvedValue([]);
+      mockAsaasGatewayService.createCharge.mockResolvedValue({
+        id: 'pay_dif',
+        dueDate: '2026-06-18',
+        invoiceUrl: 'https://asaas/i/dif',
+      });
+      mockPrismaService.subscription.update.mockResolvedValue({
+        id: 'sub-1',
+        planId: 'plan-lite',
+      });
+    });
+
     it('deve lançar NotFoundException se não houver assinatura Asaas', async () => {
       mockPrismaService.subscription.findFirst.mockResolvedValue(null);
 
@@ -232,30 +259,6 @@ describe('SubscriptionsService', () => {
       expect(
         mockAsaasGatewayService.updateAsaasSubscription,
       ).not.toHaveBeenCalled();
-    });
-
-    it('no anual, recusa: o valor calculado aqui é mensal', async () => {
-      mockPrismaService.subscription.findFirst.mockResolvedValue({
-        ...currentSubscription,
-        cycle: 'YEARLY',
-      });
-
-      await expect(
-        service.changePlan('company-1', 'plan-lite'),
-      ).rejects.toThrow(BadRequestException);
-      expect(
-        mockAsaasGatewayService.updateAsaasSubscription,
-      ).not.toHaveBeenCalled();
-    });
-
-    it('no anual parcelado, que não tem assinatura no Asaas, também recusa', async () => {
-      mockPrismaService.subscription.findFirst
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ id: 'sub-anual' });
-
-      await expect(
-        service.changePlan('company-1', 'plan-lite'),
-      ).rejects.toThrow('ciclo anual');
     });
 
     it('deve lançar NotFoundException se o plano não existir', async () => {
@@ -326,14 +329,10 @@ describe('SubscriptionsService', () => {
         currentSubscription,
       );
       mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
-      mockAsaasGatewayService.getAsaasSubscriptionPayments.mockResolvedValue([
+      mockAsaasGatewayService.getChargesOf.mockResolvedValue([
         { id: 'pay_2', status: 'PENDING', dueDate: '2026-07-16' },
         { id: 'pay_1', status: 'OVERDUE', dueDate: '2026-06-16' },
       ]);
-      mockPrismaService.subscription.update.mockResolvedValue({
-        id: 'sub-1',
-        planId: 'plan-lite',
-      });
 
       const hoje = new Date().toISOString().split('T')[0];
 
@@ -372,6 +371,8 @@ describe('SubscriptionsService', () => {
         }),
       );
 
+      // A reativação já cobra o plano novo: não há diferença à parte
+      expect(mockAsaasGatewayService.createCharge).not.toHaveBeenCalled();
       // Nunca cancela a assinatura (isso órfãozaria as cobranças)
       expect(
         mockAsaasGatewayService.cancelAsaasSubscription,
@@ -383,7 +384,7 @@ describe('SubscriptionsService', () => {
         currentSubscription,
       );
       mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
-      mockAsaasGatewayService.getAsaasSubscriptionPayments.mockResolvedValue([
+      mockAsaasGatewayService.getChargesOf.mockResolvedValue([
         { id: 'pay_1', status: 'OVERDUE', dueDate: '2026-06-16' },
         { id: 'pay_2', status: 'PENDING', dueDate: '2026-07-16' },
       ]);
@@ -397,6 +398,7 @@ describe('SubscriptionsService', () => {
 
       // O cliente nunca pode ficar sem nenhuma cobrança pagável
       expect(mockAsaasGatewayService.deleteAsaasPayment).not.toHaveBeenCalled();
+      mockAsaasGatewayService.updateAsaasPayment.mockReset();
     });
 
     it('changePlanAsAdmin: recusa senha gerencial incorreta', async () => {
@@ -429,13 +431,6 @@ describe('SubscriptionsService', () => {
         currentSubscription,
       );
       mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
-      mockAsaasGatewayService.getAsaasSubscriptionPayments.mockResolvedValue(
-        [],
-      );
-      mockPrismaService.subscription.update.mockResolvedValue({
-        id: 'sub-1',
-        planId: 'plan-lite',
-      });
 
       await service.changePlanAsAdmin(
         'company-1',
@@ -457,20 +452,18 @@ describe('SubscriptionsService', () => {
       );
     });
 
-    it('não deve mexer em cobranças quando a assinatura está em dia', async () => {
+    it('mensal em dia: troca na hora, a mensalidade já gerada vem com o valor novo e a diferença dos dias que faltam é cobrada agora', async () => {
       mockPrismaService.subscription.findFirst.mockResolvedValue(
         currentSubscription,
       );
       mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
-      mockAsaasGatewayService.getAsaasSubscriptionPayments.mockResolvedValue([
-        { id: 'pay_9', status: 'PENDING', dueDate: '2026-08-16' },
+      mockAsaasGatewayService.getChargesOf.mockResolvedValue([
+        { id: 'pay_9', status: 'PENDING', dueDate: '2026-07-01' },
       ]);
-      mockPrismaService.subscription.update.mockResolvedValue({
-        id: 'sub-1',
-        planId: 'plan-lite',
-      });
 
-      const result = await service.changePlan('company-1', 'plan-lite');
+      const result = await service.changePlan('company-1', 'plan-lite', {
+        now: new Date('2026-06-16T12:00:00.000Z'),
+      });
 
       expect(
         mockAsaasGatewayService.updateAsaasSubscription,
@@ -479,18 +472,172 @@ describe('SubscriptionsService', () => {
         description: 'Assinatura Lite',
         updatePendingPayments: false,
       });
-
-      // Sem inadimplência não se mexe no ciclo nem nas cobranças emitidas
-      expect(mockAsaasGatewayService.updateAsaasPayment).not.toHaveBeenCalled();
+      expect(mockAsaasGatewayService.updateAsaasPayment).toHaveBeenCalledWith(
+        'pay_9',
+        { value: 330, description: 'Assinatura Lite' },
+      );
       expect(mockAsaasGatewayService.deleteAsaasPayment).not.toHaveBeenCalled();
 
+      // (330 - 157) por 15 dos 30 dias até 01/07 = R$ 86,50
+      expect(mockAsaasGatewayService.createCharge).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customer: 'cus_1',
+          billingType: 'UNDEFINED',
+          value: 86.5,
+          externalReference: 'proporcional:sub-1',
+        }),
+      );
+      expect(mockPrismaService.payment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subscriptionId: 'sub-1',
+            asaasPaymentId: 'pay_dif',
+            value: 86.5,
+            kind: 'PRORATION',
+          }),
+        }),
+      );
       expect(mockPrismaService.subscription.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'sub-1' },
           data: { planId: 'plan-lite', value: 330 },
         }),
       );
-      expect(result).toEqual({ id: 'sub-1', planId: 'plan-lite' });
+      expect(result).toEqual(
+        expect.objectContaining({
+          chargedNowCents: 8650,
+          paymentUrl: 'https://asaas/i/dif',
+        }),
+      );
+    });
+
+    it('anual em dia: o valor do ciclo é de 11 mensalidades e a diferença é proporcional aos dias até a renovação', async () => {
+      mockPrismaService.subscription.findFirst.mockResolvedValue({
+        ...currentSubscription,
+        cycle: 'YEARLY',
+        value: 1727,
+        recurringValueCents: 172700,
+        nextDueDate: new Date('2027-01-01T12:00:00.000Z'),
+      });
+      mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
+
+      const result = await service.changePlan('company-1', 'plan-lite', {
+        now: new Date('2026-07-02T12:00:00.000Z'),
+      });
+
+      expect(
+        mockAsaasGatewayService.updateAsaasSubscription,
+      ).toHaveBeenCalledWith(
+        'sub_123',
+        expect.objectContaining({ value: 3630 }),
+      );
+      // (3630 - 1727) por 183 dos 365 dias = R$ 954,11
+      expect(mockAsaasGatewayService.createCharge).toHaveBeenCalledWith(
+        expect.objectContaining({ value: 954.11 }),
+      );
+      expect(mockPrismaService.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            planId: 'plan-lite',
+            value: 3630,
+            recurringValueCents: 363000,
+          },
+        }),
+      );
+      expect(result.chargedNowCents).toBe(95411);
+    });
+
+    it('anual parcelado: não há assinatura no Asaas para alterar; a renovação leva o valor novo e a diferença é cobrada agora', async () => {
+      mockPrismaService.subscription.findFirst.mockResolvedValue({
+        ...currentSubscription,
+        cycle: 'YEARLY',
+        billingMode: 'ASAAS_INSTALLMENT',
+        asaasSubscriptionId: 'inst_sub-1',
+        asaasInstallmentId: 'ins_1',
+        billingType: 'CREDIT_CARD',
+        value: 1727,
+        recurringValueCents: 172700,
+        nextDueDate: new Date('2027-03-10T12:00:00.000Z'),
+      });
+      mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
+      // Parcelas do ano em curso ainda por vencer: não são a renovação
+      mockAsaasGatewayService.getChargesOf.mockResolvedValue([
+        { id: 'pay_p7', status: 'PENDING', dueDate: '2026-10-10' },
+        { id: 'pay_p8', status: 'PENDING', dueDate: '2026-11-10' },
+      ]);
+
+      const result = await service.changePlan('company-1', 'plan-lite', {
+        now: new Date('2026-09-10T12:00:00.000Z'),
+      });
+
+      expect(
+        mockAsaasGatewayService.updateAsaasSubscription,
+      ).not.toHaveBeenCalled();
+      expect(mockAsaasGatewayService.updateAsaasPayment).not.toHaveBeenCalled();
+      expect(mockPrismaService.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            planId: 'plan-lite',
+            value: 3630,
+            recurringValueCents: 363000,
+          },
+        }),
+      );
+      // (3630 - 1727) por 181 dos 365 dias até 10/03/2027 = R$ 943,68
+      expect(result.chargedNowCents).toBe(94368);
+    });
+
+    it('anual parcelado com parcela vencida: regulariza antes de trocar', async () => {
+      mockPrismaService.subscription.findFirst.mockResolvedValue({
+        ...currentSubscription,
+        cycle: 'YEARLY',
+        billingMode: 'ASAAS_INSTALLMENT',
+        asaasSubscriptionId: 'inst_sub-1',
+        asaasInstallmentId: 'ins_1',
+      });
+      mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
+      mockAsaasGatewayService.getChargesOf.mockResolvedValue([
+        { id: 'pay_p3', status: 'OVERDUE', dueDate: '2026-06-10' },
+      ]);
+
+      await expect(
+        service.changePlan('company-1', 'plan-lite'),
+      ).rejects.toThrow('parcela vencida');
+      expect(mockAsaasGatewayService.createCharge).not.toHaveBeenCalled();
+      expect(mockPrismaService.subscription.update).not.toHaveBeenCalled();
+    });
+
+    it('plano mais barato: nada é cobrado agora, o valor menor vale da renovação', async () => {
+      mockPrismaService.subscription.findFirst.mockResolvedValue({
+        ...currentSubscription,
+        value: 500,
+      });
+      mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
+
+      const result = await service.changePlan('company-1', 'plan-lite', {
+        now: new Date('2026-06-16T12:00:00.000Z'),
+      });
+
+      expect(mockAsaasGatewayService.createCharge).not.toHaveBeenCalled();
+      expect(mockPrismaService.payment.create).not.toHaveBeenCalled();
+      expect(result.chargedNowCents).toBe(0);
+    });
+
+    it('se o registro falhar, a cobrança da diferença é desfeita no Asaas', async () => {
+      mockPrismaService.subscription.findFirst.mockResolvedValue(
+        currentSubscription,
+      );
+      mockPrismaService.plan.findUnique.mockResolvedValue(litePlan);
+      mockPrismaService.$transaction.mockRejectedValue(new Error('banco fora'));
+
+      await expect(
+        service.changePlan('company-1', 'plan-lite', {
+          now: new Date('2026-06-16T12:00:00.000Z'),
+        }),
+      ).rejects.toThrow('banco fora');
+      expect(mockAsaasGatewayService.deleteAsaasPayment).toHaveBeenCalledWith(
+        'pay_dif',
+      );
     });
   });
 

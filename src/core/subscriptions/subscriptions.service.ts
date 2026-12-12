@@ -12,7 +12,21 @@ import { CancelSubscriptionDto } from './dto/cancel-subscription.dto';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { AsaasGatewayService } from './asaas-gateway.service';
 import { SubscriptionBlockService } from './subscription-block.service';
-import { isInstallmentBilling } from './billing-mode';
+import {
+  billingModeWhere,
+  isBilledByGateway,
+  isInstallmentBilling,
+} from './billing-mode';
+import {
+  cancelProratedCharge,
+  computeProration,
+  isProratedCharge,
+  openProratedCharge,
+  OpenedProratedCharge,
+  Proration,
+  recordProratedCharge,
+} from './prorated-charge';
+import { ANNUAL_BILLED_MONTHS, PricingCycle } from './pricing/pricing.engine';
 import { ACCOUNT_SUBSCRIPTION_WHERE } from './account-subscription';
 import * as argon2 from 'argon2';
 
@@ -155,56 +169,51 @@ export class SubscriptionsService {
    * cobrança vencida ficava órfã da assinatura antiga e o bloqueio deixava de
    * encontrá-la (débito perdido).
    *
-   * Política de cobrança quando há inadimplência (conta bloqueada):
-   * o cliente paga para usar — e durante o bloqueio ele não teve acesso. Por
-   * isso o ciclo é REINICIADO em vez de cobrar o período vencido: a cobrança
-   * mais antiga é reemitida com o valor do plano escolhido agora, vencendo
-   * hoje, e as demais cobranças em aberto (períodos não usufruídos) são
-   * removidas. O próximo vencimento passa a ser um ciclo à frente de hoje.
+   * Vale no mensal e no anual (12/12/2026). O valor do ciclo é o do plano novo
+   * com os complementos e usuários de hoje; no anual, 11 mensalidades (o mês
+   * grátis), como na contratação.
    *
-   * Sem inadimplência, nada disso se aplica: apenas o valor da assinatura muda,
-   * valendo a partir do próximo ciclo, sem mexer em cobranças já emitidas.
+   * Em dia: o plano novo vale na hora, e a diferença para mais é cobrada agora
+   * pelos dias até a renovação (`prorated-charge.ts`), com Pix, boleto ou
+   * cartão à escolha do cliente. Da renovação em diante, o valor novo já vem
+   * no ciclo. Sem pagamento, a cobrança vence e o bloqueio segue a régua de
+   * sempre. Plano mais barato não gera cobrança nem devolução: o valor menor
+   * vale a partir da renovação.
+   *
+   * Com inadimplência (conta bloqueada), na assinatura recorrente: o cliente
+   * paga para usar — e durante o bloqueio ele não teve acesso. Por isso o
+   * ciclo é REINICIADO em vez de cobrar o período vencido: a cobrança mais
+   * antiga é reemitida com o valor do plano escolhido agora, vencendo hoje, e
+   * as demais cobranças em aberto (períodos não usufruídos) são removidas. O
+   * próximo vencimento passa a ser um ciclo à frente de hoje. No anual
+   * parcelado, a parcela vencida precisa ser regularizada antes.
    */
   async changePlan(
     companyId: string,
     newPlanId: string,
-    options?: { skipActiveCheck?: boolean },
+    options?: { skipActiveCheck?: boolean; now?: Date },
   ) {
-    // Assinatura real no Asaas (mesmo critério usado pelo fluxo de bloqueio) —
-    // a em curso, não uma anterior encerrada por evolução.
+    const now = options?.now ?? new Date();
+    // A em curso cobrada pelo Asaas (a recorrente ou o anual parcelado) — não
+    // uma anterior encerrada por evolução.
     const currentSubscription = await this.prisma.subscription.findFirst({
       where: {
         companyId,
-        asaasSubscriptionId: { startsWith: 'sub_' },
         status: { notIn: ['CANCELED', 'EXPIRED'] },
+        OR: [
+          billingModeWhere('ASAAS_SUBSCRIPTION'),
+          billingModeWhere('ASAAS_INSTALLMENT'),
+        ],
       },
       orderBy: { createdAt: 'desc' },
       include: {
         plan: true,
+        customer: true,
         subscriptionFeatures: { include: { feature: true } },
       },
     });
 
-    // O valor abaixo é mensal: aplicado a um anual, cobraria um mês pelo ano.
-    // No anual parcelado nem há assinatura no Asaas para alterar.
-    const annual =
-      currentSubscription?.cycle === 'YEARLY' ||
-      (!currentSubscription &&
-        !!(await this.prisma.subscription.findFirst({
-          where: {
-            companyId,
-            asaasInstallmentId: { not: null },
-            status: { notIn: ['CANCELED', 'EXPIRED'] },
-          },
-          select: { id: true },
-        })));
-    if (annual) {
-      throw new BadRequestException(
-        'A troca de plano no ciclo anual não está disponível por aqui. Fale com a Atrupe.',
-      );
-    }
-
-    if (!currentSubscription) {
+    if (!currentSubscription || !isBilledByGateway(currentSubscription)) {
       throw new NotFoundException(
         'Nenhuma assinatura ativa encontrada para esta empresa.',
       );
@@ -232,17 +241,27 @@ export class SubscriptionsService {
       throw new BadRequestException('A empresa já está neste plano.');
     }
 
-    // Mantém os módulos adicionais já contratados no novo valor
-    const featuresValue = (currentSubscription.subscriptionFeatures || [])
-      .filter((sf) => sf.isActive !== false)
-      .reduce((sum, sf) => sum + (sf.price || 0), 0);
+    const installment = isInstallmentBilling(currentSubscription);
+    const cycle: PricingCycle =
+      currentSubscription.cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY';
 
-    const newValue =
-      (newPlan.basePrice +
-        featuresValue +
-        (newPlan.additionalUserPrice || 0) *
-          (currentSubscription.additionalUsers || 0)) /
-      100;
+    // Mantém os módulos adicionais já contratados no novo valor
+    const featuresMonthlyCents = (
+      currentSubscription.subscriptionFeatures || []
+    )
+      .filter((sf) => sf.isActive !== false)
+      .reduce((sum, sf) => sum + Math.round(sf.price || 0), 0);
+    const newMonthlyCents =
+      Math.round(newPlan.basePrice) +
+      featuresMonthlyCents +
+      Math.round(newPlan.additionalUserPrice || 0) *
+        (currentSubscription.additionalUsers || 0);
+    const newCycleCents =
+      newMonthlyCents * (cycle === 'YEARLY' ? ANNUAL_BILLED_MONTHS : 1);
+    const newValue = newCycleCents / 100;
+    const currentCycleCents =
+      currentSubscription.recurringValueCents ??
+      Math.round(currentSubscription.value * 100);
 
     // Cobranças em aberto no Asaas (fonte da verdade)
     let openPayments: Array<{ id: string; status: string; dueDate: string }> =
@@ -250,9 +269,7 @@ export class SubscriptionsService {
 
     try {
       const asaasPayments =
-        await this.asaasGateway.getAsaasSubscriptionPayments(
-          currentSubscription.asaasSubscriptionId,
-        );
+        await this.asaasGateway.getChargesOf(currentSubscription);
 
       openPayments = asaasPayments
         .filter((p) => p.status === 'PENDING' || p.status === 'OVERDUE')
@@ -267,7 +284,19 @@ export class SubscriptionsService {
     }
 
     const hasOverdue = openPayments.some((p) => p.status === 'OVERDUE');
-    const today = new Date();
+    const today = now;
+
+    if (hasOverdue && installment) {
+      throw new ConflictException({
+        code: 'OPEN_CHARGE',
+        message:
+          'O anual parcelado desta empresa tem parcela vencida. Regularize a cobrança antes de trocar o plano.',
+      });
+    }
+
+    let charge: OpenedProratedCharge | null = null;
+    let proration: Proration | null = null;
+    const renewalsUpdated: string[] = [];
 
     if (hasOverdue) {
       // Reset de ciclo: não cobra o período em que a conta esteve bloqueada.
@@ -305,36 +334,108 @@ export class SubscriptionsService {
         }
       }
     } else {
-      // Assinatura em dia: muda apenas o valor daqui pra frente, sem mexer no
-      // ciclo nem nas cobranças já emitidas.
-      await this.asaasGateway.updateAsaasSubscription(
-        currentSubscription.asaasSubscriptionId,
-        {
-          value: newValue,
-          description: `Assinatura ${newPlan.name}`,
-          updatePendingPayments: false,
-        },
+      // Em dia: o valor novo vale da próxima renovação em diante — inclusive a
+      // que o Asaas já gerou e ainda não venceu, senão ela daria um ciclo do
+      // plano novo pelo preço do antigo.
+      // No anual parcelado, as parcelas em aberto são do ano já contratado:
+      // a renovação é a da assinatura.
+      const startOfToday = this.toAsaasDate(today);
+      const upcoming = openPayments.filter(
+        (p) =>
+          !installment &&
+          p.status === 'PENDING' &&
+          String(p.dueDate) >= startOfToday &&
+          !isProratedCharge(p as any),
       );
+      if (!installment) {
+        await this.asaasGateway.updateAsaasSubscription(
+          currentSubscription.asaasSubscriptionId,
+          {
+            value: newValue,
+            description: `Assinatura ${newPlan.name}`,
+            updatePendingPayments: false,
+          },
+        );
+        for (const renewal of upcoming) {
+          await this.asaasGateway.updateAsaasPayment(renewal.id, {
+            value: newValue,
+            description: `Assinatura ${newPlan.name}`,
+          });
+          renewalsUpdated.push(renewal.id);
+        }
+      }
+
+      // A diferença para mais, pelos dias até a renovação ainda não paga.
+      const periodEnd = upcoming[0]
+        ? new Date(`${String(upcoming[0].dueDate).slice(0, 10)}T12:00:00.000Z`)
+        : currentSubscription.nextDueDate;
+      proration = computeProration({
+        deltaCycleCents: newCycleCents - currentCycleCents,
+        cycle,
+        periodEnd,
+        now,
+      });
+      charge = await openProratedCharge(this.asaasGateway, {
+        subscriptionId: currentSubscription.id,
+        asaasCustomerId: currentSubscription.customer.asaasCustomerId,
+        proration,
+        description: `Troca para o plano ${newPlan.name}: proporcional até ${periodEnd.toLocaleDateString('pt-BR', { timeZone: 'UTC' })}`,
+        now,
+      });
     }
 
-    const updated = await this.prisma.subscription.update({
-      where: { id: currentSubscription.id },
-      data: {
-        planId: newPlan.id,
-        value: newValue,
-        ...(hasOverdue ? { nextDueDate: today } : {}),
-      },
-      include: { plan: true },
-    });
+    const updated = await this.prisma
+      .$transaction(async (tx) => {
+        const saved = await tx.subscription.update({
+          where: { id: currentSubscription.id },
+          data: {
+            planId: newPlan.id,
+            value: newValue,
+            ...(currentSubscription.recurringValueCents != null
+              ? { recurringValueCents: newCycleCents }
+              : {}),
+            ...(hasOverdue ? { nextDueDate: today } : {}),
+          },
+          include: { plan: true },
+        });
+        if (renewalsUpdated.length) {
+          await tx.payment.updateMany({
+            where: { asaasPaymentId: { in: renewalsUpdated } },
+            data: { value: newValue },
+          });
+        }
+        if (charge && proration) {
+          await recordProratedCharge(tx, {
+            subscriptionId: currentSubscription.id,
+            asaasCustomerId: currentSubscription.customer.asaasCustomerId,
+            billingType: currentSubscription.billingType,
+            charge,
+            description: `Troca para o plano ${newPlan.name}`,
+            now,
+            periodEnd: proration.periodEnd,
+          });
+        }
+        return saved;
+      })
+      .catch(async (error) => {
+        await cancelProratedCharge(this.asaasGateway, charge, this.logger);
+        throw error;
+      });
 
     this.logger.log(
       `Plano da empresa ${companyId} alterado de ${currentSubscription.plan?.name} para ${newPlan.name}` +
         (hasOverdue
           ? ` (ciclo reiniciado: cobrança de reativação de R$ ${newValue} vencendo hoje)`
-          : ' (sem inadimplência: novo valor vale a partir do próximo ciclo)'),
+          : charge
+            ? ` (R$ ${(charge.valueCents / 100).toFixed(2)} cobrados agora pelos ${proration?.remainingDays} dias até a renovação)`
+            : ' (sem diferença a cobrar agora: novo valor vale a partir da renovação)'),
     );
 
-    return updated;
+    return {
+      ...updated,
+      chargedNowCents: charge?.valueCents ?? 0,
+      paymentUrl: charge?.invoiceUrl ?? null,
+    };
   }
 
   /**
@@ -370,8 +471,11 @@ export class SubscriptionsService {
     const before = await this.prisma.subscription.findFirst({
       where: {
         companyId,
-        asaasSubscriptionId: { startsWith: 'sub_' },
         status: { notIn: ['CANCELED', 'EXPIRED'] },
+        OR: [
+          billingModeWhere('ASAAS_SUBSCRIPTION'),
+          billingModeWhere('ASAAS_INSTALLMENT'),
+        ],
       },
       orderBy: { createdAt: 'desc' },
       select: { plan: { select: { name: true } }, value: true },
@@ -391,6 +495,7 @@ export class SubscriptionsService {
             before: { plan: before?.plan?.name ?? null, value: before?.value },
             after: { plan: updated.plan?.name, value: updated.value },
           },
+          metadata: { chargedNowCents: updated.chargedNowCents },
           createdBy: adminUserId,
           createdByName: adminUser.name,
         },
@@ -1107,7 +1212,10 @@ export class SubscriptionsService {
       currentMonthStart.setHours(0, 0, 0, 0);
       const currentMonthStr = currentMonthStart.toISOString().split('T')[0];
 
-      const confirmedPayment = asaasPayments.find(
+      // A cobrança da diferença de uma inclusão não é renovação: não diz o
+      // período nem o próximo vencimento. Ela só conta para o atraso, abaixo.
+      const renewals = AsaasGatewayService.withoutProrated(asaasPayments);
+      const confirmedPayment = renewals.find(
         (p) =>
           (p.status === 'CONFIRMED' ||
             p.status === 'RECEIVED' ||
@@ -1116,7 +1224,7 @@ export class SubscriptionsService {
       );
 
       // Priorizar pagamento confirmado do período atual, senão pegar o primeiro
-      const latestPayment = confirmedPayment || asaasPayments[0];
+      const latestPayment = confirmedPayment || renewals[0] || asaasPayments[0];
 
       this.logger.log(
         `Cobranças encontradas: ${asaasPayments.length}, Paga: ${confirmedPayment ? 'SIM' : 'NÃO'}`,
