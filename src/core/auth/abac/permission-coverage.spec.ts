@@ -123,7 +123,7 @@ const CONTROLLERS_SEM_PERMISSAO: Record<string, string> = {
   CategoryController: `${NO_HANDLER}, pelo tipo do grupo (CATEGORY_KIND_PERMISSION)`,
   CheckoutController: 'contratação',
   ContractController:
-    'aceite do contrato pelo próprio usuário; criar é do superadmin',
+    'aceite do contrato pelo próprio usuário e o histórico dos aceites da própria empresa; criar e o histórico de outra empresa são do superadmin',
   CouponsController: 'superadmin; validar cupom faz parte da contratação',
   CustomersController: 'superadmin',
   FilesController: 'upload de arquivo com login',
