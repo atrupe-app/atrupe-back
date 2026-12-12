@@ -52,6 +52,17 @@ export class ConciliationConfirmAllDto extends ConciliationImportDto {
   lineIds: string[];
 }
 
+/** O arquivo do extrato (OFX) ou da fatura do cartão (PDF, CX-7). */
+export class ConciliationFileImportDto extends ConciliationImportDto {
+  @ApiPropertyOptional({
+    description: 'A senha do PDF da fatura: só abre o arquivo, não é guardada',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  password?: string;
+}
+
 export class ConciliationMatchDto {
   @ApiProperty({
     description: 'O lançamento, ou a parcela prevista, que a linha casa',

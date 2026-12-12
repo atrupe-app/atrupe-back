@@ -51,8 +51,9 @@ export class AccountService {
     stored?: { kind: string; cashControl: boolean },
   ) {
     const kind = (dto.kind ?? stored?.kind ?? 'BANK') as BankAccountKind;
+    // A operadora e o cartão de crédito (CX-7) não abrem nem fecham o dia
     const cashControl =
-      kind === 'CARD'
+      kind === 'CARD' || kind === 'CREDIT'
         ? false
         : (dto.cashControl ?? stored?.cashControl ?? false);
     const drawer = kind === 'CASH' && cashControl;
@@ -164,7 +165,7 @@ export class AccountService {
         : bad('Escolha o banco da conta'));
 
     const settlementAccountId =
-      rules.kind === 'CARD'
+      rules.kind === 'CARD' || rules.kind === 'CREDIT'
         ? await this.settlementOf(dto.companyId, dto.settlementAccountId)
         : null;
 
@@ -175,6 +176,8 @@ export class AccountService {
           bankId,
           operator: rules.kind === 'CARD' ? dto.operator?.trim() || null : null,
           settlementAccountId,
+          creditLimit:
+            rules.kind === 'CREDIT' ? (dto.creditLimit ?? null) : null,
           companyId: dto.companyId,
           subCompanyId: dto.subCompanyId || null,
           description: dto.description,
@@ -579,12 +582,26 @@ export class AccountService {
                         : null,
                   }
                 : {}),
-              // A conta onde cai só vale na CARD
+              // O limite só vale no cartão de crédito (CX-7)
+              ...(updateBankAccountDto.creditLimit !== undefined ||
+              (updateBankAccountDto.kind !== undefined &&
+                rules.kind !== 'CREDIT')
+                ? {
+                    creditLimit:
+                      rules.kind === 'CREDIT'
+                        ? (updateBankAccountDto.creditLimit ?? null)
+                        : null,
+                  }
+                : {}),
+              // A conta onde cai só vale na CARD; a que paga a fatura, na
+              // CREDIT (CX-7)
               ...(updateBankAccountDto.settlementAccountId !== undefined ||
-              (updateBankAccountDto.kind !== undefined && rules.kind !== 'CARD')
+              (updateBankAccountDto.kind !== undefined &&
+                rules.kind !== 'CARD' &&
+                rules.kind !== 'CREDIT')
                 ? {
                     settlementAccountId:
-                      rules.kind === 'CARD'
+                      rules.kind === 'CARD' || rules.kind === 'CREDIT'
                         ? await this.settlementOf(
                             owner.companyId,
                             updateBankAccountDto.settlementAccountId,
@@ -658,11 +675,18 @@ export class AccountService {
         'Feche o caixa desta conta antes de inativar',
       );
     }
-    // A operadora que deposita aqui ficaria sem conta onde cai
+    // A operadora que deposita aqui ficaria sem conta onde cai, e o cartão
+    // de crédito, sem a conta que paga a fatura (CX-7)
     const cards = await this.prisma.bankAccount.findMany({
       where: { settlementAccountId: accountId, isActive: true },
-      select: { name: true },
+      select: { name: true, kind: true },
     });
+    const credit = cards.filter((card) => card.kind === 'CREDIT');
+    if (credit.length) {
+      throw new ConflictException(
+        `${credit.map((card) => card.name).join(', ')} ${credit.length === 1 ? 'paga' : 'pagam'} a fatura por esta conta. Troque a conta que paga a fatura antes de inativar.`,
+      );
+    }
     if (cards.length) {
       throw new ConflictException(
         `${cards.map((card) => card.name).join(', ')} ${cards.length === 1 ? 'deposita' : 'depositam'} nesta conta. Troque a conta onde cai ${cards.length === 1 ? 'da operadora' : 'das operadoras'} antes de inativar.`,
@@ -681,7 +705,7 @@ export class AccountService {
   ): Promise<string | null> {
     if (!settlementAccountId) return null;
     if (settlementAccountId === selfId) {
-      bad('A operadora não deposita nela mesma: escolha a conta do banco');
+      bad('Escolha outra conta: a do banco');
     }
     const target = await this.prisma.bankAccount.findFirst({
       where: { id: settlementAccountId, companyId },
@@ -689,8 +713,8 @@ export class AccountService {
     });
     if (!target) throw new NotFoundException('Conta onde cai não encontrada');
     if (!target.isActive) bad('A conta onde cai está inativa: escolha outra');
-    if (target.kind === 'CARD') {
-      bad('A conta onde cai é a do banco, não outra operadora de cartão');
+    if (target.kind === 'CARD' || target.kind === 'CREDIT') {
+      bad('Escolha a conta do banco, não outra conta de cartão');
     }
     return target.id;
   }

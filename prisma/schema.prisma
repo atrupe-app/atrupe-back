@@ -160,6 +160,7 @@ model Company {
   stockLots              StockLot[]
   bankStatementLines     BankStatementLine[]
   conciliationMemories   ConciliationMemory[]
+  creditCardInvoices     CreditCardInvoice[]
   financialFiles         FinancialFile[]
   dataResets             CompanyDataReset[]
 
@@ -1451,7 +1452,8 @@ model BankAccount {
   subCompanyId           String?
   bankId                 String
   cashControl            Boolean                  @default(false)
-  /// CASH caixa físico, BANK banco, CARD operadora (CX-3): decide como o dia fecha
+  /// CASH caixa físico, BANK banco, CARD operadora (CX-3), CREDIT cartão de
+  /// crédito da empresa (CX-7): decide como o dia fecha
   kind                   BankAccountKind          @default(BANK)
   /// Só na conta CASH com controle: a contagem às cegas (FC-7)
   blindCount             Boolean                  @default(false)
@@ -1464,8 +1466,11 @@ model BankAccount {
   /// escolhe banco e fica no banco genérico "Operadora de cartão"
   operator               String?
   /// A conta onde a operadora deposita (só na CARD, 12/11/2026): a
-  /// conciliação do extrato dela já sugere a operadora
+  /// conciliação do extrato dela já sugere a operadora. No cartão de crédito
+  /// (CREDIT), a conta que paga a fatura (CX-7)
   settlementAccountId    String?
+  /// O limite do cartão de crédito, em centavos (só na CREDIT, opcional)
+  creditLimit            Int?
   settlementAccount      BankAccount?             @relation("CardSettlement", fields: [settlementAccountId], references: [id], onDelete: SetNull)
   settledCards           BankAccount[]            @relation("CardSettlement")
   bankAccountCashControl BankAccountCashControl[]
@@ -1478,6 +1483,8 @@ model BankAccount {
   transactions           Transaction[]
   /// O extrato importado (CX-6)
   statementLines         BankStatementLine[]
+  /// As faturas importadas do cartão de crédito (CX-7)
+  creditCardInvoices     CreditCardInvoice[]
 
   @@map("bank_accounts")
 }
@@ -3482,6 +3489,7 @@ enum BankAccountKind {
   CASH
   BANK
   CARD
+  CREDIT
 }
 
 /// O que o lançamento é, além do sentido (type)
@@ -5727,9 +5735,13 @@ model ConciliationMemory {
   companyId String
   /// O texto do extrato normalizado: minúsculas, sem acento e sem números
   memoKey   String
-  /// client:<id> ou supplier:<id>
-  party     String
+  /// client:<id> ou supplier:<id>; nulo quando só a categoria foi lembrada
+  party     String?
   partyName String?
+  /// A categoria do lançamento feito pela linha (CX-7): a mesma loja já vem
+  /// com ela na próxima fatura ou no próximo extrato
+  natureId      String?
+  subCategoryId String?
   hits      Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime? @updatedAt
@@ -6328,4 +6340,32 @@ model TrialPageView {
 
   @@index([companyId, createdAt])
   @@map("trial_page_views")
+}
+
+/// A fatura do cartão de crédito importada (CX-7): as datas e o resumo que o
+/// banco imprime. As linhas dela ficam em bank_statement_lines (importId)
+model CreditCardInvoice {
+  id              String      @id @default(uuid())
+  companyId       String
+  bankAccountId   String
+  closingDate     DateTime    @db.Date
+  dueDate         DateTime    @db.Date
+  nextClosingDate DateTime?   @db.Date
+  /// Em centavos, como o banco imprime: anterior − pagamentos + despesas = total
+  previousBalance Int
+  payments        Int
+  charges         Int
+  total           Int
+  minimumPayment  Int?
+  issuer          String
+  importId        String
+  fileName        String?
+  importedAt      DateTime    @default(now())
+  importedByName  String?
+  company         Company     @relation(fields: [companyId], references: [id])
+  bankAccount     BankAccount @relation(fields: [bankAccountId], references: [id])
+
+  @@unique([bankAccountId, closingDate])
+  @@index([companyId])
+  @@map("credit_card_invoices")
 }

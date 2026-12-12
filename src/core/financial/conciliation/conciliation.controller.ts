@@ -31,9 +31,9 @@ import { actorOfUser } from '../cash-control/cash-ledger';
 import { ConciliationService } from './conciliation.service';
 import {
   ConciliationCreateDto,
+  ConciliationFileImportDto,
   ConciliationFilterDto,
   ConciliationConfirmAllDto,
-  ConciliationImportDto,
   ConciliationLiquidateDto,
   ConciliationMatchDto,
   ConciliationOpenFilterDto,
@@ -84,17 +84,32 @@ export class ConciliationController {
       properties: {
         file: { type: 'string', format: 'binary' },
         bankAccountId: { type: 'string' },
+        password: { type: 'string' },
       },
     },
   })
-  @ApiOperation({ summary: 'Importa o OFX e casa sozinho (CX-6)' })
+  @ApiOperation({
+    summary:
+      'Importa o OFX do extrato, ou o PDF da fatura do cartão de crédito, e casa sozinho (CX-6, CX-7)',
+  })
   async import(
     @Req() req,
     @UploadedFile() file: Express.Multer.File,
-    @Body() dto: ConciliationImportDto,
+    @Body() dto: ConciliationFileImportDto,
   ) {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Escolha o arquivo OFX do extrato');
+    }
+    // A fatura do cartão de crédito vem em PDF (CX-7)
+    if (file.buffer.subarray(0, 5).toString('latin1') === '%PDF-') {
+      return this.conciliation.importCardInvoice(
+        req.user.companyId,
+        dto.bankAccountId,
+        file.buffer,
+        dto.password ?? null,
+        file.originalname ?? null,
+        await this.actor(req),
+      );
     }
     // O OFX 1.x costuma vir em Latin-1; o 2.x, em UTF-8
     const raw = file.buffer.toString('utf8');
@@ -115,6 +130,20 @@ export class ConciliationController {
   @ApiOperation({ summary: 'Confirma todas as sugestões da conta (AC-3)' })
   async confirmAll(@Req() req, @Body() dto: ConciliationConfirmAllDto) {
     return this.conciliation.confirmAll(
+      req.user.companyId,
+      dto.bankAccountId,
+      dto.lineIds,
+      await this.actor(req),
+    );
+  }
+
+  @Post('create-suggested')
+  @HasPermission('edit', 'financial:cash_control')
+  @ApiOperation({
+    summary: 'Lança de uma vez as linhas com a categoria lembrada (CX-7)',
+  })
+  async createSuggested(@Req() req, @Body() dto: ConciliationConfirmAllDto) {
+    return this.conciliation.createSuggested(
       req.user.companyId,
       dto.bankAccountId,
       dto.lineIds,

@@ -52,6 +52,7 @@ describe('ConciliationService.create ("Lançar no sistema" vira conta paga, 11/1
           .mockResolvedValue({ id: 'r1', installments: [{ id: 'ri1' }] }),
       },
       receivableHistory: { create: jest.fn() },
+      conciliationMemory: { upsert: jest.fn() },
     };
     prisma.$transaction = jest.fn((fn: any) => fn(prisma));
     const service = new ConciliationService(prisma, {} as any, {} as any);
@@ -89,6 +90,11 @@ describe('ConciliationService.create ("Lançar no sistema" vira conta paga, 11/1
       { status: 'CREATED', transactionId: 'tx-1', payableInstallmentId: 'pi1' },
     );
     expect(prisma.payableHistory.create).toHaveBeenCalled();
+    // A categoria fica lembrada para o mesmo texto (CX-7)
+    expect(prisma.conciliationMemory.upsert.mock.calls[0][0]).toMatchObject({
+      create: { companyId: 'c1', natureId: 'n1', subCategoryId: 's1' },
+      update: { natureId: 'n1', subCategoryId: 's1' },
+    });
   });
 
   it('entrada: cria a conta a receber recebida', async () => {

@@ -18,6 +18,12 @@ import { attachPaidTitle } from '../cash-control/paid-title';
 import { ModuleRef } from '@nestjs/core';
 import { releaseHeldSales } from 'src/core/sale/quotation/payment-hold';
 import { OfxError, businessDaysBetween, parseOfx } from './ofx';
+import { PdfPasswordError, readPdf } from './card-invoice/pdf-text';
+import {
+  CardInvoiceError,
+  isSantander,
+  parseSantander,
+} from './card-invoice/santander';
 import {
   ConciliationCreateDto,
   ConciliationFilterDto,
@@ -117,7 +123,13 @@ export class ConciliationService {
   private async account(companyId: string, id: string) {
     const account = await this.prisma.bankAccount.findFirst({
       where: { id, companyId, isActive: true },
-      select: { id: true, name: true, kind: true },
+      select: {
+        id: true,
+        name: true,
+        kind: true,
+        settlementAccountId: true,
+        creditLimit: true,
+      },
     });
     if (!account) throw new NotFoundException('Conta não encontrada');
     return account;
@@ -414,19 +426,39 @@ export class ConciliationService {
       throw error;
     }
     if (!statement.lines.length) bad('O extrato não tem lançamentos');
+    return this.store(
+      companyId,
+      bankAccountId,
+      statement.lines,
+      fileName,
+      actor,
+    );
+  }
+
+  /**
+   * Guarda as linhas novas (as já importadas, pelo FITID, ficam de fora) e
+   * casa sozinho o que der.
+   */
+  private async store(
+    companyId: string,
+    bankAccountId: string,
+    lines: { fitId: string; date: string; amount: number; memo: string }[],
+    fileName: string | null,
+    actor: CashActor,
+    importId: string = randomUUID(),
+  ) {
     const existing = new Set(
       (
         await this.prisma.bankStatementLine.findMany({
           where: {
             bankAccountId,
-            fitId: { in: statement.lines.map((line) => line.fitId) },
+            fitId: { in: lines.map((line) => line.fitId) },
           },
           select: { fitId: true },
         })
       ).map((row) => row.fitId),
     );
-    const fresh = statement.lines.filter((line) => !existing.has(line.fitId));
-    const importId = randomUUID();
+    const fresh = lines.filter((line) => !existing.has(line.fitId));
     if (fresh.length) {
       await this.prisma.bankStatementLine.createMany({
         data: fresh.map((line) => ({
@@ -451,8 +483,125 @@ export class ConciliationService {
     );
     return {
       imported: fresh.length,
-      duplicates: statement.lines.length - fresh.length,
+      duplicates: lines.length - fresh.length,
       ...result,
+    };
+  }
+
+  /**
+   * A fatura do cartão de crédito em PDF (CX-7): a senha só abre o arquivo e
+   * não é guardada. As linhas entram como as do extrato e casam do mesmo
+   * jeito; as datas e o resumo da fatura ficam guardados. Na primeira fatura
+   * de um cartão sem nenhum lançamento, o saldo inicial vira o da fatura
+   * anterior, para o saldo do sistema fechar com o do banco.
+   */
+  async importCardInvoice(
+    companyId: string,
+    bankAccountId: string,
+    data: Buffer,
+    password: string | null,
+    fileName: string | null,
+    actor: CashActor,
+  ) {
+    const account = await this.account(companyId, bankAccountId);
+    if (account.kind !== 'CREDIT') {
+      bad(
+        'A fatura em PDF é importada na conta do cartão de crédito. Para o extrato do banco, use o arquivo OFX',
+      );
+    }
+    let pdf: Awaited<ReturnType<typeof readPdf>>;
+    try {
+      pdf = await readPdf(data, password);
+    } catch (error) {
+      if (error instanceof PdfPasswordError) {
+        throw new BadRequestException({
+          message: error.message,
+          code: error.wrong ? 'PDF_PASSWORD_WRONG' : 'PDF_PASSWORD',
+        });
+      }
+      bad('Não consegui abrir o PDF da fatura');
+    }
+    if (!isSantander(pdf!.text)) {
+      bad(
+        'Por enquanto o sistema lê a fatura do cartão do Santander. Para a fatura de outro banco, fale com o suporte',
+      );
+    }
+    let invoice: ReturnType<typeof parseSantander>;
+    try {
+      invoice = parseSantander(pdf!);
+    } catch (error) {
+      if (error instanceof CardInvoiceError) bad(error.message);
+      throw error;
+    }
+    if (!invoice.lines.length) bad('A fatura não tem lançamentos');
+
+    // O cartão sem nenhum lançamento começa com a dívida da fatura anterior
+    let openingSet = false;
+    const [transactions, lines] = await Promise.all([
+      this.prisma.transaction.count({ where: { bankAccountId } }),
+      this.prisma.bankStatementLine.count({ where: { bankAccountId } }),
+    ]);
+    if (!transactions && !lines) {
+      const first = invoice.lines.map((line) => line.date).sort()[0];
+      await this.prisma.bankAccount.update({
+        where: { id: bankAccountId },
+        data: {
+          openingBalance: -invoice.previousBalance,
+          openingDate: new Date(`${first}T00:00:00Z`),
+        },
+      });
+      openingSet = true;
+    }
+
+    const importId = randomUUID();
+    const result = await this.store(
+      companyId,
+      bankAccountId,
+      invoice.lines,
+      fileName,
+      actor,
+      importId,
+    );
+    const summary = {
+      dueDate: new Date(`${invoice.dueDate}T00:00:00Z`),
+      nextClosingDate: invoice.nextClosingDate
+        ? new Date(`${invoice.nextClosingDate}T00:00:00Z`)
+        : null,
+      previousBalance: invoice.previousBalance,
+      payments: invoice.payments,
+      charges: invoice.charges,
+      total: invoice.total,
+      minimumPayment: invoice.minimumPayment,
+      issuer: invoice.issuer,
+    };
+    const closingDate = new Date(`${invoice.closingDate}T00:00:00Z`);
+    await this.prisma.creditCardInvoice.upsert({
+      where: { bankAccountId_closingDate: { bankAccountId, closingDate } },
+      create: {
+        companyId,
+        bankAccountId,
+        closingDate,
+        ...summary,
+        importId,
+        fileName,
+        importedByName: actor.name,
+      },
+      // Importada de novo: as linhas novas ficam na importação nova
+      update: summary,
+    });
+    return {
+      ...result,
+      openingSet,
+      invoice: {
+        closingDate: invoice.closingDate,
+        dueDate: invoice.dueDate,
+        nextClosingDate: invoice.nextClosingDate,
+        previousBalance: invoice.previousBalance,
+        payments: invoice.payments,
+        charges: invoice.charges,
+        total: invoice.total,
+        minimumPayment: invoice.minimumPayment,
+      },
     };
   }
 
@@ -486,7 +635,7 @@ export class ConciliationService {
       keys.length
         ? (
             await this.prisma.conciliationMemory.findMany({
-              where: { companyId, memoKey: { in: keys } },
+              where: { companyId, memoKey: { in: keys }, party: { not: null } },
               select: { memoKey: true, party: true },
             })
           ).map((row) => [row.memoKey, row.party])
@@ -579,7 +728,17 @@ export class ConciliationService {
       select: { date: true },
     });
     const to = filter.to ?? (last ? lineDay(last.date) : dayOf(new Date()));
-    const from = filter.from ?? lineDay(addDays(to, -30));
+    // No cartão de crédito, a fatura inteira: a última importada começa na
+    // linha mais antiga dela, que pode ter mais de um mês (CX-7)
+    const invoiceStart =
+      account.kind === 'CREDIT' && !filter.from
+        ? await this.lastInvoiceStart(account.id)
+        : null;
+    const from =
+      filter.from ??
+      (invoiceStart && invoiceStart < to
+        ? invoiceStart
+        : lineDay(addDays(to, -30)));
     const lines = await this.prisma.bankStatementLine.findMany({
       where: {
         bankAccountId: account.id,
@@ -647,11 +806,51 @@ export class ConciliationService {
       select: { id: true, name: true, operator: true },
       orderBy: { name: 'asc' },
     });
+    // A categoria que a empresa já deu ao mesmo texto (CX-7): a linha que
+    // sobrou já vem com ela
+    const categories = await this.rememberedCategories(
+      companyId,
+      lines.filter((line) => line.status === 'UNMATCHED').map((l) => l.memo),
+    );
+    // No cartão de crédito: as faturas importadas e a conta que paga
+    const credit =
+      account.kind === 'CREDIT'
+        ? {
+            payingAccount: account.settlementAccountId
+              ? await this.prisma.bankAccount.findFirst({
+                  where: { id: account.settlementAccountId, companyId },
+                  select: { id: true, name: true },
+                })
+              : null,
+            creditLimit: account.creditLimit,
+            invoices: (
+              await this.prisma.creditCardInvoice.findMany({
+                where: { bankAccountId: account.id },
+                orderBy: { closingDate: 'desc' },
+                take: 6,
+              })
+            ).map((invoice) => ({
+              id: invoice.id,
+              closingDate: lineDay(invoice.closingDate),
+              dueDate: lineDay(invoice.dueDate),
+              nextClosingDate: invoice.nextClosingDate
+                ? lineDay(invoice.nextClosingDate)
+                : null,
+              previousBalance: invoice.previousBalance,
+              payments: invoice.payments,
+              charges: invoice.charges,
+              total: invoice.total,
+              minimumPayment: invoice.minimumPayment,
+              importId: invoice.importId,
+            })),
+          }
+        : null;
     return {
-      account,
+      account: { id: account.id, name: account.name, kind: account.kind },
       from,
       to,
       settlingCards,
+      credit,
       lines: lines.map((line) => ({
         id: line.id,
         date: lineDay(line.date),
@@ -669,10 +868,30 @@ export class ConciliationService {
         matchedBy: line.matchedByName,
         // Reconhecida pelo histórico (MEMORY) ou pelo nome (NAME)
         reason: line.matchReason,
+        suggestedCategory:
+          line.status === 'UNMATCHED'
+            ? (categories.get(usefulMemoKey(line.memo) ?? '') ?? null)
+            : null,
       })),
       // No sistema e não no extrato (CX-6.4): o que não caiu
       systemOnly: pool.sort((a, b) => a.day.localeCompare(b.day)),
     };
+  }
+
+  /** O primeiro dia da última fatura importada no cartão (CX-7). */
+  private async lastInvoiceStart(bankAccountId: string) {
+    const invoice = await this.prisma.creditCardInvoice.findFirst({
+      where: { bankAccountId },
+      orderBy: { closingDate: 'desc' },
+      select: { importId: true },
+    });
+    if (!invoice) return null;
+    const first = await this.prisma.bankStatementLine.findFirst({
+      where: { bankAccountId, importId: invoice.importId },
+      orderBy: { date: 'asc' },
+      select: { date: true },
+    });
+    return first ? lineDay(first.date) : null;
   }
 
   private async line(companyId: string, id: string) {
@@ -707,6 +926,85 @@ export class ConciliationService {
       update: {
         party: target.party,
         partyName: target.partyName,
+        hits: { increment: 1 },
+      },
+    });
+  }
+
+  /** As categorias lembradas para os textos do extrato (CX-7). */
+  private async rememberedCategories(companyId: string, memos: string[]) {
+    const keys = [
+      ...new Set(
+        memos
+          .map((memo) => usefulMemoKey(memo))
+          .filter((key): key is string => !!key),
+      ),
+    ];
+    if (!keys.length) {
+      return new Map<
+        string,
+        { natureId: string; categoryId: string; name: string }
+      >();
+    }
+    const rows = await this.prisma.conciliationMemory.findMany({
+      where: {
+        companyId,
+        memoKey: { in: keys },
+        subCategoryId: { not: null },
+        natureId: { not: null },
+      },
+      select: { memoKey: true, natureId: true, subCategoryId: true },
+    });
+    // Só a categoria que ainda existe na empresa
+    const alive = rows.length
+      ? await this.prisma.subCategory.findMany({
+          where: {
+            companyId,
+            id: { in: rows.map((row) => row.subCategoryId!) },
+          },
+          select: { id: true, description: true, natureId: true },
+        })
+      : [];
+    const byId = new Map(alive.map((row) => [row.id, row]));
+    return new Map(
+      rows
+        .map((row) => {
+          const category = byId.get(row.subCategoryId!);
+          return category && category.natureId === row.natureId
+            ? ([
+                row.memoKey,
+                {
+                  natureId: row.natureId!,
+                  categoryId: category.id,
+                  name: category.description ?? '',
+                },
+              ] as const)
+            : null;
+        })
+        .filter((row): row is NonNullable<typeof row> => !!row),
+    );
+  }
+
+  /** Guarda a categoria dada ao texto do extrato (CX-7). */
+  private async rememberCategory(
+    tx: Tx,
+    companyId: string,
+    memo: string,
+    category: { natureId: string | null; id: string },
+  ) {
+    const key = usefulMemoKey(memo);
+    if (!key || !category.natureId) return;
+    await tx.conciliationMemory.upsert({
+      where: { companyId_memoKey: { companyId, memoKey: key } },
+      create: {
+        companyId,
+        memoKey: key,
+        natureId: category.natureId,
+        subCategoryId: category.id,
+      },
+      update: {
+        natureId: category.natureId,
+        subCategoryId: category.id,
         hits: { increment: 1 },
       },
     });
@@ -834,6 +1132,56 @@ export class ConciliationService {
       }
     }
     return { confirmed, failed };
+  }
+
+  /**
+   * Lança de uma vez as linhas que sobraram e já têm a categoria lembrada
+   * (CX-7), como a confirmação das sugestões (AC-3): cada uma pelo caminho
+   * da linha; a que não der certo fica como estava e volta com o motivo.
+   */
+  async createSuggested(
+    companyId: string,
+    bankAccountId: string,
+    lineIds: string[],
+    actor: CashActor,
+  ) {
+    const account = await this.account(companyId, bankAccountId);
+    const lines = await this.prisma.bankStatementLine.findMany({
+      where: {
+        companyId,
+        bankAccountId: account.id,
+        status: 'UNMATCHED',
+        id: { in: lineIds },
+      },
+      select: { id: true, memo: true },
+      orderBy: { date: 'asc' },
+    });
+    const categories = await this.rememberedCategories(
+      companyId,
+      lines.map((line) => line.memo),
+    );
+    let created = 0;
+    const failed: { id: string; memo: string; message: string }[] = [];
+    for (const line of lines) {
+      const category = categories.get(usefulMemoKey(line.memo) ?? '');
+      if (!category) continue;
+      try {
+        await this.create(
+          companyId,
+          line.id,
+          { natureId: category.natureId, categoryId: category.categoryId },
+          actor,
+        );
+        created++;
+      } catch (error) {
+        failed.push({
+          id: line.id,
+          memo: line.memo,
+          message: (error as Error)?.message ?? 'Não foi possível lançar',
+        });
+      }
+    }
+    return { created, failed };
   }
 
   /** Casa à mão com um lançamento ou uma parcela prevista da conta. */
@@ -1031,6 +1379,7 @@ export class ConciliationService {
         actor,
         origin: 'Lançada pela conciliação bancária',
       });
+      await this.rememberCategory(tx, companyId, line.memo, category!);
       await tx.bankStatementLine.update({
         where: { id: line.id },
         data: {

@@ -248,8 +248,57 @@ describe('AccountService — conta onde cai', () => {
   it('outra operadora não é conta onde cai', async () => {
     const { service } = build({ id: 'card-2', kind: 'CARD', isActive: true });
     await expect(service.create(card('card-2'))).rejects.toThrow(
-      'A conta onde cai é a do banco, não outra operadora de cartão',
+      'Escolha a conta do banco, não outra conta de cartão',
     );
+  });
+
+  it('cartão de crédito (CX-7): sem controle de caixa, com a conta que paga e o limite', async () => {
+    const { service, create } = build({
+      id: 'bank-itau',
+      kind: 'BANK',
+      isActive: true,
+    });
+    await service.create({
+      companyId: 'company-1',
+      name: 'Santander Visa',
+      kind: 'CREDIT',
+      bankId: 'bank-santander',
+      cashControl: true,
+      settlementAccountId: 'bank-itau',
+      creditLimit: 1500000,
+    } as any);
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      kind: 'CREDIT',
+      cashControl: false,
+      bankId: 'bank-santander',
+      settlementAccountId: 'bank-itau',
+      creditLimit: 1500000,
+    });
+  });
+
+  it('a fatura não é paga por outra conta de cartão de crédito', async () => {
+    const { service } = build({ id: 'card-2', kind: 'CREDIT', isActive: true });
+    await expect(
+      service.create({
+        companyId: 'company-1',
+        name: 'Santander Visa',
+        kind: 'CREDIT',
+        bankId: 'bank-santander',
+        settlementAccountId: 'card-2',
+      } as any),
+    ).rejects.toThrow('Escolha a conta do banco, não outra conta de cartão');
+  });
+
+  it('o limite só fica no cartão de crédito', async () => {
+    const { service, create } = build(null);
+    await service.create({
+      companyId: 'company-1',
+      name: 'Itaú',
+      kind: 'BANK',
+      bankId: 'bank-itau',
+      creditLimit: 1000,
+    } as any);
+    expect(create.mock.calls[0][0].data.creditLimit).toBeNull();
   });
 
   it('conta de outra empresa ou inexistente: 404', async () => {

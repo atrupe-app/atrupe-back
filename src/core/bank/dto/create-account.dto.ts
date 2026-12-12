@@ -122,16 +122,29 @@ export class CreateBankAccountDto {
   })
   operator?: string;
 
-  // A conta onde a operadora deposita (só na CARD, 12/11/2026); nulo tira
+  // A conta onde a operadora deposita (só na CARD, 12/11/2026); no cartão
+  // de crédito (CREDIT, CX-7), a conta que paga a fatura; nulo tira
   @IsOptional()
   @IsUUID('all', { message: 'Conta onde cai não encontrada' })
   @ApiProperty({
     description:
-      'Conta bancária da empresa em que a operadora de cartão deposita (só na conta CARD)',
+      'Conta bancária da empresa em que a operadora de cartão deposita (CARD) ou que paga a fatura do cartão de crédito (CREDIT)',
     required: false,
     nullable: true,
   })
   settlementAccountId?: string | null;
+
+  // O limite do cartão de crédito (só na CREDIT, CX-7), em centavos; nulo tira
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @ApiProperty({
+    description: 'Limite do cartão de crédito em centavos (só na conta CREDIT)',
+    required: false,
+    nullable: true,
+  })
+  creditLimit?: number | null;
 
   companyId: string;
 
@@ -171,7 +184,7 @@ export class CreateBankAccountDto {
   @ApiProperty({
     enum: BankAccountKind,
     required: false,
-    description: 'CASH, BANK ou CARD (CX-3)',
+    description: 'CASH, BANK, CARD (CX-3) ou CREDIT (cartão de crédito, CX-7)',
   })
   kind?: BankAccountKind;
 
