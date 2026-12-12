@@ -16,12 +16,15 @@ const get = (path: string, query: Record<string, unknown> = {}) => ({
 });
 
 describe('sinais de acesso automatizado', () => {
-  it('nascem bloqueando só a armadilha', () => {
+  it('nascem bloqueando só a armadilha e o navegador controlado por programa', () => {
     const modes = configOf(null).modes;
     expect(modes.TRAP).toBe('block');
+    expect(modes.AUTOMATED_BROWSER).toBe('block');
     expect(
       Object.entries(modes)
-        .filter(([signal]) => signal !== 'TRAP')
+        .filter(
+          ([signal]) => signal !== 'TRAP' && signal !== 'AUTOMATED_BROWSER',
+        )
         .every(([, mode]) => mode === 'observe'),
     ).toBe(true);
   });
@@ -158,7 +161,7 @@ describe('AccessGuard', () => {
 
   const make = (modes: Record<string, string> = {}) => {
     const access = {
-      isBlocked: jest.fn().mockResolvedValue(false),
+      blockOf: jest.fn().mockResolvedValue(null),
       getConfig: jest
         .fn()
         .mockResolvedValue(
@@ -170,22 +173,27 @@ describe('AccessGuard', () => {
         const config = configOf({
           modes: { ...DEFAULT_CONFIG.modes, ...modes },
         });
-        return config.modes[signal] === 'block';
+        return config.modes[signal] === 'block' ? { definitive: false } : null;
       }),
     };
     return { guard: new AccessGuard(access as any), access };
   };
 
-  const contextOf = (url: string, headers: Record<string, string>) =>
+  const contextOf = (
+    url: string,
+    headers: Record<string, string>,
+    body?: unknown,
+  ) =>
     ({
       getType: () => 'http',
       switchToHttp: () => ({
         getRequest: () => ({
-          method: 'GET',
+          method: body ? 'POST' : 'GET',
           url,
           originalUrl: url,
           headers,
           query: {},
+          body,
         }),
       }),
     }) as any;
@@ -232,13 +240,105 @@ describe('AccessGuard', () => {
 
   it('quem está bloqueado recebe 423 em qualquer rota', async () => {
     const { guard, access } = make();
-    access.isBlocked.mockResolvedValue(true);
+    access.blockOf.mockResolvedValue({ definitive: false });
     const token = tokenOf({ sub: 'u1', companyId: 'c1' });
     await expect(
       guard.canActivate(
         contextOf('/client', { authorization: `Bearer ${token}` }),
       ),
     ).rejects.toMatchObject({ status: 423 });
+  });
+
+  it('o 423 diz quando o bloqueio é o definitivo', async () => {
+    const { guard, access } = make();
+    access.blockOf.mockResolvedValue({ definitive: true });
+    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
+    await expect(
+      guard.canActivate(
+        contextOf('/client', { authorization: `Bearer ${token}` }),
+      ),
+    ).rejects.toMatchObject({
+      status: 423,
+      response: expect.objectContaining({ definitive: true }),
+    });
+  });
+
+  it('o navegador controlado por programa bloqueia na primeira tela', async () => {
+    const { guard, access } = make();
+    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
+    await expect(
+      guard.canActivate(
+        contextOf('/client', {
+          authorization: `Bearer ${token}`,
+          'x-user-agent':
+            'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/120.0 Safari/537.36',
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 423 });
+    expect(access.report).toHaveBeenCalledWith(
+      { userId: 'u1', companyId: 'c1' },
+      'AUTOMATED_BROWSER',
+      expect.stringContaining('HeadlessChrome'),
+      '/client',
+    );
+  });
+
+  it('o navegador que se declara automatizado ao abrir a tela bloqueia', async () => {
+    const { guard, access } = make();
+    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
+    await expect(
+      guard.canActivate(
+        contextOf(
+          '/signup-protection/page-view',
+          { authorization: `Bearer ${token}` },
+          { path: '/clientes', automation: true },
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 423 });
+    expect(access.report).toHaveBeenCalledWith(
+      expect.anything(),
+      'AUTOMATED_BROWSER',
+      expect.stringContaining('/clientes'),
+      '/signup-protection/page-view',
+    );
+  });
+
+  it('um navegador comum não acende o sinal', async () => {
+    const { guard, access } = make();
+    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
+    await expect(
+      guard.canActivate(
+        contextOf(
+          '/signup-protection/page-view',
+          {
+            authorization: `Bearer ${token}`,
+            'x-user-agent':
+              'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36',
+          },
+          { path: '/clientes', automation: false },
+        ),
+      ),
+    ).resolves.toBe(true);
+    expect(access.report).not.toHaveBeenCalled();
+  });
+
+  it('as contas dos testes automáticos ficam fora dos sinais, mas não do bloqueio', async () => {
+    const previousExempt = process.env.ACCESS_GUARD_EXEMPT_USERS;
+    process.env.ACCESS_GUARD_EXEMPT_USERS = 'e2e-1, e2e-2';
+    const { guard, access } = make();
+    const token = tokenOf({ sub: 'e2e-2', companyId: 'c1' });
+    const context = contextOf('/export/all', {
+      authorization: `Bearer ${token}`,
+      'x-user-agent': 'HeadlessChrome/120.0',
+    });
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(access.report).not.toHaveBeenCalled();
+
+    access.blockOf.mockResolvedValue({ definitive: false });
+    await expect(guard.canActivate(context)).rejects.toMatchObject({
+      status: 423,
+    });
+    process.env.ACCESS_GUARD_EXEMPT_USERS = previousExempt;
   });
 
   it('sem a assinatura do sistema acende o sinal; com ela, não', async () => {

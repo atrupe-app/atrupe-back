@@ -1,5 +1,4 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -9,9 +8,6 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  Max,
-  Min,
-  ValidateNested,
 } from 'class-validator';
 
 /** Uma tela aberta pela conta em teste. */
@@ -42,39 +38,18 @@ export class ListReviewsQueryDto {
   status?: 'BLOCKED' | 'RELEASED';
 }
 
-class RulesDto {
-  @IsBoolean() automation: boolean;
-  @IsBoolean() duplicatePhone: boolean;
-  @IsBoolean() sharedIp: boolean;
-  @IsBoolean() blockedDomain: boolean;
-  @IsBoolean() tour: boolean;
-}
-
-class TourDto {
-  @IsInt() @Min(10) @Max(1440) windowMinutes: number;
-  @IsInt() @Min(5) @Max(500) minScreens: number;
-  @IsInt() @Min(0) @Max(100) maxWrites: number;
-}
-
 export class UpdateSignupProtectionDto {
   @IsBoolean() corporateEmailRequired: boolean;
-  @IsBoolean() blockOnSuspicion: boolean;
 
-  @ValidateNested()
-  @Type(() => RulesDto)
-  rules: RulesDto;
-
-  @ValidateNested()
-  @Type(() => TourDto)
-  tour: TourDto;
-
-  @IsInt() @Min(1) @Max(365) sharedIpDays: number;
-
-  @IsArray()
-  @ArrayMaxSize(500)
-  @IsString({ each: true })
-  @MaxLength(255, { each: true })
-  blockedEmailDomains: string[];
+  /**
+   * As regras da análise das contas em teste saíram em 12/12/2026. A tela
+   * antiga ainda as manda: são aceitas e ignoradas.
+   */
+  @IsOptional() @IsBoolean() blockOnSuspicion?: boolean;
+  @IsOptional() rules?: Record<string, unknown>;
+  @IsOptional() tour?: Record<string, unknown>;
+  @IsOptional() @IsInt() sharedIpDays?: number;
+  @IsOptional() @IsArray() blockedEmailDomains?: string[];
 
   @IsArray()
   @ArrayMaxSize(500)

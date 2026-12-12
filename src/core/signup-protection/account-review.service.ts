@@ -7,35 +7,12 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { BetaChannelService } from '../auth/beta-channel.service';
-import { domainIn, emailDomain } from './email-domains';
-import { looksAutomated, normalizeScreenPath, phoneDigits } from './automation';
+import { emailDomain } from './email-domains';
+import { phoneDigits } from './automation';
 import { SignupProtectionService } from './signup-protection.service';
-import { SignupProtectionSettings } from './signup-protection.settings';
 
 /** Por quanto tempo a lista de empresas bloqueadas dispensa nova consulta. */
 const BLOCKED_TTL_MS = 15_000;
-/** Por quanto tempo vale a conferência "esta empresa está em teste". */
-const TRIAL_TTL_MS = 5 * 60_000;
-/** Teto do cache por empresa: passando dele, recomeça vazio. */
-const MAX_ENTRIES = 10_000;
-/**
- * Só empresas criadas há até tantos dias são analisadas: o teste dura 7, e o
- * Super Admin pode estender. Conta antiga (migrada do legado, por exemplo)
- * nunca entra na análise, mesmo sem assinatura paga.
- */
-const MAX_ACCOUNT_AGE_DAYS = 30;
-
-/** Chamadas que não contam como "salvar algo" no passeio. */
-const NOT_A_WRITE = [
-  '/signup-protection',
-  '/activity-monitor',
-  '/auth',
-  '/notifications',
-  '/release-notes',
-  '/ai',
-  '/atendimento',
-  '/academy',
-];
 
 export type ReviewReasonCode =
   | 'AUTOMATION'
@@ -87,28 +64,19 @@ export function underReviewError() {
 }
 
 /**
- * A análise das contas de teste (09/12/2026): na primeira suspeita de que a
- * conta existe só para copiar o sistema, ela é bloqueada, e a tela de
- * bloqueio leva ao suporte. Só contas em teste entram: quem contratou já é
- * uma empresa identificada, com contrato.
+ * As contas em análise: o registro do cadastro do teste (com o aceite dos
+ * Termos) e o bloqueio à mão pelo Super Admin, com a liberação.
  *
- * Os sinais:
- * - navegador automatizado, no cadastro, no login ou nas telas;
- * - celular que já está em outra conta;
- * - IP do cadastro que já abriu outro teste há pouco;
- * - domínio do e-mail na lista de concorrentes;
- * - o passeio: muitas telas diferentes em pouco tempo e quase nada salvo.
- *
- * Liberada pelo suporte, a conta não é mais analisada.
+ * A análise automática das contas em teste (09/12/2026: passeio, celular
+ * repetido, mesma conexão, domínio de concorrente, navegador automatizado)
+ * saiu em 12/12/2026: bloqueava pessoa conhecendo o sistema. A leitura
+ * automatizada é da SEG-4 (AccessGuard), para todas as contas, e os dados do
+ * cadastro viram indícios para o Super Admin (`access-guard/signup-hints`).
  */
 @Injectable()
 export class AccountReviewService {
   private readonly logger = new Logger(AccountReviewService.name);
   private blockedCache: { ids: Set<string>; at: number } | null = null;
-  private readonly trialCache = new Map<
-    string,
-    { analyzed: boolean; at: number }
-  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -147,79 +115,6 @@ export class AccountReviewService {
     if (await this.isBlocked(companyId)) throw underReviewError();
   }
 
-  /**
-   * A empresa está em análise: está em teste (nunca contratou), foi criada há
-   * pouco e o suporte não a liberou.
-   */
-  private async isAnalyzed(companyId: string): Promise<boolean> {
-    const cached = this.trialCache.get(companyId);
-    if (cached && Date.now() - cached.at < TRIAL_TTL_MS) return cached.analyzed;
-
-    const since = new Date(Date.now() - MAX_ACCOUNT_AGE_DAYS * 86_400_000);
-    const [company, paid, trial, review] = await Promise.all([
-      this.prisma.company.findUnique({
-        where: { id: companyId },
-        select: { createdAt: true },
-      }),
-      this.prisma.subscription.findFirst({
-        where: { companyId, plan: { planType: { not: 'TRIAL' } } },
-        select: { id: true },
-      }),
-      this.prisma.subscription.findFirst({
-        where: { companyId, plan: { planType: 'TRIAL' } },
-        select: { id: true },
-      }),
-      this.prisma.accountReview.findUnique({
-        where: { companyId },
-        select: { status: true },
-      }),
-    ]);
-    const analyzed =
-      !!company &&
-      company.createdAt >= since &&
-      !paid &&
-      !!trial &&
-      review?.status !== 'RELEASED';
-
-    if (this.trialCache.size >= MAX_ENTRIES) this.trialCache.clear();
-    this.trialCache.set(companyId, { analyzed, at: Date.now() });
-    return analyzed;
-  }
-
-  /**
-   * Bloqueia a empresa com os motivos. Não bloqueia de novo a que o suporte
-   * liberou: a decisão dele vale sobre a análise automática.
-   */
-  private async block(companyId: string, reasons: ReviewReason[]) {
-    const existing = await this.prisma.accountReview.findUnique({
-      where: { companyId },
-    });
-    if (existing?.status === 'RELEASED') return false;
-
-    const previous = Array.isArray(existing?.reasons)
-      ? (existing!.reasons as unknown as ReviewReason[])
-      : [];
-    const all = [...previous, ...reasons] as unknown as Prisma.InputJsonValue;
-    await this.prisma.accountReview.upsert({
-      where: { companyId },
-      update: { status: 'BLOCKED', reasons: all, blockedAt: new Date() },
-      create: {
-        companyId,
-        status: 'BLOCKED',
-        reasons: all,
-        blockedAt: new Date(),
-      },
-    });
-    this.markBlocked(companyId);
-    await this.leaveBeta(companyId, null);
-    this.logger.warn(
-      `Conta de teste ${companyId} bloqueada para análise: ${reasons
-        .map((r) => `${r.code} (${r.detail})`)
-        .join('; ')}`,
-    );
-    return true;
-  }
-
   private markBlocked(companyId: string) {
     if (this.blockedCache) this.blockedCache.ids.add(companyId);
   }
@@ -245,7 +140,6 @@ export class AccountReviewService {
 
   private markReleased(companyId: string) {
     this.blockedCache?.ids.delete(companyId);
-    this.trialCache.delete(companyId);
   }
 
   private reason(
@@ -285,146 +179,31 @@ export class AccountReviewService {
       },
     });
 
-    const settings = await this.protection.settings();
-    if (!settings.blockOnSuspicion || this.protection.isExempt(email, settings))
-      return { underReview: false, reasons: [] };
-
-    const reasons = await this.signupSignals(
-      { ...input, email, ip },
-      domain,
-      digits,
-      settings,
-    );
-    if (!reasons.length) return { underReview: false, reasons };
-
-    const blocked = await this.block(input.companyId, reasons);
-    return { underReview: blocked, reasons };
-  }
-
-  private async signupSignals(
-    input: SignupRecordInput,
-    domain: string,
-    digits: string | null,
-    settings: SignupProtectionSettings,
-  ): Promise<ReviewReason[]> {
-    const reasons: ReviewReason[] = [];
-    const { rules } = settings;
-
-    if (rules.automation && looksAutomated(input.userAgent, input.automation)) {
-      reasons.push(
-        this.reason(
-          'AUTOMATION',
-          'SIGNUP',
-          input.automation
-            ? 'O navegador do cadastro se declarou automatizado.'
-            : `Navegador do cadastro: ${input.userAgent?.slice(0, 160)}`,
-        ),
-      );
-    }
-
-    if (
-      rules.blockedDomain &&
-      domain &&
-      !this.protection.isAllowedEmail(input.email, settings) &&
-      domainIn(domain, settings.blockedEmailDomains)
-    ) {
-      reasons.push(
-        this.reason(
-          'BLOCKED_DOMAIN',
-          'SIGNUP',
-          `O domínio ${domain} está na lista de bloqueio.`,
-        ),
-      );
-    }
-
-    if (rules.duplicatePhone && digits) {
-      const others = await this.prisma.$queryRaw<
-        { email: string }[]
-      >(Prisma.sql`
-        SELECT "email" FROM "users"
-        WHERE "id" <> ${input.userId}
-          AND regexp_replace(coalesce("phone", ''), '[^0-9]', '', 'g') IN (${digits}, ${`55${digits}`})
-        LIMIT 3`);
-      if (others.length) {
-        reasons.push(
-          this.reason(
-            'DUPLICATE_PHONE',
-            'SIGNUP',
-            `O celular já está na conta de ${others.map((o) => o.email).join(', ')}.`,
-          ),
-        );
-      }
-    }
-
-    if (rules.sharedIp && input.ip) {
-      const since = new Date(Date.now() - settings.sharedIpDays * 86_400_000);
-      const others = await this.prisma.trialSignup.findMany({
-        where: {
-          ipAddress: input.ip,
-          companyId: { not: input.companyId },
-          createdAt: { gte: since },
-        },
-        select: { email: true, emailDomain: true },
-        take: 10,
-      });
-      const relevant = others.filter(
-        (o) => !domainIn(o.emailDomain, settings.exemptEmailDomains),
-      );
-      if (relevant.length) {
-        reasons.push(
-          this.reason(
-            'SHARED_IP',
-            'SIGNUP',
-            `O IP ${input.ip} abriu outro teste nos últimos ${settings.sharedIpDays} dias (${relevant
-              .slice(0, 3)
-              .map((o) => o.email)
-              .join(', ')}).`,
-          ),
-        );
-      }
-    }
-
-    return reasons;
+    // A análise automática saiu (12/12/2026): o cadastro só fica registrado,
+    // com o aceite dos Termos
+    return { underReview: false, reasons: [] };
   }
 
   // ── login ───────────────────────────────────────────────────────────────
 
   /**
-   * No login, depois da senha certa: recusa a empresa bloqueada e bloqueia a
-   * conta de teste que entra por navegador automatizado.
+   * No login, depois da senha certa: recusa a empresa que o Super Admin
+   * bloqueou à mão. A análise automática saiu (12/12/2026).
    */
   async checkLogin(
     user: { email: string; companyId?: string | null; isSystemAdmin: boolean },
-    meta: RequestMeta,
+    _meta: RequestMeta,
   ) {
-    const companyId = user.companyId;
-    if (user.isSystemAdmin || !companyId) return;
-    await this.assertNotUnderReview(companyId);
-
-    const settings = await this.protection.settings();
-    if (!settings.blockOnSuspicion || !settings.rules.automation) return;
-    if (!looksAutomated(meta.userAgent, meta.automation)) return;
-    if (this.protection.isExempt(user.email, settings)) return;
-    if (!(await this.isAnalyzed(companyId))) return;
-
-    const blocked = await this.block(companyId, [
-      this.reason(
-        'AUTOMATION',
-        'LOGIN',
-        meta.automation
-          ? 'O navegador do login se declarou automatizado.'
-          : `Navegador do login: ${meta.userAgent?.slice(0, 160)}`,
-      ),
-    ]);
-    if (blocked) throw underReviewError();
+    if (user.isSystemAdmin || !user.companyId) return;
+    await this.assertNotUnderReview(user.companyId);
   }
 
   // ── navegação ───────────────────────────────────────────────────────────
 
   /**
-   * Cada tela aberta por uma conta em teste. Confere o navegador e o
-   * passeio; na suspeita, bloqueia e recusa, e o front leva à tela de
-   * bloqueio.
+   * Cada tela aberta: só recusa a empresa que o Super Admin bloqueou à mão.
+   * A análise das telas (o "passeio") saiu em 12/12/2026: bloqueava pessoa
+   * conhecendo o sistema. A leitura automatizada é da SEG-4 (AccessGuard).
    */
   async recordPageView(
     user: {
@@ -433,86 +212,12 @@ export class AccountReviewService {
       companyId?: string | null;
       isSystemAdmin?: boolean;
     },
-    path: string,
-    meta: RequestMeta,
+    _path: string,
+    _meta: RequestMeta,
   ): Promise<{ tracked: boolean }> {
-    const companyId = user.companyId;
-    if (user.isSystemAdmin || !companyId) return { tracked: false };
-    await this.assertNotUnderReview(companyId);
-    if (!(await this.isAnalyzed(companyId))) return { tracked: false };
-
-    const settings = await this.protection.settings();
-    if (user.email && this.protection.isExempt(user.email, settings)) {
-      return { tracked: false };
-    }
-
-    const screen = normalizeScreenPath(path);
-    await this.prisma.trialPageView.create({
-      data: { companyId, userId: user.userId, path: screen },
-    });
-    if (!settings.blockOnSuspicion) return { tracked: true };
-
-    const reasons: ReviewReason[] = [];
-    if (
-      settings.rules.automation &&
-      looksAutomated(meta.userAgent, meta.automation)
-    ) {
-      reasons.push(
-        this.reason(
-          'AUTOMATION',
-          'NAVIGATION',
-          meta.automation
-            ? `O navegador se declarou automatizado na tela ${screen}.`
-            : `Navegador na tela ${screen}: ${meta.userAgent?.slice(0, 160)}`,
-        ),
-      );
-    }
-
-    if (settings.rules.tour) {
-      const tour = await this.tourSignal(companyId, settings);
-      if (tour) reasons.push(tour);
-    }
-
-    if (!reasons.length) return { tracked: true };
-    const blocked = await this.block(companyId, reasons);
-    if (blocked) throw underReviewError();
-    return { tracked: true };
-  }
-
-  private async tourSignal(
-    companyId: string,
-    settings: SignupProtectionSettings,
-  ): Promise<ReviewReason | null> {
-    const { windowMinutes, minScreens, maxWrites } = settings.tour;
-    const since = new Date(Date.now() - windowMinutes * 60_000);
-
-    const screens = await this.prisma.trialPageView.findMany({
-      where: { companyId, createdAt: { gte: since } },
-      distinct: ['path'],
-      select: { path: true },
-      take: minScreens,
-    });
-    if (screens.length < minScreens) return null;
-
-    const writes = await this.prisma.userActivityEvent.count({
-      where: {
-        companyId,
-        createdAt: { gte: since },
-        method: { in: ['POST', 'PUT', 'PATCH', 'DELETE'] },
-        NOT: NOT_A_WRITE.map((prefix) => ({
-          endpoint: { startsWith: prefix },
-        })),
-      },
-    });
-    if (writes > maxWrites) return null;
-
-    return this.reason(
-      'TOUR',
-      'NAVIGATION',
-      `${screens.length} telas diferentes em ${windowMinutes} min, com ${writes} ${
-        writes === 1 ? 'registro salvo' : 'registros salvos'
-      }.`,
-    );
+    if (user.isSystemAdmin || !user.companyId) return { tracked: false };
+    await this.assertNotUnderReview(user.companyId);
+    return { tracked: false };
   }
 
   // ── Super Admin ─────────────────────────────────────────────────────────
@@ -582,7 +287,6 @@ export class AccountReviewService {
       },
     });
     this.markBlocked(companyId);
-    this.trialCache.delete(companyId);
     await this.leaveBeta(companyId, actor.userId);
     return review;
   }

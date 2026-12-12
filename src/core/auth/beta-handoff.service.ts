@@ -181,8 +181,9 @@ export class BetaHandoffService {
       claims.sub,
     )) as unknown as AuthUser | null;
     if (!user) throw ticketRefused();
-    if (await this.sessionAccess.isBlockedForAutomation(user.id)) {
-      throw blockedError();
+    const automationBlock = await this.sessionAccess.automationBlockOf(user.id);
+    if (automationBlock) {
+      throw blockedError(automationBlock.definitive);
     }
     const companyId = user.employee?.[0]?.company?.id ?? null;
     await this.betaChannel.assertChannel(companyId);

@@ -7,7 +7,8 @@ import { SessionAccessService } from './session-access.service';
 
 describe('SessionAccessService', () => {
   const prisma = {
-    employee: { findUnique: jest.fn() },
+    employee: { findUnique: jest.fn(), findMany: jest.fn() },
+    accessBlock: { findFirst: jest.fn(), findMany: jest.fn() },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
     ownershipTransfer: { findFirst: jest.fn() },
   };
@@ -302,6 +303,42 @@ describe('SessionAccessService', () => {
       await expect(
         service.transferredAccess('inativo@exemplo.com', 'Senha@123'),
       ).resolves.toBeNull();
+    });
+  });
+
+  describe('automationBlockOf (login de quem está bloqueado)', () => {
+    it('o bloqueio do próprio usuário impede o login', async () => {
+      prisma.accessBlock.findFirst.mockResolvedValue({ definitive: false });
+      await expect(service.automationBlockOf('user-1')).resolves.toEqual({
+        definitive: false,
+      });
+    });
+
+    it('com todas as empresas bloqueadas, não entra; diz se é definitivo', async () => {
+      prisma.accessBlock.findFirst.mockResolvedValue(null);
+      prisma.employee.findMany.mockResolvedValue([
+        { companyId: 'c1' },
+        { companyId: 'c2' },
+      ]);
+      prisma.accessBlock.findMany.mockResolvedValue([
+        { companyId: 'c1', definitive: false },
+        { companyId: 'c2', definitive: true },
+      ]);
+      await expect(service.automationBlockOf('user-1')).resolves.toEqual({
+        definitive: true,
+      });
+    });
+
+    it('com outra empresa livre, entra (o guard recusa a bloqueada)', async () => {
+      prisma.accessBlock.findFirst.mockResolvedValue(null);
+      prisma.employee.findMany.mockResolvedValue([
+        { companyId: 'c1' },
+        { companyId: 'c2' },
+      ]);
+      prisma.accessBlock.findMany.mockResolvedValue([
+        { companyId: 'c1', definitive: false },
+      ]);
+      await expect(service.automationBlockOf('user-1')).resolves.toBeNull();
     });
   });
 });

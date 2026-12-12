@@ -80,8 +80,11 @@ const signup = {
 };
 
 describe('AccountReviewService', () => {
+  // A análise automática das contas em teste saiu em 12/12/2026: o cadastro
+  // só fica registrado, e o bloqueio é o manual do Super Admin. A leitura
+  // automatizada é da SEG-4 (AccessGuard).
   describe('cadastro', () => {
-    it('registra o aceite e libera o cadastro sem sinal', async () => {
+    it('registra o aceite e libera o cadastro', async () => {
       const { prisma, service } = setup();
 
       const result = await service.recordSignup(signup);
@@ -100,107 +103,25 @@ describe('AccountReviewService', () => {
       expect(prisma.accountReview.upsert).not.toHaveBeenCalled();
     });
 
-    it('bloqueia o celular que já está em outra conta, já na requisição seguinte', async () => {
+    it('celular repetido, mesma conexão e navegador automatizado não bloqueiam mais o cadastro', async () => {
       const { prisma, service } = setup();
       prisma.$queryRaw.mockResolvedValue([{ email: 'antigo@outra.com.br' }]);
-      // A lista de bloqueadas já estava em memória antes do cadastro.
-      await expect(
-        service.assertNotUnderReview('c-1'),
-      ).resolves.toBeUndefined();
-
-      const result = await service.recordSignup(signup);
-
-      expect(result.underReview).toBe(true);
-      expect(result.reasons.map((r) => r.code)).toEqual(['DUPLICATE_PHONE']);
-      expect(prisma.accountReview.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { companyId: 'c-1' },
-          create: expect.objectContaining({ status: 'BLOCKED' }),
-        }),
-      );
-      await expect(service.assertNotUnderReview('c-1')).rejects.toThrow(
-        ForbiddenException,
-      );
-    });
-
-    it('bloqueia o IP que abriu outro teste, sem contar as contas da Atrupe', async () => {
-      const { prisma, service } = setup();
-      prisma.trialSignup.findMany.mockResolvedValueOnce([
-        { email: 'qa@teste.atrupe.com.br', emailDomain: 'teste.atrupe.com.br' },
+      prisma.trialSignup.findMany.mockResolvedValue([
+        { email: 'x@outra.com.br', emailDomain: 'outra.com.br' },
       ]);
-      expect((await service.recordSignup(signup)).underReview).toBe(false);
-
-      prisma.trialSignup.findMany.mockResolvedValueOnce([
-        { email: 'outro@xyz.com.br', emailDomain: 'xyz.com.br' },
-      ]);
-      const result = await service.recordSignup({
-        ...signup,
-        companyId: 'c-2',
-      });
-      expect(result.reasons.map((r) => r.code)).toEqual(['SHARED_IP']);
-    });
-
-    it('sem o IP repassado, não compara IP', async () => {
-      const { prisma, service } = setup();
-      await service.recordSignup({ ...signup, ip: null });
-      expect(prisma.trialSignup.findMany).not.toHaveBeenCalled();
-    });
-
-    it('bloqueia o domínio da lista e o navegador automatizado', async () => {
-      const { service } = setup({
-        blockedEmailDomains: ['concorrente.com.br'],
-      });
 
       const result = await service.recordSignup({
         ...signup,
-        email: 'dev@concorrente.com.br',
         userAgent: 'Mozilla/5.0 HeadlessChrome/120',
+        automation: true,
       });
 
-      expect(result.reasons.map((r) => r.code).sort()).toEqual([
-        'AUTOMATION',
-        'BLOCKED_DOMAIN',
-      ]);
-    });
-
-    it('não analisa os domínios isentos nem com o bloqueio desligado', async () => {
-      const isento = setup();
-      isento.prisma.$queryRaw.mockResolvedValue([{ email: 'x@y.com.br' }]);
-      expect(
-        (
-          await isento.service.recordSignup({
-            ...signup,
-            email: 'qa@teste.atrupe.com.br',
-          })
-        ).underReview,
-      ).toBe(false);
-
-      const desligado = setup({ blockOnSuspicion: false });
-      desligado.prisma.$queryRaw.mockResolvedValue([{ email: 'x@y.com.br' }]);
-      expect((await desligado.service.recordSignup(signup)).underReview).toBe(
-        false,
-      );
-    });
-
-    it('a regra desligada não bloqueia', async () => {
-      const { prisma, service } = setup({
-        rules: { ...DEFAULT_SIGNUP_PROTECTION.rules, duplicatePhone: false },
-      });
-      prisma.$queryRaw.mockResolvedValue([{ email: 'antigo@outra.com.br' }]);
-      expect((await service.recordSignup(signup)).underReview).toBe(false);
-      expect(prisma.$queryRaw).not.toHaveBeenCalled();
-    });
-
-    it('não bloqueia de novo a conta que o suporte liberou', async () => {
-      const { prisma, service } = setup();
-      prisma.$queryRaw.mockResolvedValue([{ email: 'antigo@outra.com.br' }]);
-      prisma.accountReview.findUnique.mockResolvedValue({
-        status: 'RELEASED',
-        reasons: [],
-      });
-
-      expect((await service.recordSignup(signup)).underReview).toBe(false);
+      expect(result.underReview).toBe(false);
       expect(prisma.accountReview.upsert).not.toHaveBeenCalled();
+      // O que foi visto fica no registro, para os indícios do Super Admin
+      expect(prisma.trialSignup.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ automation: true }),
+      });
     });
   });
 
@@ -212,70 +133,26 @@ describe('AccountReviewService', () => {
       isSystemAdmin: false,
     };
 
-    it('registra a tela da conta em teste', async () => {
-      const { prisma, service } = setup();
-      await expect(
-        service.recordPageView(user, '/orcamentos/123', { userAgent: CHROME }),
-      ).resolves.toEqual({ tracked: true });
-      expect(prisma.trialPageView.create).toHaveBeenCalledWith({
-        data: { companyId: 'c-1', userId: 'u-1', path: '/orcamentos/:id' },
-      });
-    });
-
-    it('não registra quem já contratou', async () => {
-      const { prisma, service } = setup();
-      prisma.subscription.findFirst.mockResolvedValue({ id: 'sub-paga' });
-      await expect(
-        service.recordPageView(user, '/orcamentos', {}),
-      ).resolves.toEqual({ tracked: false });
-      expect(prisma.trialPageView.create).not.toHaveBeenCalled();
-    });
-
-    it('não analisa a conta antiga, mesmo sem assinatura paga', async () => {
-      const { prisma, service } = setup();
-      prisma.company.findUnique.mockResolvedValue({
-        id: 'c-1',
-        createdAt: new Date('2025-01-01'),
-      });
-      await expect(
-        service.recordPageView(user, '/orcamentos', {}),
-      ).resolves.toEqual({ tracked: false });
-    });
-
-    it('bloqueia o passeio: muitas telas e quase nada salvo', async () => {
+    it('não analisa mais as telas: nem passeio, nem navegador automatizado', async () => {
       const { prisma, service } = setup();
       prisma.trialPageView.findMany.mockResolvedValue(
-        Array.from({ length: 25 }, (_, i) => ({ path: `/tela-${i}` })),
+        Array.from({ length: 40 }, (_, i) => ({ path: `/tela-${i}` })),
       );
-      prisma.userActivityEvent.count.mockResolvedValue(1);
-
-      await expect(
-        service.recordPageView(user, '/tela-24', { userAgent: CHROME }),
-      ).rejects.toThrow(ForbiddenException);
-      const reasons =
-        prisma.accountReview.upsert.mock.calls[0][0].create.reasons;
-      expect(reasons[0].code).toBe('TOUR');
-    });
-
-    it('quem salva o que faz não é passeio', async () => {
-      const { prisma, service } = setup();
-      prisma.trialPageView.findMany.mockResolvedValue(
-        Array.from({ length: 30 }, (_, i) => ({ path: `/tela-${i}` })),
-      );
-      prisma.userActivityEvent.count.mockResolvedValue(8);
-
-      await expect(
-        service.recordPageView(user, '/tela-1', { userAgent: CHROME }),
-      ).resolves.toEqual({ tracked: true });
-    });
-
-    it('bloqueia o navegador que se declara automatizado', async () => {
-      const { service } = setup();
       await expect(
         service.recordPageView(user, '/orcamentos', {
-          userAgent: CHROME,
+          userAgent: 'Mozilla/5.0 HeadlessChrome/120',
           automation: true,
         }),
+      ).resolves.toEqual({ tracked: false });
+      expect(prisma.trialPageView.create).not.toHaveBeenCalled();
+      expect(prisma.accountReview.upsert).not.toHaveBeenCalled();
+    });
+
+    it('recusa a empresa que o Super Admin bloqueou à mão', async () => {
+      const { prisma, service } = setup();
+      prisma.accountReview.findMany.mockResolvedValue([{ companyId: 'c-1' }]);
+      await expect(
+        service.recordPageView(user, '/orcamentos', {}),
       ).rejects.toThrow(ForbiddenException);
     });
   });
@@ -292,18 +169,18 @@ describe('AccountReviewService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('bloqueia a conta de teste que entra por navegador automatizado', async () => {
+    it('o navegador automatizado no login não bloqueia por aqui', async () => {
       const { prisma, service } = setup();
       await expect(
         service.checkLogin(
           { email: 'a@b.com.br', companyId: 'c-1', isSystemAdmin: false },
-          { userAgent: 'Mozilla/5.0 HeadlessChrome/120' },
+          { userAgent: 'Mozilla/5.0 HeadlessChrome/120', automation: true },
         ),
-      ).rejects.toThrow(ForbiddenException);
-      expect(prisma.accountReview.upsert).toHaveBeenCalled();
+      ).resolves.toBeUndefined();
+      expect(prisma.accountReview.upsert).not.toHaveBeenCalled();
     });
 
-    it('o administrador do sistema nunca é analisado', async () => {
+    it('o administrador do sistema nunca é conferido', async () => {
       const { prisma, service } = setup();
       await service.checkLogin(
         { email: 'adm@atrupe.com.br', companyId: null, isSystemAdmin: true },
@@ -345,23 +222,7 @@ describe('AccountReviewService', () => {
     });
   });
 
-  // A API do beta roda o código do dev, sem esta análise: a empresa bloqueada
-  // sai do beta, e a API de sempre aplica o bloqueio (09/12/2026)
   describe('beta', () => {
-    it('a conta bloqueada pela análise sai do beta', async () => {
-      const { betaChannel, service } = setup();
-      betaChannel.status.mockResolvedValue({ enabled: true });
-
-      await expect(
-        service.checkLogin(
-          { email: 'a@b.com.br', companyId: 'c-1', isSystemAdmin: false },
-          { userAgent: 'Mozilla/5.0 HeadlessChrome/120' },
-        ),
-      ).rejects.toThrow(ForbiddenException);
-
-      expect(betaChannel.setCompany).toHaveBeenCalledWith('c-1', false, null);
-    });
-
     it('o bloqueio pelo Super Admin tira a empresa do beta em nome de quem bloqueou', async () => {
       const { betaChannel, service } = setup();
       betaChannel.status.mockResolvedValue({ enabled: true });

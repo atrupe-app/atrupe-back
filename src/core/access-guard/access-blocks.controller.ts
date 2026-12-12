@@ -18,8 +18,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { SystemAdminGuard } from '../auth/guards/system-admin.guard';
 import { AccessGuardService } from './access-guard.service';
 import { SIGNAL_LABEL, Signal } from './access-signals';
+import { HINT_LABEL, signupHintsOf } from './signup-hints';
 
 class ReleaseDto {
+  /** Obrigatório para liberar a segunda vez da empresa (o definitivo). */
   @IsOptional()
   @IsString()
   @MaxLength(300)
@@ -30,8 +32,9 @@ const labelOf = (signal: string) => SIGNAL_LABEL[signal as Signal] ?? signal;
 
 /**
  * Os bloqueios por acesso automatizado (seguranca.md, SEG-4). O Super Admin
- * vê tudo, desbloqueia e ajusta os sinais; o administrador da empresa vê os
- * bloqueios da empresa dele, com o motivo, mas não desbloqueia.
+ * vê tudo, com os indícios do cadastro, desbloqueia (a segunda vez da
+ * empresa só com o motivo escrito) e ajusta os sinais; o administrador da
+ * empresa vê os bloqueios da empresa dele, com o motivo, mas não desbloqueia.
  */
 @ApiTags('Bloqueio por acesso automatizado')
 @ApiBearerAuth()
@@ -52,7 +55,30 @@ export class AccessBlocksController {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
-    return this.withNames(rows);
+    const named = await this.withNames(rows);
+    const companyIds = Array.from(
+      new Set(rows.map((row) => row.companyId).filter(Boolean)),
+    ) as string[];
+    const [hints, history] = await Promise.all([
+      signupHintsOf(this.prisma, companyIds),
+      this.prisma.accessBlock.groupBy({
+        by: ['companyId'],
+        where: { companyId: { in: companyIds } },
+        _count: { _all: true },
+      }),
+    ]);
+    const timesOf = new Map(
+      history.map((row) => [row.companyId, row._count._all]),
+    );
+    return named.map((row) => ({
+      ...row,
+      // Quantas vezes a empresa já foi bloqueada, contando esta
+      companyBlocks: row.companyId ? (timesOf.get(row.companyId) ?? 1) : 1,
+      // Só informação: não bloqueiam nada
+      signupHints: (row.companyId ? (hints.get(row.companyId) ?? []) : []).map(
+        (hint) => ({ ...hint, label: HINT_LABEL[hint.kind] }),
+      ),
+    }));
   }
 
   @Post('blocks/:id/release')
@@ -113,10 +139,13 @@ export class AccessBlocksController {
       userId: string | null;
       companyId: string | null;
       signal: string;
+      triggeredByUserId?: string | null;
     },
   >(rows: T[]) {
+    // No bloqueio da empresa (12/12/2026), o usuário é quem disparou o sinal
+    const personOf = (row: T) => row.userId ?? row.triggeredByUserId ?? null;
     const userIds = Array.from(
-      new Set(rows.map((row) => row.userId).filter(Boolean)),
+      new Set(rows.map(personOf).filter(Boolean)),
     ) as string[];
     const companyIds = Array.from(
       new Set(rows.map((row) => row.companyId).filter(Boolean)),
@@ -138,8 +167,12 @@ export class AccessBlocksController {
     return rows.map((row) => ({
       ...row,
       signalLabel: labelOf(row.signal),
-      userName: row.userId ? (userOf.get(row.userId)?.name ?? null) : null,
-      userEmail: row.userId ? (userOf.get(row.userId)?.email ?? null) : null,
+      userName: personOf(row)
+        ? (userOf.get(personOf(row)!)?.name ?? null)
+        : null,
+      userEmail: personOf(row)
+        ? (userOf.get(personOf(row)!)?.email ?? null)
+        : null,
       companyName: row.companyId
         ? (companyOf.get(row.companyId)?.name ?? null)
         : null,

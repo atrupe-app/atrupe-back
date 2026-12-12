@@ -1,8 +1,8 @@
 /**
  * Os sinais de acesso automatizado (seguranca.md, SEG-4, decisão de
  * 26/10/2026): robô, script ou agente de IA tirando dados mais rápido do que
- * uma pessoa na tela. Ao primeiro sinal que estiver em "bloquear", o usuário é
- * bloqueado na hora; se outro usuário da mesma empresa repetir, a empresa.
+ * uma pessoa na tela. Ao primeiro sinal que estiver em "bloquear", a empresa
+ * inteira é bloqueada na hora (12/12/2026); a segunda vez é definitiva.
  *
  * Cada sinal tem um modo, que o Super Admin troca sem publicar versão:
  * - `block`: bloqueia;
@@ -10,13 +10,16 @@
  * - `off`: nem registra.
  *
  * Nascem bloqueando só os sinais que uma pessoa na tela não dispara de jeito
- * nenhum (a armadilha). Os de volume nascem observando: o número certo sai do
- * uso real, e um número errado bloquearia cliente de verdade.
+ * nenhum: a armadilha e o navegador controlado por programa (12/12/2026). Os
+ * de volume nascem observando: o número certo sai do uso real, e um número
+ * errado bloquearia cliente de verdade. Várias áreas e exportações em pouco
+ * tempo são coisa que pessoa faz: ficam só registradas, como prova.
  *
  * Sem banco e sem relógio: a conta é feita aqui, e o serviço guarda o estado.
  */
 
 export const SIGNALS = [
+  'AUTOMATED_BROWSER',
   'TRAP',
   'NO_CLIENT_SIGNATURE',
   'FAST_PAGING',
@@ -32,6 +35,8 @@ export type Mode = (typeof MODES)[number];
 
 /** O que cada sinal quer dizer, para a tela e para o e-mail. */
 export const SIGNAL_LABEL: Record<Signal, string> = {
+  AUTOMATED_BROWSER:
+    'Navegador controlado por programa (robô ou agente de IA abrindo as telas)',
   TRAP: 'Chamou uma rota que nenhuma tela do sistema usa',
   NO_CLIENT_SIGNATURE: 'Chamou a API sem passar pelo sistema',
   FAST_PAGING: 'Páginas de listagem em sequência, mais rápido do que se lê',
@@ -60,6 +65,7 @@ export type GuardConfig = {
 
 export const DEFAULT_CONFIG: GuardConfig = {
   modes: {
+    AUTOMATED_BROWSER: 'block',
     TRAP: 'block',
     NO_CLIENT_SIGNATURE: 'observe',
     FAST_PAGING: 'observe',

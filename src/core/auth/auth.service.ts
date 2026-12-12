@@ -102,8 +102,11 @@ export class AuthService {
     if (user && (await argon2.verify(user.password, pass))) {
       // Bloqueado por atividade suspeita (seguranca.md, SEG-4): só o Super
       // Admin desbloqueia. Só com a senha certa, como a transferência
-      if (await this.sessionAccess.isBlockedForAutomation(user.id)) {
-        throw blockedError();
+      const automationBlock = await this.sessionAccess.automationBlockOf(
+        user.id,
+      );
+      if (automationBlock) {
+        throw blockedError(automationBlock.definitive);
       }
       const { ...result } = user;
       return result;

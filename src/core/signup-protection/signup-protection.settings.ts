@@ -1,13 +1,6 @@
 /** Chave em `system_settings` com as regras da proteção do cadastro. */
 export const SIGNUP_PROTECTION_SETTING_KEY = 'signup_protection';
 
-export type SuspicionRule =
-  | 'automation'
-  | 'duplicatePhone'
-  | 'sharedIp'
-  | 'blockedDomain'
-  | 'tour';
-
 export interface SignupProtectionSettings {
   /**
    * Barra os e-mails temporários no cadastro. O nome é o antigo: até
@@ -15,45 +8,24 @@ export interface SignupProtectionSettings {
    * passa sempre.
    */
   corporateEmailRequired: boolean;
-  /** Bloqueia a conta de teste no primeiro sinal de suspeita. */
-  blockOnSuspicion: boolean;
-  /** Cada sinal pode ser desligado sem desligar os outros. */
-  rules: Record<SuspicionRule, boolean>;
   /**
-   * O "passeio": muitas telas diferentes em pouco tempo e quase nada salvo.
-   * Bloqueia quando, dentro de `windowMinutes`, a conta abriu ao menos
-   * `minScreens` telas diferentes e salvou no máximo `maxWrites` vezes.
-   */
-  tour: { windowMinutes: number; minScreens: number; maxWrites: number };
-  /** O IP do cadastro já abriu outro teste nestes dias. */
-  sharedIpDays: number;
-  /** Domínios de concorrentes: o cadastro entra bloqueado. */
-  blockedEmailDomains: string[];
-  /**
-   * E-mails liberados pelo suporte: entram mesmo sendo pessoais e não caem
-   * na regra do domínio bloqueado.
+   * E-mails liberados pelo suporte: entram mesmo sendo temporários.
+   *
+   * A análise automática das contas em teste (passeio, celular repetido,
+   * mesma conexão, domínio de concorrente) saiu em 12/12/2026, com as regras
+   * dela; o que fica gravado delas é ignorado. A leitura automatizada é da
+   * SEG-4 (AccessGuard), para todas as contas.
    */
   allowedEmails: string[];
   /**
-   * Domínios que nunca são analisados: as contas da própria Atrupe e as do
-   * teste automático das telas.
+   * Domínios que não passam pela regra do e-mail: as contas da própria
+   * Atrupe e as do teste automático das telas.
    */
   exemptEmailDomains: string[];
 }
 
 export const DEFAULT_SIGNUP_PROTECTION: SignupProtectionSettings = {
   corporateEmailRequired: true,
-  blockOnSuspicion: true,
-  rules: {
-    automation: true,
-    duplicatePhone: true,
-    sharedIp: true,
-    blockedDomain: true,
-    tour: true,
-  },
-  tour: { windowMinutes: 120, minScreens: 25, maxWrites: 2 },
-  sharedIpDays: 30,
-  blockedEmailDomains: [],
   allowedEmails: [],
   exemptEmailDomains: [
     'atrupe.com.br',
@@ -62,22 +34,8 @@ export const DEFAULT_SIGNUP_PROTECTION: SignupProtectionSettings = {
   ],
 };
 
-const RULES: SuspicionRule[] = [
-  'automation',
-  'duplicatePhone',
-  'sharedIp',
-  'blockedDomain',
-  'tour',
-];
-
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
-}
-
-function int(value: unknown, fallback: number, min: number, max: number) {
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(n)));
 }
 
 /** Lista limpa: minúsculas, sem espaço, sem `@` na frente, sem repetição. */
@@ -100,24 +58,11 @@ export function normalizeSettings(raw: unknown): SignupProtectionSettings {
     any
   >;
   const d = DEFAULT_SIGNUP_PROTECTION;
-  const rules = (value.rules ?? {}) as Record<string, unknown>;
-  const tour = (value.tour ?? {}) as Record<string, unknown>;
   return {
     corporateEmailRequired: bool(
       value.corporateEmailRequired,
       d.corporateEmailRequired,
     ),
-    blockOnSuspicion: bool(value.blockOnSuspicion, d.blockOnSuspicion),
-    rules: Object.fromEntries(
-      RULES.map((rule) => [rule, bool(rules[rule], d.rules[rule])]),
-    ) as Record<SuspicionRule, boolean>,
-    tour: {
-      windowMinutes: int(tour.windowMinutes, d.tour.windowMinutes, 10, 1440),
-      minScreens: int(tour.minScreens, d.tour.minScreens, 5, 500),
-      maxWrites: int(tour.maxWrites, d.tour.maxWrites, 0, 100),
-    },
-    sharedIpDays: int(value.sharedIpDays, d.sharedIpDays, 1, 365),
-    blockedEmailDomains: list(value.blockedEmailDomains, d.blockedEmailDomains),
     allowedEmails: list(value.allowedEmails, d.allowedEmails),
     exemptEmailDomains: list(value.exemptEmailDomains, d.exemptEmailDomains),
   };

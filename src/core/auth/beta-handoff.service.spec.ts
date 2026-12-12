@@ -15,7 +15,7 @@ describe('BetaHandoffService', () => {
     status: jest.fn(),
     assertChannel: jest.fn(),
   };
-  const access = { assertLinked: jest.fn(), isBlockedForAutomation: jest.fn() };
+  const access = { assertLinked: jest.fn(), automationBlockOf: jest.fn() };
   const review = { assertNotUnderReview: jest.fn(), checkLogin: jest.fn() };
   const users = { findActiveById: jest.fn() };
   let service: BetaHandoffService;
@@ -144,7 +144,7 @@ describe('BetaHandoffService', () => {
 
     beforeEach(() => {
       channel.isBetaApi.mockReturnValue(true);
-      access.isBlockedForAutomation.mockResolvedValue(false);
+      access.automationBlockOf.mockResolvedValue(null);
       users.findActiveById.mockResolvedValue(user);
     });
 
@@ -218,7 +218,7 @@ describe('BetaHandoffService', () => {
     });
 
     it('recusa o bloqueado, o de fora do beta e o em análise', async () => {
-      access.isBlockedForAutomation.mockResolvedValueOnce(true);
+      access.automationBlockOf.mockResolvedValueOnce({ definitive: false });
       await expect(service.redeem(ticketOf(), meta)).rejects.toThrow();
       channel.assertChannel.mockRejectedValueOnce(new ConflictException());
       await expect(service.redeem(ticketOf(), meta)).rejects.toThrow(

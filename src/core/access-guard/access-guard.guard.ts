@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { AccessGuardService } from './access-guard.service';
+import { looksAutomated } from '../signup-protection/automation';
 import { blockedError } from './blocked-error';
 import {
   isBrowserDirect,
@@ -12,6 +13,36 @@ import {
 } from './access-signals';
 
 export const CLIENT_HEADER = 'x-atrupe-client';
+
+/** A tela que o navegador avisa ter aberto, com o `navigator.webdriver`. */
+const PAGE_VIEW_PATH = '/signup-protection/page-view';
+
+/**
+ * Usuários fora dos sinais: as contas dos testes automáticos (Playwright),
+ * que abrem as telas por programa de propósito. Ids separados por vírgula.
+ */
+const exemptUsers = () =>
+  new Set(
+    (process.env.ACCESS_GUARD_EXEMPT_USERS ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
+
+/**
+ * O navegador de quem está na tela. As chamadas que passam pelo servidor do
+ * site trazem o dele em `x-user-agent` (o `user-agent` é o do servidor); as
+ * que o navegador faz direto trazem o próprio.
+ */
+const browserAgentOf = (request: any, path: string): string | null => {
+  const forwarded = request.headers?.['x-user-agent'];
+  if (typeof forwarded === 'string' && forwarded) return forwarded;
+  if (isBrowserDirect(path)) {
+    const own = request.headers?.['user-agent'];
+    return typeof own === 'string' ? own : null;
+  }
+  return null;
+};
 
 /**
  * A assinatura que o servidor do site manda em cada chamada: o HMAC do token
@@ -35,8 +66,9 @@ const sameText = (a: string, b: string) => {
  * conta própria: um token forjado com o id de outra pessoa não pode
  * bloqueá-la. Sem token, ou com token inválido, não faz nada: a rota recusa.
  *
- * Fora dos freios: o Super Admin e as integrações com chave própria (que não
- * mandam token de usuário).
+ * Fora dos freios: o Super Admin, as integrações com chave própria (que não
+ * mandam token de usuário) e as contas dos testes automáticos
+ * (`ACCESS_GUARD_EXEMPT_USERS`), que ainda respeitam um bloqueio gravado.
  */
 @Injectable()
 export class AccessGuard implements CanActivate {
@@ -63,10 +95,27 @@ export class AccessGuard implements CanActivate {
     if (!userId || claims.isSystemAdmin) return true;
     const who = { userId, companyId: claims.companyId ?? null };
 
-    if (await this.access.isBlocked(who)) throw blockedError();
+    const current = await this.access.blockOf(who);
+    if (current) throw blockedError(current.definitive);
 
     const path = pathOf(request.originalUrl || request.url);
+    if (exemptUsers().has(userId)) return true;
     const signals: { signal: Signal; detail: string }[] = [];
+
+    // Navegador controlado por programa (12/12/2026): o robô se declara na
+    // primeira tela, antes de ler qualquer coisa
+    const agent = browserAgentOf(request, path);
+    if (looksAutomated(agent)) {
+      signals.push({
+        signal: 'AUTOMATED_BROWSER',
+        detail: `navegador ${String(agent).slice(0, 160)}`,
+      });
+    } else if (path === PAGE_VIEW_PATH && request.body?.automation === true) {
+      signals.push({
+        signal: 'AUTOMATED_BROWSER',
+        detail: `o navegador se declarou automatizado (navigator.webdriver) em ${String(request.body?.path ?? '').slice(0, 120)}`,
+      });
+    }
 
     if (isTrap(path)) {
       signals.push({ signal: 'TRAP', detail: `chamou ${path}` });
@@ -97,8 +146,9 @@ export class AccessGuard implements CanActivate {
     signals.push(...found);
 
     for (const { signal, detail } of signals) {
-      if (await this.access.report(who, signal, detail, path)) {
-        throw blockedError();
+      const blocked = await this.access.report(who, signal, detail, path);
+      if (blocked) {
+        throw blockedError(blocked.definitive);
       }
     }
     return true;

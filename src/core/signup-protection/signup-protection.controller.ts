@@ -57,7 +57,9 @@ export class SignupProtectionController {
   @Post('page-view')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Registra a tela aberta por uma conta em teste' })
+  @ApiOperation({
+    summary: 'Registra a tela aberta (o AccessGuard confere o navegador)',
+  })
   pageView(@Req() req, @Body() dto: PageViewDto) {
     const meta = browserMetaOf(req);
     return this.reviews.recordPageView(

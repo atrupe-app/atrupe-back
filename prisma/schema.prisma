@@ -6226,7 +6226,8 @@ model SalesGoal {
 model AccessBlock {
   id           String    @id @default(uuid())
   companyId    String?
-  /// Nulo: a empresa inteira (o segundo usuário dela que disparou um sinal)
+  /// Nulo: a empresa inteira (desde 12/12/2026, todo bloqueio de quem tem
+  /// empresa é da empresa inteira)
   userId       String?
   signal       String
   detail       String
@@ -6234,6 +6235,10 @@ model AccessBlock {
   releasedAt   DateTime?
   releasedById String?
   releaseNote  String?
+  /// Segunda vez da mesma empresa (12/12/2026): não se libera mais
+  definitive        Boolean @default(false)
+  /// No bloqueio da empresa: o usuário que disparou o sinal
+  triggeredByUserId String?
 
   @@index([userId, releasedAt])
   @@index([companyId, releasedAt])

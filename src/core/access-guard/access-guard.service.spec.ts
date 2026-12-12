@@ -1,5 +1,15 @@
 import { AccessGuardService } from './access-guard.service';
 
+/** Confere uma linha contra o `where` que o serviço usa. */
+const matches = (row: any, where: any): boolean =>
+  Object.entries(where).every(([key, value]: [string, any]) => {
+    if (key === 'OR') return value.some((cond: any) => matches(row, cond));
+    if (value && typeof value === 'object' && 'not' in value) {
+      return row[key] !== value.not;
+    }
+    return row[key] === value;
+  });
+
 const make = (savedModes: Record<string, string> = {}) => {
   const blocks: any[] = [];
   const signals: any[] = [];
@@ -18,35 +28,25 @@ const make = (savedModes: Record<string, string> = {}) => {
     },
     accessBlock: {
       create: jest.fn(async ({ data }) => {
-        const row = { id: `b${blocks.length + 1}`, releasedAt: null, ...data };
+        const row = {
+          id: `b${blocks.length + 1}`,
+          releasedAt: null,
+          definitive: false,
+          triggeredByUserId: null,
+          ...data,
+        };
         blocks.push(row);
         return row;
       }),
       count: jest.fn(
-        async ({ where }) =>
-          blocks.filter(
-            (row) =>
-              row.companyId === where.companyId &&
-              row.releasedAt === null &&
-              (where.userId === null
-                ? row.userId === null
-                : row.userId !== null && row.userId !== where.userId.not),
-          ).length,
+        async ({ where }) => blocks.filter((row) => matches(row, where)).length,
       ),
-      findFirst: jest.fn(async ({ where }) => {
-        const match = blocks.find(
-          (row) =>
-            row.releasedAt === null &&
-            where.OR.some(
-              (cond: any) =>
-                (cond.userId && row.userId === cond.userId) ||
-                (cond.companyId &&
-                  row.companyId === cond.companyId &&
-                  row.userId === null),
-            ),
-        );
-        return match ? { id: match.id } : null;
-      }),
+      findFirst: jest.fn(
+        async ({ where }) => blocks.find((row) => matches(row, where)) ?? null,
+      ),
+      findMany: jest.fn(async ({ where }) =>
+        blocks.filter((row) => matches(row, where)),
+      ),
       findUnique: jest.fn(async ({ where }) =>
         blocks.find((row) => row.id === where.id),
       ),
@@ -85,23 +85,32 @@ const make = (savedModes: Record<string, string> = {}) => {
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('AccessGuardService', () => {
-  it('o sinal em bloquear bloqueia o usuário e avisa administradores e Super Admin', async () => {
+  it('o sinal em bloquear bloqueia a empresa e avisa administradores e Super Admin', async () => {
     const { service, blocks, signals, mail, sessionAccess } = make();
     const who = { userId: 'u1', companyId: 'c1' };
 
     await expect(
       service.report(who, 'TRAP', 'chamou /export/all', '/export/all'),
-    ).resolves.toBe(true);
+    ).resolves.toEqual({ definitive: false });
     await flush();
 
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toMatchObject({ userId: 'u1', companyId: 'c1' });
+    expect(blocks[0]).toMatchObject({
+      userId: null,
+      companyId: 'c1',
+      triggeredByUserId: 'u1',
+      definitive: false,
+    });
     expect(signals[0]).toMatchObject({ signal: 'TRAP', mode: 'block' });
     expect(sessionAccess.forgetUser).toHaveBeenCalledWith('u1');
-    expect(await service.isBlocked(who)).toBe(true);
+    // Qualquer pessoa da empresa fica de fora, não só quem disparou
+    expect(await service.isBlocked({ userId: 'u3', companyId: 'c1' })).toBe(
+      true,
+    );
     const to = mail.sendEmail.mock.calls.map((call) => call[0]).sort();
     expect(to).toEqual(['d@x', 's@x']);
     expect(mail.sendEmail.mock.calls[0][2]).toBe('access-blocked');
+    expect(mail.sendEmail.mock.calls[0][3].text).toContain('WhatsApp');
   });
 
   it('o sinal em observar só registra', async () => {
@@ -113,7 +122,7 @@ describe('AccessGuardService', () => {
         '12 páginas',
         '/client',
       ),
-    ).resolves.toBe(false);
+    ).resolves.toBeNull();
     expect(blocks).toHaveLength(0);
     expect(signals[0]).toMatchObject({ mode: 'observe' });
   });
@@ -126,19 +135,26 @@ describe('AccessGuardService', () => {
     expect(signals).toHaveLength(1);
   });
 
-  it('o segundo usuário da mesma empresa bloqueia a empresa inteira', async () => {
+  it('com a empresa já bloqueada, um segundo usuário não abre outro bloqueio', async () => {
     const { service, blocks } = make();
     await service.report({ userId: 'u1', companyId: 'c1' }, 'TRAP', 'a', '/x');
     await service.report({ userId: 'u2', companyId: 'c1' }, 'TRAP', 'b', '/x');
     await flush();
-    expect(blocks.filter((row) => row.userId === null)).toHaveLength(1);
-    // Um terceiro, que não disparou nada, também fica de fora
-    expect(await service.isBlocked({ userId: 'u3', companyId: 'c1' })).toBe(
-      true,
-    );
+    expect(blocks).toHaveLength(1);
   });
 
-  it('o Super Admin desbloqueia', async () => {
+  it('o navegador controlado por programa já nasce bloqueando', async () => {
+    const { service, blocks } = make();
+    await service.report(
+      { userId: 'u1', companyId: 'c1' },
+      'AUTOMATED_BROWSER',
+      'HeadlessChrome',
+      '/client',
+    );
+    expect(blocks).toHaveLength(1);
+  });
+
+  it('o Super Admin libera a primeira vez', async () => {
     const { service, blocks } = make();
     const who = { userId: 'u1', companyId: 'c1' };
     await service.report(who, 'TRAP', 'a', '/x');
@@ -149,6 +165,38 @@ describe('AccessGuardService', () => {
       releaseNote: 'conferido',
     });
     expect(await service.isBlocked(who)).toBe(false);
+  });
+
+  it('a segunda vez da empresa é definitiva e só libera com o motivo escrito', async () => {
+    const { service, blocks, mail } = make();
+    const who = { userId: 'u1', companyId: 'c1' };
+    await service.report(who, 'TRAP', 'a', '/x');
+    await flush();
+    await service.release(blocks[0].id, 'adm', null);
+    mail.sendEmail.mockClear();
+
+    await expect(
+      service.report({ userId: 'u2', companyId: 'c1' }, 'TRAP', 'b', '/x'),
+    ).resolves.toEqual({ definitive: true });
+    await flush();
+    expect(blocks[1]).toMatchObject({ definitive: true });
+    expect(await service.blockOf(who)).toEqual({ definitive: true });
+    expect(mail.sendEmail.mock.calls[0][3].text).toContain('definitivo');
+
+    await expect(
+      service.release(blocks[1].id, 'adm', '  '),
+    ).rejects.toMatchObject({ response: { code: 'NOTE_REQUIRED' } });
+    expect(blocks[1].releasedAt).toBeNull();
+
+    await service.release(blocks[1].id, 'adm', 'cliente explicou o uso');
+    expect(blocks[1].releasedAt).toBeInstanceOf(Date);
+    expect(await service.isBlocked(who)).toBe(false);
+  });
+
+  it('quem não tem empresa é bloqueado sozinho', async () => {
+    const { service, blocks } = make();
+    await service.report({ userId: 'u9', companyId: null }, 'TRAP', 'a', '/x');
+    expect(blocks[0]).toMatchObject({ userId: 'u9', companyId: null });
   });
 
   it('o sinal desligado nem registra', async () => {

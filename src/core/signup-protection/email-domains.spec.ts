@@ -87,21 +87,19 @@ describe('regras gravadas', () => {
   it('completa o que falta com os padrões', () => {
     const settings = normalizeSettings({ corporateEmailRequired: false });
     expect(settings.corporateEmailRequired).toBe(false);
-    expect(settings.blockOnSuspicion).toBe(true);
-    expect(settings.rules.tour).toBe(true);
     expect(settings.exemptEmailDomains).toContain('teste.atrupe.com.br');
   });
 
-  it('limpa as listas e limita os números', () => {
+  it('limpa as listas e ignora as regras da análise que saiu (12/12/2026)', () => {
     const settings = normalizeSettings({
-      blockedEmailDomains: [' @Concorrente.com.br ', 'concorrente.com.br', 7],
-      tour: { windowMinutes: 1, minScreens: 'x', maxWrites: 3 },
+      allowedEmails: [' @Fulano@x.com ', 'fulano@x.com', 7],
+      blockOnSuspicion: true,
+      tour: { windowMinutes: 1 },
     });
-    expect(settings.blockedEmailDomains).toEqual(['concorrente.com.br']);
-    expect(settings.tour).toEqual({
-      windowMinutes: 10,
-      minScreens: 25,
-      maxWrites: 3,
+    expect(settings).toEqual({
+      corporateEmailRequired: true,
+      allowedEmails: ['fulano@x.com'],
+      exemptEmailDomains: expect.any(Array),
     });
   });
 });

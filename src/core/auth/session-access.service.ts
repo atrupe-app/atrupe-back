@@ -179,16 +179,40 @@ export class SessionAccessService {
   }
 
   /**
-   * Bloqueio do usuário por atividade suspeita (seguranca.md, SEG-4), em
-   * qualquer empresa: o login confere aqui. A empresa bloqueada inteira é
-   * conferida a cada requisição, pelo AccessGuard.
+   * Bloqueio por atividade suspeita (seguranca.md, SEG-4) que impede o
+   * login: o do próprio usuário, ou o da empresa quando todas as empresas
+   * dele estão bloqueadas (desde 12/12/2026 o bloqueio é da empresa). Quem
+   * tem outra empresa livre entra, e o AccessGuard recusa a bloqueada.
    */
-  async isBlockedForAutomation(userId: string): Promise<boolean> {
-    const block = await this.prisma.accessBlock.findFirst({
+  async automationBlockOf(
+    userId: string,
+  ): Promise<{ definitive: boolean } | null> {
+    const own = await this.prisma.accessBlock.findFirst({
       where: { userId, releasedAt: null },
-      select: { id: true },
+      select: { definitive: true },
     });
-    return !!block;
+    if (own) return { definitive: own.definitive };
+    const links = await this.prisma.employee.findMany({
+      where: { userId, isActive: true },
+      select: { companyId: true },
+    });
+    const companies = Array.from(new Set(links.map((l) => l.companyId)));
+    if (!companies.length) return null;
+    const blocks = await this.prisma.accessBlock.findMany({
+      where: {
+        companyId: { in: companies },
+        userId: null,
+        releasedAt: null,
+      },
+      select: { companyId: true, definitive: true },
+    });
+    const blocked = new Set(blocks.map((b) => b.companyId));
+    if (!companies.every((id) => blocked.has(id))) return null;
+    return { definitive: blocks.some((b) => b.definitive) };
+  }
+
+  async isBlockedForAutomation(userId: string): Promise<boolean> {
+    return !!(await this.automationBlockOf(userId));
   }
 
   /** Esquece os vínculos conferidos de um usuário: a próxima requisição consulta. */
