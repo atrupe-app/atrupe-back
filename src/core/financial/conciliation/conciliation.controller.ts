@@ -36,6 +36,8 @@ import {
   ConciliationImportDto,
   ConciliationLiquidateDto,
   ConciliationMatchDto,
+  ConciliationOpenFilterDto,
+  ConciliationSettleDto,
   ConciliationTransferDto,
 } from './dto/conciliation.dto';
 
@@ -208,6 +210,39 @@ export class ConciliationController {
     @Body() dto: ConciliationTransferDto,
   ) {
     return this.conciliation.transfer(
+      req.user.companyId,
+      id,
+      dto,
+      await this.actor(req),
+    );
+  }
+
+  @Get('line/:id/open')
+  @HasPermission('view', 'financial:cash_control')
+  @ApiOperation({ summary: 'As contas em aberto do fluxo para a linha' })
+  openInstallments(
+    @Req() req,
+    @Param('id', UUID) id: string,
+    @Query() filter: ConciliationOpenFilterDto,
+  ) {
+    return this.conciliation.openInstallments(
+      req.user.companyId,
+      id,
+      filter.search,
+    );
+  }
+
+  @Post('line/:id/settle')
+  @HasPermission('edit', 'financial:cash_control')
+  @ApiOperation({
+    summary: 'A linha baixa a conta em aberto, com o valor do extrato',
+  })
+  async settle(
+    @Req() req,
+    @Param('id', UUID) id: string,
+    @Body() dto: ConciliationSettleDto,
+  ) {
+    return this.conciliation.settle(
       req.user.companyId,
       id,
       dto,

@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -96,4 +97,39 @@ export class ConciliationTransferDto {
   })
   @IsUUID()
   accountId: string;
+}
+
+/** A busca das contas em aberto do fluxo para a linha (11/12/2026). */
+export class ConciliationOpenFilterDto {
+  @ApiPropertyOptional({
+    description: 'Descrição, cliente, fornecedor ou valor',
+  })
+  @IsOptional()
+  @IsString()
+  search?: string;
+}
+
+/**
+ * A linha baixa uma conta em aberto do fluxo (11/12/2026). O valor que vale
+ * é o do extrato: a diferença para o valor da conta é lançada como
+ * "Diferença no pagamento", com a natureza e a categoria escolhidas.
+ */
+export class ConciliationSettleDto {
+  @ApiProperty({ enum: ['payable', 'receivable'] })
+  @IsIn(['payable', 'receivable'])
+  kind: 'payable' | 'receivable';
+
+  @ApiProperty({ description: 'A parcela em aberto' })
+  @IsUUID()
+  installmentId: string;
+
+  @ApiPropertyOptional({ description: 'A natureza da diferença' })
+  @IsOptional()
+  @IsUUID()
+  differenceNatureId?: string;
+
+  @ApiPropertyOptional({ description: 'A categoria da diferença' })
+  @IsOptional()
+  @IsUUID()
+  differenceCategoryId?: string;
 }

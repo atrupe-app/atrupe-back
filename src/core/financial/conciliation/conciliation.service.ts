@@ -22,8 +22,12 @@ import {
   ConciliationFilterDto,
   ConciliationLiquidateDto,
   ConciliationMatchDto,
+  ConciliationSettleDto,
   ConciliationTransferDto,
 } from './dto/conciliation.dto';
+import { PayableService } from '../payable/payable.service';
+import { ReceivableService } from '../receivable/receivable.service';
+import { PlanControlService } from '../../plan/plan-control.service';
 
 import { rankByName, usefulMemoKey } from './conciliation-name';
 import { decideMatch } from './conciliation-decision';
@@ -41,6 +45,21 @@ const SUGGEST_DAYS = 10;
 // A outra ponta da transferência entre as contas: o PIX cai no mesmo dia;
 // a folga cobre o fim de semana e o feriado
 const PAIR_DAYS = 3;
+// As contas em aberto que a busca mostra de uma vez
+const OPEN_LIMIT = 30;
+
+/** "102,50", "1.020,00" e "102.5" → centavos; o que não é valor, nulo */
+const searchCents = (text: string) => {
+  const clean = text.replace(/[R$\s]/g, '');
+  if (!/^\d{1,3}(\.\d{3})*(,\d{1,2})?$|^\d+([.,]\d{1,2})?$/.test(clean)) {
+    return null;
+  }
+  const normalized = clean.includes(',')
+    ? clean.replace(/\./g, '').replace(',', '.')
+    : clean;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? Math.round(value * 100) : null;
+};
 
 const addDays = (day: string, days: number) => {
   const date = new Date(`${day}T12:00:00Z`);
@@ -1092,6 +1111,259 @@ export class ConciliationService {
         : []),
     ]);
     return { ...(await this.lineView(id)), pairLineId: closest?.id ?? null };
+  }
+
+  /**
+   * As contas em aberto do fluxo para a linha que sobrou (11/12/2026): a
+   * pagar para o débito, a receber para o crédito, de qualquer data e de
+   * qualquer conta. As do mesmo valor vêm primeiro; depois, as de vencimento
+   * mais perto da data do extrato. A busca filtra pela descrição, pelo
+   * cliente ou fornecedor e pelo valor.
+   */
+  async openInstallments(companyId: string, id: string, search?: string) {
+    const line = await this.line(companyId, id);
+    const kind: 'payable' | 'receivable' =
+      line.amount < 0 ? 'payable' : 'receivable';
+    const text = search?.trim() ?? '';
+    const cents = text ? searchCents(text) : null;
+    const contains = { contains: text, mode: 'insensitive' as const };
+    const used = await this.linked(line.bankAccountId);
+    const base = {
+      status: { in: ['PENDING', 'OVERDUE'] as ('PENDING' | 'OVERDUE')[] },
+      ...(cents !== null ? { amount: cents } : {}),
+    };
+    const rows =
+      kind === 'payable'
+        ? (
+            await this.prisma.payableInstallment.findMany({
+              where: {
+                ...base,
+                payable: {
+                  companyId,
+                  status: { not: 'CANCELED' },
+                  ...(text && cents === null
+                    ? {
+                        OR: [
+                          { description: contains },
+                          { supplier: { name: contains } },
+                        ],
+                      }
+                    : {}),
+                },
+              },
+              select: {
+                id: true,
+                amount: true,
+                dueDate: true,
+                installmentNumber: true,
+                payable: {
+                  select: {
+                    description: true,
+                    installmentQty: true,
+                    supplier: { select: { name: true } },
+                  },
+                },
+              },
+              take: 500,
+            })
+          ).map((row) => ({
+            id: row.id,
+            amount: Math.round(row.amount),
+            dueDate: row.dueDate,
+            description: row.payable?.description ?? '',
+            party: row.payable?.supplier?.name ?? null,
+            installment: `${row.installmentNumber}/${row.payable?.installmentQty ?? 1}`,
+          }))
+        : (
+            await this.prisma.receivableInstallment.findMany({
+              where: {
+                ...base,
+                receivable: {
+                  companyId,
+                  status: { not: 'CANCELED' },
+                  ...(text && cents === null
+                    ? {
+                        OR: [
+                          { description: contains },
+                          { client: { name: contains } },
+                        ],
+                      }
+                    : {}),
+                },
+              },
+              select: {
+                id: true,
+                amount: true,
+                dueDate: true,
+                installmentNumber: true,
+                receivable: {
+                  select: {
+                    description: true,
+                    installmentQty: true,
+                    client: { select: { name: true } },
+                  },
+                },
+              },
+              take: 500,
+            })
+          ).map((row) => ({
+            id: row.id,
+            amount: Math.round(row.amount),
+            dueDate: row.dueDate,
+            description: row.receivable?.description ?? '',
+            party: row.receivable?.client?.name ?? null,
+            installment: `${row.installmentNumber}/${row.receivable?.installmentQty ?? 1}`,
+          }));
+    const value = Math.abs(line.amount);
+    const lineTime = line.date.getTime();
+    const items = rows
+      .filter((row) => !used.has(row.id))
+      .sort(
+        (a, b) =>
+          Number(b.amount === value) - Number(a.amount === value) ||
+          Math.abs(a.dueDate.getTime() - lineTime) -
+            Math.abs(b.dueDate.getTime() - lineTime),
+      )
+      .slice(0, OPEN_LIMIT)
+      .map((row) => ({
+        kind,
+        id: row.id,
+        description: row.description,
+        party: row.party,
+        installment: row.installment,
+        dueDate: dayOf(row.dueDate),
+        amount: row.amount,
+        difference: value - row.amount,
+      }));
+    return { kind, lineAmount: value, items };
+  }
+
+  /**
+   * A linha baixa a conta em aberto escolhida (11/12/2026), pela baixa de
+   * sempre do a pagar e do a receber: na data e na conta do extrato. O valor
+   * que vale é o do extrato; a diferença para o valor da conta vira a
+   * "Diferença no pagamento" (juros, multa, desconto), com a natureza e a
+   * categoria escolhidas, e não muda o valor da conta.
+   */
+  async settle(
+    companyId: string,
+    id: string,
+    dto: ConciliationSettleDto,
+    actor: CashActor,
+  ) {
+    const line = await this.line(companyId, id);
+    if (line.status !== 'UNMATCHED') bad('Esta linha já está conciliada');
+    const expected = line.amount < 0 ? 'payable' : 'receivable';
+    if (dto.kind !== expected) {
+      bad(
+        line.amount < 0
+          ? 'O débito do extrato baixa uma conta a pagar'
+          : 'O crédito do extrato baixa uma conta a receber',
+      );
+    }
+    const installment =
+      dto.kind === 'payable'
+        ? await this.prisma.payableInstallment.findFirst({
+            where: { id: dto.installmentId, payable: { companyId } },
+            select: { amount: true, status: true, paymentConditionId: true },
+          })
+        : await this.prisma.receivableInstallment.findFirst({
+            where: { id: dto.installmentId, receivable: { companyId } },
+            select: { amount: true, status: true, paymentConditionId: true },
+          });
+    if (!installment) throw new NotFoundException('Conta não encontrada');
+    if (installment.status !== 'PENDING' && installment.status !== 'OVERDUE') {
+      bad('Esta conta já foi baixada ou cancelada');
+    }
+    const value = Math.round(installment.amount);
+    const difference = Math.abs(line.amount) - value;
+    if (difference !== 0) {
+      if (!dto.differenceNatureId || !dto.differenceCategoryId) {
+        bad('Informe a natureza e a categoria da diferença');
+      }
+      await this.moduleRef
+        .get(PlanControlService, { strict: false })
+        .enforceFeature(companyId, 'payment_difference');
+    }
+    // A forma da baixa: a da conta, se o banco do extrato a aceita; senão a
+    // padrão do banco. Só a que baixa na hora: o extrato é dinheiro que já
+    // passou pela conta
+    const configs = await this.prisma.bankAccountCashControl.findMany({
+      where: { bankAccountId: line.bankAccountId },
+      select: {
+        paymentConditionId: true,
+        isDefault: true,
+        acceptPayments: true,
+        paymentType: true,
+        acceptIncomes: true,
+        incomeType: true,
+      },
+    });
+    const usable = configs.filter((config) =>
+      dto.kind === 'payable'
+        ? config.acceptPayments && config.paymentType !== 'PROVISION'
+        : config.acceptIncomes && config.incomeType !== 'PROVISION',
+    );
+    const config =
+      usable.find(
+        (item) => item.paymentConditionId === installment.paymentConditionId,
+      ) ??
+      usable.find((item) => item.isDefault) ??
+      usable[0];
+    if (!config) {
+      bad(
+        `Esta conta não tem forma de pagamento que ${dto.kind === 'payable' ? 'pague' : 'receba'} na hora: configure em Bancos e contas`,
+      );
+    }
+    const day = lineDay(line.date);
+    const payment = {
+      amount: value,
+      paidDate: day,
+      paymentConditionId: config!.paymentConditionId,
+      bankAccountId: line.bankAccountId,
+      ...(difference !== 0
+        ? {
+            difference,
+            differenceNatureId: dto.differenceNatureId,
+            differenceCategoryId: dto.differenceCategoryId,
+          }
+        : {}),
+    };
+    if (dto.kind === 'payable') {
+      await this.moduleRef
+        .get(PayableService, { strict: false })
+        .payInstallment(dto.installmentId, payment, actor.id, actor.name);
+    } else {
+      await this.moduleRef
+        .get(ReceivableService, { strict: false })
+        .payInstallment(dto.installmentId, payment, actor.id, actor.name);
+    }
+    const paid =
+      dto.kind === 'payable'
+        ? await this.prisma.payableInstallment.findUnique({
+            where: { id: dto.installmentId },
+            select: { transactionId: true },
+          })
+        : await this.prisma.receivableInstallment.findUnique({
+            where: { id: dto.installmentId },
+            select: { transactionId: true },
+          });
+    await this.prisma.bankStatementLine.update({
+      where: { id: line.id },
+      data: {
+        status: 'MATCHED',
+        transactionId: paid?.transactionId ?? null,
+        ...(dto.kind === 'payable'
+          ? { payableInstallmentId: dto.installmentId }
+          : { receivableInstallmentId: dto.installmentId }),
+        matchedAt: new Date(),
+        matchedByName: actor.name,
+      },
+    });
+    if (dto.kind === 'receivable') {
+      await releaseHeldSales(this.moduleRef, this.prisma, [dto.installmentId]);
+    }
+    return { ...(await this.lineView(id)), difference };
   }
 
   private async lineView(id: string) {

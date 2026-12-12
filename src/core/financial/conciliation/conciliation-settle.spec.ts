@@ -1,0 +1,292 @@
+import { BadRequestException } from '@nestjs/common';
+import { ConciliationService } from './conciliation.service';
+import { PayableService } from '../payable/payable.service';
+import { ReceivableService } from '../receivable/receivable.service';
+import { PlanControlService } from '../../plan/plan-control.service';
+
+describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)', () => {
+  const actor = { id: 'u1', name: 'Ana' } as any;
+  const line = (amount: number, status = 'UNMATCHED') => ({
+    id: 'l1',
+    companyId: 'c1',
+    bankAccountId: 'acc-a',
+    date: new Date('2026-12-10T00:00:00Z'),
+    amount,
+    memo: 'TARIFA MENSAL',
+    status,
+  });
+  const build = (
+    statement: any,
+    installment: any = {
+      amount: 10000,
+      status: 'PENDING',
+      paymentConditionId: 'pc-boleto',
+    },
+    configs: any[] = [
+      {
+        paymentConditionId: 'pc-debito',
+        isDefault: true,
+        acceptPayments: true,
+        paymentType: 'PAYSOFF',
+        acceptIncomes: true,
+        incomeType: 'PAYSOFF',
+      },
+    ],
+  ) => {
+    const prisma: any = {
+      bankStatementLine: {
+        findFirst: jest.fn().mockResolvedValue(statement),
+        findMany: jest.fn().mockResolvedValue([]),
+        update: jest.fn().mockResolvedValue({}),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(statement),
+      },
+      payableInstallment: {
+        findFirst: jest.fn().mockResolvedValue(installment),
+        findUnique: jest.fn().mockResolvedValue({ transactionId: 'tx-1' }),
+      },
+      receivableInstallment: {
+        findFirst: jest.fn().mockResolvedValue(installment),
+        findUnique: jest.fn().mockResolvedValue({ transactionId: 'tx-2' }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      bankAccountCashControl: {
+        findMany: jest.fn().mockResolvedValue(configs),
+      },
+    };
+    const payable = { payInstallment: jest.fn().mockResolvedValue({}) };
+    const receivable = { payInstallment: jest.fn().mockResolvedValue({}) };
+    const plan = { enforceFeature: jest.fn().mockResolvedValue(undefined) };
+    const moduleRef: any = {
+      get: jest.fn((token) =>
+        token === PayableService
+          ? payable
+          : token === ReceivableService
+            ? receivable
+            : token === PlanControlService
+              ? plan
+              : undefined,
+      ),
+    };
+    const service = new ConciliationService(prisma, {} as any, moduleRef);
+    return { service, prisma, payable, receivable, plan };
+  };
+
+  it('mesmo valor: baixa a conta na data e no banco do extrato', async () => {
+    const { service, prisma, payable, plan } = build(line(-10000));
+    await service.settle(
+      'c1',
+      'l1',
+      { kind: 'payable', installmentId: 'i1' },
+      actor,
+    );
+    expect(payable.payInstallment).toHaveBeenCalledWith(
+      'i1',
+      {
+        amount: 10000,
+        paidDate: '2026-12-10',
+        paymentConditionId: 'pc-debito',
+        bankAccountId: 'acc-a',
+      },
+      'u1',
+      'Ana',
+    );
+    expect(plan.enforceFeature).not.toHaveBeenCalled();
+    expect(prisma.bankStatementLine.update).toHaveBeenCalledWith({
+      where: { id: 'l1' },
+      data: expect.objectContaining({
+        status: 'MATCHED',
+        transactionId: 'tx-1',
+        payableInstallmentId: 'i1',
+      }),
+    });
+  });
+
+  it('valor diferente: a conta baixa pelo valor dela e a diferença vai à parte', async () => {
+    const { service, payable, plan } = build(line(-10200));
+    const result = await service.settle(
+      'c1',
+      'l1',
+      {
+        kind: 'payable',
+        installmentId: 'i1',
+        differenceNatureId: 'n-juros',
+        differenceCategoryId: 'c-juros',
+      },
+      actor,
+    );
+    // O banco: 100,00 da conta + 2,00 de diferença = 102,00 do extrato
+    expect(payable.payInstallment.mock.calls[0][1]).toMatchObject({
+      amount: 10000,
+      difference: 200,
+      differenceNatureId: 'n-juros',
+      differenceCategoryId: 'c-juros',
+    });
+    expect(plan.enforceFeature).toHaveBeenCalledWith(
+      'c1',
+      'payment_difference',
+    );
+    expect(result.difference).toBe(200);
+  });
+
+  it('recebeu menos: diferença negativa, pelo a receber', async () => {
+    const { service, receivable } = build(line(9500));
+    await service.settle(
+      'c1',
+      'l1',
+      {
+        kind: 'receivable',
+        installmentId: 'i2',
+        differenceNatureId: 'n-desc',
+        differenceCategoryId: 'c-desc',
+      },
+      actor,
+    );
+    expect(receivable.payInstallment.mock.calls[0][1]).toMatchObject({
+      amount: 10000,
+      difference: -500,
+    });
+  });
+
+  it('a forma da própria conta vale quando o banco a aceita', async () => {
+    const { service, payable } = build(line(-10000), undefined, [
+      {
+        paymentConditionId: 'pc-debito',
+        isDefault: true,
+        acceptPayments: true,
+        paymentType: 'PAYSOFF',
+      },
+      {
+        paymentConditionId: 'pc-boleto',
+        isDefault: false,
+        acceptPayments: true,
+        paymentType: 'PAYSOFF',
+      },
+    ]);
+    await service.settle(
+      'c1',
+      'l1',
+      { kind: 'payable', installmentId: 'i1' },
+      actor,
+    );
+    expect(payable.payInstallment.mock.calls[0][1].paymentConditionId).toBe(
+      'pc-boleto',
+    );
+  });
+
+  it('recusa: diferença sem natureza, débito com conta a receber, conta já paga, banco sem forma', async () => {
+    await expect(
+      build(line(-10200)).service.settle(
+        'c1',
+        'l1',
+        { kind: 'payable', installmentId: 'i1' },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      build(line(-10000)).service.settle(
+        'c1',
+        'l1',
+        { kind: 'receivable', installmentId: 'i1' },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      build(line(-10000), {
+        amount: 10000,
+        status: 'PAID',
+        paymentConditionId: null,
+      }).service.settle(
+        'c1',
+        'l1',
+        { kind: 'payable', installmentId: 'i1' },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      build(line(-10000), undefined, [
+        {
+          paymentConditionId: 'pc',
+          isDefault: true,
+          acceptPayments: true,
+          paymentType: 'PROVISION',
+        },
+      ]).service.settle(
+        'c1',
+        'l1',
+        { kind: 'payable', installmentId: 'i1' },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ConciliationService.openInstallments', () => {
+  it('o débito busca o a pagar; o mesmo valor vem primeiro, depois o vencimento mais perto', async () => {
+    const statement = {
+      id: 'l1',
+      companyId: 'c1',
+      bankAccountId: 'acc-a',
+      date: new Date('2026-12-10T00:00:00Z'),
+      amount: -10200,
+      status: 'UNMATCHED',
+    };
+    const row = (id: string, amount: number, due: string) => ({
+      id,
+      amount,
+      dueDate: new Date(`${due}T12:00:00Z`),
+      installmentNumber: 1,
+      payable: {
+        description: id,
+        installmentQty: 1,
+        supplier: { name: 'Banco' },
+      },
+    });
+    const prisma: any = {
+      bankStatementLine: {
+        findFirst: jest.fn().mockResolvedValue(statement),
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ payableInstallmentId: 'used' }]),
+      },
+      payableInstallment: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            row('longe', 10000, '2026-11-01'),
+            row('perto', 10000, '2026-12-09'),
+            row('igual', 10200, '2026-10-01'),
+            row('used', 10200, '2026-12-10'),
+          ]),
+      },
+    };
+    const service = new ConciliationService(prisma, {} as any, {} as any);
+    const result = await service.openInstallments('c1', 'l1');
+    expect(result.kind).toBe('payable');
+    expect(result.items.map((item) => item.id)).toEqual([
+      'igual',
+      'perto',
+      'longe',
+    ]);
+    expect(result.items[1].difference).toBe(200);
+  });
+
+  it('a busca por valor filtra pelo valor exato', async () => {
+    const prisma: any = {
+      bankStatementLine: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'l1',
+          bankAccountId: 'a',
+          date: new Date(),
+          amount: 5000,
+        }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      receivableInstallment: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const service = new ConciliationService(prisma, {} as any, {} as any);
+    await service.openInstallments('c1', 'l1', 'R$ 1.020,50');
+    expect(
+      prisma.receivableInstallment.findMany.mock.calls[0][0].where.amount,
+    ).toBe(102050);
+  });
+});
