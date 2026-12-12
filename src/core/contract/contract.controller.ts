@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  NotFoundException,
   Param,
   Post,
   Req,
@@ -9,6 +10,7 @@ import {
   Body,
 } from '@nestjs/common';
 import { ContractService } from './contract.service';
+import { ContractHistoryService } from './contract-history.service';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { SystemAdminGuard } from '../auth/guards/system-admin.guard';
 import { Response, Request } from 'express';
@@ -30,7 +32,10 @@ interface RequestWithUser extends Request {
 @ApiBearerAuth()
 @Controller('contract')
 export class ContractController {
-  constructor(private readonly contractService: ContractService) {}
+  constructor(
+    private readonly contractService: ContractService,
+    private readonly contractHistory: ContractHistoryService,
+  ) {}
 
   // Criar versão de contrato define o texto que todos os clientes aceitam:
   // é ato de admin do sistema, não de qualquer usuário autenticado.
@@ -61,5 +66,36 @@ export class ContractController {
   @Get('accepted')
   async getAcceptedContract(@Req() req: RequestWithUser) {
     return this.contractService.getAcceptedContract(req.user.userId, req);
+  }
+
+  /**
+   * O histórico do contrato da empresa da sessão (12/12/2026): o aceite do
+   * primeiro contrato, a atualização para a versão em vigor e os outros
+   * aceites. É da empresa, como o contrato aceito: quem vê a assinatura vê.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('history')
+  async getHistory(@Req() req: RequestWithUser) {
+    if (!req.user.companyId) {
+      throw new NotFoundException('Empresa não encontrada');
+    }
+    return this.contractHistory.history(req.user.companyId);
+  }
+
+  /**
+   * O mesmo histórico nos dados do cliente no Super Admin, com o navegador,
+   * o resumo do texto aceito e o contratante de cada aceite.
+   */
+  @UseGuards(JwtAuthGuard, SystemAdminGuard)
+  @Get('companies/:companyId/history')
+  async getCompanyHistory(@Param('companyId') companyId: string) {
+    return this.contractHistory.history(companyId, { detailed: true });
+  }
+
+  /** O texto de uma versão do contrato, para ler o que foi aceito. */
+  @UseGuards(JwtAuthGuard)
+  @Get('versions/:id')
+  async getVersion(@Param('id') id: string) {
+    return this.contractHistory.version(id);
   }
 }
