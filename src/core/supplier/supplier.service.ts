@@ -452,6 +452,9 @@ export class SupplierService {
 
     // Transformar para o formato esperado pelo front
     return {
+      // O id volta junto: quem cria o fornecedor de outra tela (a despesa
+      // fixa) o escolhe na hora (11/12/2026); sem ele, a tela não preenchia
+      id: supplier.id,
       type: supplier.type,
       status: supplier.status,
       createdAt: supplier.createdAt,

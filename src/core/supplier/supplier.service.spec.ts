@@ -145,4 +145,22 @@ describe('SupplierService', () => {
       });
     });
   });
+
+  // A despesa fixa cria o fornecedor por cima e o escolhe pelo id que volta
+  // (11/12/2026): sem o id, a tela não preenchia o fornecedor criado
+  it('o fornecedor montado devolve o id', async () => {
+    (service.findOne as jest.Mock).mockRestore();
+    prisma.paymentCondition = { findMany: jest.fn().mockResolvedValue([]) };
+    prisma.supplier.findUnique.mockResolvedValue(
+      fornecedor({
+        contacts: [],
+        address: [],
+        paymentConditions: [],
+        category: null,
+      }),
+    );
+    const result: any = await service.findOne('forn-1');
+    expect(result.id).toBe('forn-1');
+    expect(result.general.name).toBe('Vivo');
+  });
 });
