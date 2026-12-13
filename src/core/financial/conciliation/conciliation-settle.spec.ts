@@ -34,6 +34,8 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
     ],
   ) => {
     const prisma: any = {
+      // O extrato do banco não tem fatura de cartão (CX-7.7)
+      creditCardInvoice: { findFirst: jest.fn().mockResolvedValue(null) },
       bankStatementLine: {
         findFirst: jest.fn().mockResolvedValue(statement),
         findMany: jest.fn().mockResolvedValue([]),

@@ -589,6 +589,7 @@ export class ConciliationService {
       // Importada de novo: as linhas novas ficam na importação nova
       update: summary,
     });
+    await this.placeOnInvoice(bankAccountId, importId);
     return {
       ...result,
       openingSet,
@@ -894,6 +895,34 @@ export class ConciliationService {
     return first ? lineDay(first.date) : null;
   }
 
+  /**
+   * A compra do cartão de crédito sai do banco no vencimento da fatura
+   * (CX-7.7): a parcela da linha guarda essa data, e o fluxo por data de
+   * pagamento a posiciona ali. A data da compra continua no vencimento da
+   * parcela e no lançamento.
+   */
+  private async placeOnInvoice(bankAccountId: string, importId: string) {
+    const invoice = await this.prisma.creditCardInvoice.findFirst({
+      where: { bankAccountId, importId },
+      select: { dueDate: true },
+    });
+    if (!invoice) return;
+    const lines = await this.prisma.bankStatementLine.findMany({
+      where: { bankAccountId, importId, transactionId: { not: null } },
+      select: { transactionId: true },
+    });
+    const ids = lines.map((row) => row.transactionId as string);
+    if (!ids.length) return;
+    const where = {
+      bankAccountId,
+      status: 'PAID' as const,
+      transactionId: { in: ids },
+    };
+    const data = { provisionDate: invoice.dueDate };
+    await this.prisma.payableInstallment.updateMany({ where, data });
+    await this.prisma.receivableInstallment.updateMany({ where, data });
+  }
+
   private async line(companyId: string, id: string) {
     const line = await this.prisma.bankStatementLine.findFirst({
       where: { id, companyId },
@@ -1090,6 +1119,7 @@ export class ConciliationService {
         line.receivableInstallmentId,
       ]);
     }
+    await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);
   }
 
@@ -1236,6 +1266,7 @@ export class ConciliationService {
     if (target.kind === 'receivable') {
       await releaseHeldSales(this.moduleRef, this.prisma, [target.id]);
     }
+    await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);
   }
 
@@ -1393,6 +1424,7 @@ export class ConciliationService {
         },
       });
     });
+    await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);
   }
 
@@ -1753,6 +1785,7 @@ export class ConciliationService {
     if (dto.kind === 'receivable') {
       await releaseHeldSales(this.moduleRef, this.prisma, [dto.installmentId]);
     }
+    await this.placeOnInvoice(line.bankAccountId, line.importId);
     return { ...(await this.lineView(id)), difference };
   }
 

@@ -61,7 +61,10 @@ describe('ConciliationService: cartão de crédito da empresa (CX-7)', () => {
         findMany: jest.fn().mockResolvedValue([]),
         createMany: jest.fn(),
       },
-      creditCardInvoice: { upsert: jest.fn() },
+      creditCardInvoice: {
+        upsert: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
     };
     const service = new ConciliationService(prisma, {} as any, {} as any);
     return { service, prisma };
@@ -285,5 +288,46 @@ describe('ConciliationService.createSuggested (CX-7)', () => {
     const result = await service.createSuggested('c1', 'card', ['l1'], actor);
     expect(create).not.toHaveBeenCalled();
     expect(result).toEqual({ created: 0, failed: [] });
+  });
+});
+
+describe('ConciliationService: a compra do cartão no vencimento da fatura (CX-7.7)', () => {
+  const build = (invoice: any, lines: any[]) => {
+    const prisma: any = {
+      creditCardInvoice: { findFirst: jest.fn().mockResolvedValue(invoice) },
+      bankStatementLine: { findMany: jest.fn().mockResolvedValue(lines) },
+      payableInstallment: { updateMany: jest.fn() },
+      receivableInstallment: { updateMany: jest.fn() },
+    };
+    const service: any = new ConciliationService(prisma, {} as any, {} as any);
+    return { service, prisma };
+  };
+
+  it('as parcelas das linhas da fatura guardam o vencimento dela', async () => {
+    const dueDate = new Date('2026-11-30T00:00:00Z');
+    const { service, prisma } = build({ dueDate }, [
+      { transactionId: 't1' },
+      { transactionId: 't2' },
+    ]);
+    await service.placeOnInvoice('card', 'imp1');
+    const expected = {
+      where: {
+        bankAccountId: 'card',
+        status: 'PAID',
+        transactionId: { in: ['t1', 't2'] },
+      },
+      data: { provisionDate: dueDate },
+    };
+    expect(prisma.payableInstallment.updateMany).toHaveBeenCalledWith(expected);
+    expect(prisma.receivableInstallment.updateMany).toHaveBeenCalledWith(
+      expected,
+    );
+  });
+
+  it('o extrato do banco, sem fatura, não muda data nenhuma', async () => {
+    const { service, prisma } = build(null, [{ transactionId: 't1' }]);
+    await service.placeOnInvoice('bank', 'imp1');
+    expect(prisma.bankStatementLine.findMany).not.toHaveBeenCalled();
+    expect(prisma.payableInstallment.updateMany).not.toHaveBeenCalled();
   });
 });

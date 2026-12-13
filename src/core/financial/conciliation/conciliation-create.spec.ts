@@ -13,6 +13,8 @@ describe('ConciliationService.create ("Lançar no sistema" vira conta paga, 11/1
       status: 'UNMATCHED',
     };
     const prisma: any = {
+      // O extrato do banco não tem fatura de cartão (CX-7.7)
+      creditCardInvoice: { findFirst: jest.fn().mockResolvedValue(null) },
       bankStatementLine: {
         findFirst: jest.fn().mockResolvedValue(statement),
         update: jest.fn().mockResolvedValue({}),
