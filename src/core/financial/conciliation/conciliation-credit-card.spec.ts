@@ -248,6 +248,7 @@ describe('ConciliationService.createSuggested (CX-7)', () => {
     ]);
     expect(result).toEqual({
       created: 1,
+      transferred: 0,
       failed: [
         {
           id: 'l3',
@@ -287,7 +288,7 @@ describe('ConciliationService.createSuggested (CX-7)', () => {
     const create = jest.spyOn(service, 'create');
     const result = await service.createSuggested('c1', 'card', ['l1'], actor);
     expect(create).not.toHaveBeenCalled();
-    expect(result).toEqual({ created: 0, failed: [] });
+    expect(result).toEqual({ created: 0, transferred: 0, failed: [] });
   });
 });
 
@@ -329,5 +330,91 @@ describe('ConciliationService: a compra do cartão no vencimento da fatura (CX-7
     await service.placeOnInvoice('bank', 'imp1');
     expect(prisma.bankStatementLine.findMany).not.toHaveBeenCalled();
     expect(prisma.payableInstallment.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConciliationService: a transferência lembrada (CX-7.8)', () => {
+  const actor = { id: 'u1', name: 'Ana' } as any;
+  const build = (memory: any[], lines: any[], kind = 'CREDIT') => {
+    const prisma: any = {
+      bankAccount: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'card',
+          kind,
+          settlementAccountId: kind === 'CREDIT' ? 'bank' : null,
+        }),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'bank', name: 'Santander conta' },
+          { id: 'savings', name: 'Poupança' },
+        ]),
+      },
+      bankStatementLine: {
+        findMany: jest.fn().mockResolvedValue(lines),
+        findFirst: jest.fn().mockResolvedValue({ id: 'x' }),
+      },
+      conciliationMemory: {
+        findMany: jest
+          .fn()
+          .mockImplementation(({ where }: any) =>
+            Promise.resolve(where.transferAccountId ? memory : []),
+          ),
+      },
+      subCategory: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const service = new ConciliationService(prisma, {} as any, {} as any);
+    const transfer = jest
+      .spyOn(service, 'transfer')
+      .mockResolvedValue({} as any);
+    return { service, prisma, transfer };
+  };
+
+  it('o pagamento da fatura vira transferência da conta que paga, sem memória', async () => {
+    const { service, transfer } = build(
+      [],
+      [
+        { id: 'l1', memo: 'PAGAMENTO DE FATURA', amount: 100000 },
+        { id: 'l2', memo: 'ESTORNO LOJA DO BAIRRO', amount: 5000 },
+        { id: 'l3', memo: 'PAGAMENTO DE FATURA', amount: -100 },
+      ],
+    );
+    const result = await service.createSuggested(
+      'c1',
+      'card',
+      ['l1', 'l2', 'l3'],
+      actor,
+    );
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(transfer).toHaveBeenCalledWith(
+      'c1',
+      'l1',
+      { accountId: 'bank' },
+      actor,
+    );
+    expect(result).toEqual({ created: 0, transferred: 1, failed: [] });
+  });
+
+  it('no extrato do banco, o texto já transferido vem com a mesma conta', async () => {
+    const { service, transfer } = build(
+      [
+        {
+          memoKey: 'aplicacao poupanca programada',
+          transferAccountId: 'savings',
+        },
+      ],
+      [
+        { id: 'l1', memo: 'APLICACAO POUPANCA PROGRAMADA', amount: -20000 },
+        { id: 'l2', memo: 'PAGAMENTO DE FATURA', amount: 100000 },
+      ],
+      'BANK',
+    );
+    const result = await service.createSuggested(
+      'c1',
+      'card',
+      ['l1', 'l2'],
+      actor,
+    );
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(transfer.mock.calls[0][2]).toEqual({ accountId: 'savings' });
+    expect(result.transferred).toBe(1);
   });
 });

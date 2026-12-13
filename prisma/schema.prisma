@@ -5742,6 +5742,9 @@ model ConciliationMemory {
   /// com ela na próxima fatura ou no próximo extrato
   natureId      String?
   subCategoryId String?
+  /// A outra conta da transferência feita pela linha (CX-7.8): o pagamento
+  /// da fatura e a transferência entre as contas já vêm com ela
+  transferAccountId String?
   hits      Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime? @updatedAt

@@ -47,6 +47,9 @@ const bad = (message: string): never => {
 
 const LINE_NOT_FOUND = 'Linha do extrato não encontrada';
 
+/** A linha de pagamento na fatura do cartão ("PAGAMENTO DE FATURA"). */
+const isInvoicePayment = (memo: string) => /^\s*pagamento\b/i.test(memo);
+
 /** Até 3 dias úteis o sistema reconhece; até 10 dias, só sugere. */
 const SUGGEST_DAYS = 10;
 // A outra ponta da transferência entre as contas: o PIX cai no mesmo dia;
@@ -813,6 +816,13 @@ export class ConciliationService {
       companyId,
       lines.filter((line) => line.status === 'UNMATCHED').map((l) => l.memo),
     );
+    // A transferência que a empresa já fez com o mesmo texto, e o pagamento
+    // da fatura, que vem da conta que paga o cartão
+    const transfers = await this.rememberedTransfers(
+      companyId,
+      account,
+      lines.filter((line) => line.status === 'UNMATCHED'),
+    );
     // No cartão de crédito: as faturas importadas e a conta que paga
     const credit =
       account.kind === 'CREDIT'
@@ -873,6 +883,7 @@ export class ConciliationService {
           line.status === 'UNMATCHED'
             ? (categories.get(usefulMemoKey(line.memo) ?? '') ?? null)
             : null,
+        suggestedTransfer: transfers.get(line.id) ?? null,
       })),
       // No sistema e não no extrato (CX-6.4): o que não caiu
       systemOnly: pool.sort((a, b) => a.day.localeCompare(b.day)),
@@ -1014,6 +1025,96 @@ export class ConciliationService {
     );
   }
 
+  /**
+   * A outra conta da transferência para as linhas que sobraram (CX-7.8):
+   * a que a empresa já usou com o mesmo texto do banco. Na fatura do cartão,
+   * a linha de pagamento vem com a conta que paga a fatura, mesmo na primeira
+   * vez. A categoria lembrada vale antes: o texto tem um destino só.
+   */
+  private async rememberedTransfers(
+    companyId: string,
+    account: { id: string; kind: string; settlementAccountId: string | null },
+    lines: { id: string; memo: string; amount: number }[],
+  ) {
+    const result = new Map<string, { accountId: string; name: string }>();
+    if (!lines.length) return result;
+    const keys = [
+      ...new Set(
+        lines
+          .map((line) => usefulMemoKey(line.memo))
+          .filter((key): key is string => !!key),
+      ),
+    ];
+    const rows = keys.length
+      ? await this.prisma.conciliationMemory.findMany({
+          where: {
+            companyId,
+            memoKey: { in: keys },
+            transferAccountId: { not: null },
+            subCategoryId: null,
+          },
+          select: { memoKey: true, transferAccountId: true },
+        })
+      : [];
+    const paying =
+      account.kind === 'CREDIT' ? account.settlementAccountId : null;
+    const ids = [
+      ...new Set([
+        ...rows.map((row) => row.transferAccountId!),
+        ...(paying ? [paying] : []),
+      ]),
+    ].filter((id) => !!id && id !== account.id);
+    if (!ids.length) return result;
+    // Só a conta que ainda existe, e nunca a operadora (ela é liquidada)
+    const alive = new Map(
+      (
+        await this.prisma.bankAccount.findMany({
+          where: {
+            companyId,
+            id: { in: ids },
+            isActive: true,
+            kind: { not: 'CARD' },
+          },
+          select: { id: true, name: true },
+        })
+      ).map((row) => [row.id, row.name]),
+    );
+    const byKey = new Map(rows.map((row) => [row.memoKey, row]));
+    for (const line of lines) {
+      const remembered = byKey.get(usefulMemoKey(line.memo) ?? '');
+      const accountId =
+        remembered?.transferAccountId ??
+        (paying && line.amount > 0 && isInvoicePayment(line.memo)
+          ? paying
+          : null);
+      const name = accountId ? alive.get(accountId) : undefined;
+      if (accountId && name !== undefined) {
+        result.set(line.id, { accountId, name });
+      }
+    }
+    return result;
+  }
+
+  /** Guarda a outra conta da transferência feita pela linha (CX-7.8). */
+  private async rememberTransfer(
+    companyId: string,
+    memo: string,
+    transferAccountId: string,
+  ) {
+    const key = usefulMemoKey(memo);
+    if (!key) return;
+    await this.prisma.conciliationMemory.upsert({
+      where: { companyId_memoKey: { companyId, memoKey: key } },
+      create: { companyId, memoKey: key, transferAccountId },
+      update: {
+        transferAccountId,
+        natureId: null,
+        subCategoryId: null,
+        hits: { increment: 1 },
+      },
+    });
+  }
+
   /** Guarda a categoria dada ao texto do extrato (CX-7). */
   private async rememberCategory(
     tx: Tx,
@@ -1034,6 +1135,7 @@ export class ConciliationService {
       update: {
         natureId: category.natureId,
         subCategoryId: category.id,
+        transferAccountId: null,
         hits: { increment: 1 },
       },
     });
@@ -1183,26 +1285,45 @@ export class ConciliationService {
         status: 'UNMATCHED',
         id: { in: lineIds },
       },
-      select: { id: true, memo: true },
+      select: { id: true, memo: true, amount: true },
       orderBy: { date: 'asc' },
     });
     const categories = await this.rememberedCategories(
       companyId,
       lines.map((line) => line.memo),
     );
+    const transfers = await this.rememberedTransfers(companyId, account, lines);
     let created = 0;
+    let transferred = 0;
     const failed: { id: string; memo: string; message: string }[] = [];
     for (const line of lines) {
       const category = categories.get(usefulMemoKey(line.memo) ?? '');
-      if (!category) continue;
+      const transfer = transfers.get(line.id);
+      if (!category && !transfer) continue;
       try {
-        await this.create(
-          companyId,
-          line.id,
-          { natureId: category.natureId, categoryId: category.categoryId },
-          actor,
-        );
-        created++;
+        if (category) {
+          await this.create(
+            companyId,
+            line.id,
+            { natureId: category.natureId, categoryId: category.categoryId },
+            actor,
+          );
+          created++;
+        } else {
+          // A outra ponta pode ter casado com uma linha desta mesma lista
+          const fresh = await this.prisma.bankStatementLine.findFirst({
+            where: { id: line.id, status: 'UNMATCHED' },
+            select: { id: true },
+          });
+          if (!fresh) continue;
+          await this.transfer(
+            companyId,
+            line.id,
+            { accountId: transfer!.accountId },
+            actor,
+          );
+          transferred++;
+        }
       } catch (error) {
         failed.push({
           id: line.id,
@@ -1211,7 +1332,7 @@ export class ConciliationService {
         });
       }
     }
-    return { created, failed };
+    return { created, transferred, failed };
   }
 
   /** Casa à mão com um lançamento ou uma parcela prevista da conta. */
@@ -1549,6 +1670,7 @@ export class ConciliationService {
           ]
         : []),
     ]);
+    await this.rememberTransfer(companyId, line.memo, other.id);
     return { ...(await this.lineView(id)), pairLineId: closest?.id ?? null };
   }
 
