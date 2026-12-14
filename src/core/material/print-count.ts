@@ -31,6 +31,7 @@ export const PRINT_PRODUCT_RELATIONS = {
 
 /** O produto como a contagem lê, para os selects do item. */
 export const PRINT_PRODUCT_SELECT = {
+  structure: true,
   bleedMm: true,
   setupSheets: true,
   ...PRINT_PRODUCT_RELATIONS,
@@ -62,10 +63,23 @@ export type CompositionSheet = {
 export type PrintSpec = {
   /** Sangria por lado só neste item; nulo = a do produto */
   bleedMm?: number | null;
+  /** As cores do trabalho offset, na frente e no verso (ex.: 4 e 0) */
+  frontColors?: number | null;
+  backColors?: number | null;
 };
+
+/** "4x0": as cores gravadas no item; nulo sem elas. */
+export function colorsLabelOf(spec: PrintSpec | null | undefined) {
+  const front = spec?.frontColors;
+  const back = spec?.backColors;
+  if (!isNumber(front) || !isNumber(back)) return null;
+  return `${Math.max(0, Math.floor(front))}x${Math.max(0, Math.floor(back))}`;
+}
 
 /** O produto como a contagem lê. */
 export type PrintProduct = {
+  /** O tipo do produto: só o impresso (Gráfica e Offset) conta folhas */
+  structure?: string | null;
   bleedMm: number | null;
   setupSheets: number | null;
   company?: {
@@ -126,6 +140,10 @@ export function printCounts(input: {
   spec: PrintSpec | null;
 }): PrintCount[] {
   if (!input.paper) return [];
+  // O produto que deixou de ser impresso guarda o papel na variação, mas
+  // não conta mais folhas (13/12/2026)
+  const structure = input.product?.structure;
+  if (structure && structure !== 'SHEET' && structure !== 'OFFSET') return [];
   const bleed = bleedOf(input.spec, input.product);
   const setupSheets = setupSheetsOf(input.product);
   const grow = (value?: number | null) =>
@@ -204,11 +222,14 @@ export function itemPrintCounts(item: PrintCountItem): PrintCount[] {
   }
   const line = item.items?.[0];
   const product = item.product;
+  // As cores escolhidas no item (offset) acompanham a contagem: a O.S., a
+  // proposta e a ficha mostram "4x4 · papel" (13/12/2026)
+  const colors = colorsLabelOf(item.printSpec as PrintSpec | null);
   return printCounts({
     piece: { width: line?.width ?? null, height: line?.height ?? null },
     pieces: line?.quantity || item.quantity || 1,
     paper: item.variation?.paper ?? null,
     product: product && 'bleedMm' in product ? (product as PrintProduct) : null,
     spec: (item.printSpec as PrintSpec | null) ?? null,
-  });
+  }).map((count) => (colors ? { ...count, label: colors } : count));
 }

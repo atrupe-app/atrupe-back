@@ -152,6 +152,38 @@ describe('itemPrintCounts: o item gravado', () => {
   });
 });
 
+describe('itemPrintCounts: acertos de 13/12/2026', () => {
+  const item = {
+    quantity: 1,
+    items: [{ width: 50, height: 90, quantity: 1000 }],
+    variation: { paper: A3 },
+  };
+
+  it('o produto que deixou de ser impresso não conta folhas, mesmo com papel', () => {
+    expect(
+      itemPrintCounts({
+        ...item,
+        product: { ...product(), structure: 'STANDARD' },
+      }),
+    ).toEqual([]);
+    expect(
+      itemPrintCounts({
+        ...item,
+        product: { ...product(), structure: 'SHEET' },
+      }),
+    ).toHaveLength(1);
+  });
+
+  it('as cores do offset acompanham a contagem', () => {
+    const [count] = itemPrintCounts({
+      ...item,
+      product: { ...product(), structure: 'OFFSET' },
+      printSpec: { frontColors: 4, backColors: 0 },
+    });
+    expect(count.label).toBe('4x0');
+  });
+});
+
 // PRO com composição (18/11/2026): vale a linha de papel da composição, não
 // a sangria e as folhas de acerto do produto
 describe('itemPrintCounts: o item vendido pela composição', () => {

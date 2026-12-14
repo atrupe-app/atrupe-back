@@ -5,7 +5,8 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
 import { CompositionSheet } from '../material/print-count';
-import { PIECE_DOES_NOT_FIT, sheetCountOf } from '../material/sheet-count';
+import { PIECE_DOES_NOT_FIT } from '../material/sheet-count';
+import { printCounts } from '../material/print-count';
 import { PricingParametersService } from '../pricing/pricing-parameters.service';
 import {
   AssemblyGraph,
@@ -807,14 +808,18 @@ export class ProductSaleService {
   ) {
     if (!variation?.paper) return null;
     const item = product.items[0];
-    return sheetCountOf(
-      {
+    // A mesma contagem do orçamento: a peça com a sangria, mais o acerto
+    const [count] = printCounts({
+      piece: {
         width: measure?.width || item?.width || null,
         height: measure?.height || item?.height || null,
       },
-      variation.paper,
-      quantity,
-    );
+      pieces: quantity,
+      paper: variation.paper,
+      product,
+      spec: null,
+    });
+    return count ?? null;
   }
 
   /** Sem medida padrão no cadastro, a venda informa a medida (IP-15, IP-16). */

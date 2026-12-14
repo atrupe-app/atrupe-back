@@ -147,6 +147,10 @@ export const draftOwner = (draft: {
   technicalDescription: '',
   allowEditValues: true,
   allowEditDescription: true,
+  structure: 'STANDARD',
+  bleedMm: null,
+  setupSheets: null,
+  company: null,
   items: [
     {
       id: draft.id,

@@ -67,6 +67,12 @@ export type BlockRow = AssemblyRow['blocks'][number];
 export type LinkedProcess = NonNullable<BlockRow['process']>;
 
 export const PRODUCT_SELECT = {
+  // A sangria e o acerto do produto e da empresa: a contagem de folhas da
+  // venda é a mesma do orçamento (13/12/2026)
+  structure: true,
+  bleedMm: true,
+  setupSheets: true,
+  company: { select: { printBleedMm: true, printSetupSheets: true } },
   id: true,
   name: true,
   code: true,

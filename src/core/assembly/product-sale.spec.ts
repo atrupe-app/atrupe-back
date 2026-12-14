@@ -308,7 +308,7 @@ describe('ProductSaleService', () => {
 
     it('o formulário traz as peças por folha na medida do cadastro', async () => {
       const form = (await service.saleForm('c-1', 'pr-1', 'v-1'))!;
-      expect(form.sheetCount).toEqual({
+      expect(form.sheetCount).toMatchObject({
         paperName: 'Couché 300 g',
         piecesPerSheet: 24,
         sheets: 1,
@@ -321,7 +321,7 @@ describe('ProductSaleService', () => {
         variationId: 'v-1',
         measure: { quantity: 1000, width: 0, height: 0 },
       });
-      expect(report.sheetCount).toEqual({
+      expect(report.sheetCount).toMatchObject({
         paperName: 'Couché 300 g',
         piecesPerSheet: 24,
         sheets: 42,
