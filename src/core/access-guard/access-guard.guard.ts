@@ -6,6 +6,7 @@ import { looksAutomated } from '../signup-protection/automation';
 import { blockedError } from './blocked-error';
 import {
   isBrowserDirect,
+  isScreenTrap,
   isTrap,
   pathOf,
   signalsOf,
@@ -119,6 +120,14 @@ export class AccessGuard implements CanActivate {
 
     if (isTrap(path)) {
       signals.push({ signal: 'TRAP', detail: `chamou ${path}` });
+    }
+
+    // A tela-armadilha (14/12/2026): o site avisa que ela foi aberta
+    if (path === PAGE_VIEW_PATH && isScreenTrap(request.body?.path)) {
+      signals.push({
+        signal: 'SCREEN_TRAP',
+        detail: `abriu a tela ${String(request.body.path).slice(0, 120)}`,
+      });
     }
 
     const secret = process.env.CLIENT_SIGNATURE_SECRET;

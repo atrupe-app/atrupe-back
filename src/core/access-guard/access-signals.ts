@@ -15,12 +15,19 @@
  * errado bloquearia cliente de verdade. Várias áreas e exportações em pouco
  * tempo são coisa que pessoa faz: ficam só registradas, como prova.
  *
+ * A armadilha na tela (14/12/2026) é para o assistente de IA que roda no
+ * navegador da própria pessoa (extensão), que não se declara automatizado e
+ * só usa as telas: um link que a pessoa não vê nem alcança pelo teclado, com
+ * nome de coisa valiosa, leva a uma tela que não existe no menu. Nasce
+ * observando, até se ver no uso real que ninguém cai nela sem querer.
+ *
  * Sem banco e sem relógio: a conta é feita aqui, e o serviço guarda o estado.
  */
 
 export const SIGNALS = [
   'AUTOMATED_BROWSER',
   'TRAP',
+  'SCREEN_TRAP',
   'NO_CLIENT_SIGNATURE',
   'FAST_PAGING',
   'VOLUME',
@@ -38,6 +45,8 @@ export const SIGNAL_LABEL: Record<Signal, string> = {
   AUTOMATED_BROWSER:
     'Navegador controlado por programa (robô ou agente de IA abrindo as telas)',
   TRAP: 'Chamou uma rota que nenhuma tela do sistema usa',
+  SCREEN_TRAP:
+    'Abriu uma tela-armadilha, que só aparece para quem lê a página por programa',
   NO_CLIENT_SIGNATURE: 'Chamou a API sem passar pelo sistema',
   FAST_PAGING: 'Páginas de listagem em sequência, mais rápido do que se lê',
   VOLUME: 'Requisições demais em um minuto',
@@ -67,6 +76,7 @@ export const DEFAULT_CONFIG: GuardConfig = {
   modes: {
     AUTOMATED_BROWSER: 'block',
     TRAP: 'block',
+    SCREEN_TRAP: 'observe',
     NO_CLIENT_SIGNATURE: 'observe',
     FAST_PAGING: 'observe',
     VOLUME: 'observe',
@@ -144,6 +154,23 @@ const BROWSER_DIRECT = [
   /^\/sale\/order-file\/[^/]+(\/|$)/,
   /^\/financial\/file\/[^/]+\/[^/]+$/,
 ];
+
+/**
+ * As telas-armadilha do site (14/12/2026): nenhum menu leva a elas. O link
+ * fica escondido de quem olha a tela e de quem usa leitor de tela; quem chega
+ * é o programa que lê o texto da página. O site avisa a tela aberta pelo
+ * `page-view`, como avisa as outras.
+ */
+export const SCREEN_TRAP_PAGES = [
+  '/exportacao-completa',
+  '/documentacao-interna/regras-de-calculo',
+];
+
+export const isScreenTrap = (page: unknown) =>
+  typeof page === 'string' &&
+  SCREEN_TRAP_PAGES.some(
+    (trap) => page === trap || page.startsWith(`${trap}/`),
+  );
 
 export const pathOf = (url: string) => (url || '').split('?')[0] || '/';
 

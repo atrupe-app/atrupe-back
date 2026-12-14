@@ -4,6 +4,7 @@ import {
   configOf,
   emptyTrail,
   isBrowserDirect,
+  isScreenTrap,
   isTrap,
   signalsOf,
 } from './access-signals';
@@ -129,6 +130,17 @@ describe('sinais de acesso automatizado', () => {
       found = result.found;
     }
     expect(found.map((item) => item.signal)).toContain('MANY_EXPORTS');
+  });
+
+  it('as telas-armadilha do site', () => {
+    expect(isScreenTrap('/exportacao-completa')).toBe(true);
+    expect(isScreenTrap('/documentacao-interna/regras-de-calculo/pdf')).toBe(
+      true,
+    );
+    expect(isScreenTrap('/exportacao-completamente')).toBe(false);
+    expect(isScreenTrap('/vendas/orcamentos')).toBe(false);
+    expect(isScreenTrap(undefined)).toBe(false);
+    expect(DEFAULT_CONFIG.modes.SCREEN_TRAP).toBe('observe');
   });
 
   it('as rotas da armadilha e as chamadas direto do navegador', () => {
@@ -301,6 +313,47 @@ describe('AccessGuard', () => {
       expect.stringContaining('/clientes'),
       '/signup-protection/page-view',
     );
+  });
+
+  it('a tela-armadilha aberta num navegador comum registra, sem recusar', async () => {
+    const { guard, access } = make();
+    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
+    await expect(
+      guard.canActivate(
+        contextOf(
+          '/signup-protection/page-view',
+          {
+            authorization: `Bearer ${token}`,
+            'x-user-agent':
+              'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36',
+          },
+          { path: '/exportacao-completa', automation: false },
+        ),
+      ),
+    ).resolves.toBe(true);
+    expect(access.report).toHaveBeenCalledWith(
+      expect.anything(),
+      'SCREEN_TRAP',
+      expect.stringContaining('/exportacao-completa'),
+      '/signup-protection/page-view',
+    );
+  });
+
+  it('a tela-armadilha em "bloquear" recusa', async () => {
+    const { guard } = make({ SCREEN_TRAP: 'block' });
+    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
+    await expect(
+      guard.canActivate(
+        contextOf(
+          '/signup-protection/page-view',
+          { authorization: `Bearer ${token}` },
+          {
+            path: '/documentacao-interna/regras-de-calculo',
+            automation: false,
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 423 });
   });
 
   it('um navegador comum não acende o sinal', async () => {
