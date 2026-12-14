@@ -181,38 +181,42 @@ export class SessionAccessService {
   /**
    * Bloqueio por atividade suspeita (seguranca.md, SEG-4) que impede o
    * login: o do próprio usuário, ou o da empresa quando todas as empresas
-   * dele estão bloqueadas (desde 12/12/2026 o bloqueio é da empresa). Quem
-   * tem outra empresa livre entra, e o AccessGuard recusa a bloqueada.
+   * dele estão bloqueadas ou na lista negra (o bloqueio é da empresa desde
+   * 12/12/2026; a lista negra é de 14/12/2026). Quem tem outra empresa livre
+   * entra, e o AccessGuard recusa a bloqueada.
    */
-  async automationBlockOf(
-    userId: string,
-  ): Promise<{ definitive: boolean } | null> {
+  async automationBlockOf(userId: string): Promise<boolean> {
     const own = await this.prisma.accessBlock.findFirst({
       where: { userId, releasedAt: null },
-      select: { definitive: true },
+      select: { id: true },
     });
-    if (own) return { definitive: own.definitive };
+    if (own) return true;
     const links = await this.prisma.employee.findMany({
       where: { userId, isActive: true },
       select: { companyId: true },
     });
     const companies = Array.from(new Set(links.map((l) => l.companyId)));
-    if (!companies.length) return null;
-    const blocks = await this.prisma.accessBlock.findMany({
-      where: {
-        companyId: { in: companies },
-        userId: null,
-        releasedAt: null,
-      },
-      select: { companyId: true, definitive: true },
-    });
-    const blocked = new Set(blocks.map((b) => b.companyId));
-    if (!companies.every((id) => blocked.has(id))) return null;
-    return { definitive: blocks.some((b) => b.definitive) };
+    if (!companies.length) return false;
+    const [blocks, listed] = await Promise.all([
+      this.prisma.accessBlock.findMany({
+        where: {
+          companyId: { in: companies },
+          userId: null,
+          releasedAt: null,
+        },
+        select: { companyId: true },
+      }),
+      this.prisma.accessBlacklist.findMany({
+        where: { companyId: { in: companies }, removedAt: null },
+        select: { companyId: true },
+      }),
+    ]);
+    const blocked = new Set([...blocks, ...listed].map((row) => row.companyId));
+    return companies.every((id) => blocked.has(id));
   }
 
   async isBlockedForAutomation(userId: string): Promise<boolean> {
-    return !!(await this.automationBlockOf(userId));
+    return this.automationBlockOf(userId);
   }
 
   /** Esquece os vínculos conferidos de um usuário: a próxima requisição consulta. */

@@ -84,6 +84,7 @@ const mockCompanyService = {
 const mockCache = {};
 const mockProtection = {
   assertEmailAllowed: jest.fn().mockResolvedValue(undefined),
+  assertNotBlacklisted: jest.fn().mockResolvedValue(undefined),
   assertTermsAccepted: jest
     .fn()
     .mockReturnValue({ version: 1, sha256: 'hash-dos-termos' }),

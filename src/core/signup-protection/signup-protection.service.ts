@@ -6,6 +6,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { classifyEmail, domainIn, emailDomain } from './email-domains';
+import { phoneDigits } from './automation';
 import {
   normalizeSettings,
   SIGNUP_PROTECTION_SETTING_KEY,
@@ -100,6 +101,53 @@ export class SignupProtectionService {
         code: 'EMAIL_DISPOSABLE',
         message:
           'E-mails temporários não abrem o teste gratuito. Use um e-mail que você acesse sempre.',
+      });
+    }
+  }
+
+  /**
+   * Lista negra (seguranca.md, SEG-4, 14/12/2026): o e-mail ou o celular de
+   * uma empresa que o Super Admin pôs na lista não abre outro teste. Compara
+   * com o cadastro daquela empresa e com os usuários dela. A mensagem não diz
+   * o motivo: quem está na lista não precisa saber o que o denunciou.
+   */
+  async assertNotBlacklisted(
+    email: string,
+    phone?: string | null,
+  ): Promise<void> {
+    const listed = await this.prisma.accessBlacklist.findMany({
+      where: { removedAt: null },
+      select: { companyId: true },
+    });
+    if (!listed.length) return;
+    const companyIds = Array.from(new Set(listed.map((row) => row.companyId)));
+    const address = email.trim().toLowerCase();
+    const digits = phoneDigits(phone);
+
+    const [signup, employee] = await Promise.all([
+      this.prisma.trialSignup.findFirst({
+        where: {
+          companyId: { in: companyIds },
+          OR: [
+            { email: address },
+            ...(digits ? [{ phoneDigits: digits }] : []),
+          ],
+        },
+        select: { id: true },
+      }),
+      this.prisma.employee.findFirst({
+        where: {
+          companyId: { in: companyIds },
+          user: { email: { equals: address, mode: 'insensitive' } },
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (signup || employee) {
+      throw new BadRequestException({
+        code: 'SIGNUP_REFUSED',
+        message:
+          'Não foi possível abrir o teste com estes dados. Fale com o suporte do Atrupe.',
       });
     }
   }

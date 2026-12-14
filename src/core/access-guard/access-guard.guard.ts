@@ -97,7 +97,7 @@ export class AccessGuard implements CanActivate {
     const who = { userId, companyId: claims.companyId ?? null };
 
     const current = await this.access.blockOf(who);
-    if (current) throw blockedError(current.definitive);
+    if (current) throw blockedError();
 
     const path = pathOf(request.originalUrl || request.url);
     if (exemptUsers().has(userId)) return true;
@@ -157,7 +157,7 @@ export class AccessGuard implements CanActivate {
     for (const { signal, detail } of signals) {
       const blocked = await this.access.report(who, signal, detail, path);
       if (blocked) {
-        throw blockedError(blocked.definitive);
+        throw blockedError();
       }
     }
     return true;

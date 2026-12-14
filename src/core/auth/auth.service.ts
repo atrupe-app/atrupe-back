@@ -106,7 +106,7 @@ export class AuthService {
         user.id,
       );
       if (automationBlock) {
-        throw blockedError(automationBlock.definitive);
+        throw blockedError();
       }
       const { ...result } = user;
       return result;

@@ -12,7 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { SystemAdminGuard } from '../auth/guards/system-admin.guard';
@@ -21,7 +21,17 @@ import { SIGNAL_LABEL, Signal } from './access-signals';
 import { HINT_LABEL, signupHintsOf } from './signup-hints';
 
 class ReleaseDto {
-  /** Obrigatório para liberar a segunda vez da empresa (o definitivo). */
+  /** O motivo da liberação, para o registro. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+class BlacklistDto {
+  @IsUUID()
+  companyId: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(300)
@@ -32,9 +42,9 @@ const labelOf = (signal: string) => SIGNAL_LABEL[signal as Signal] ?? signal;
 
 /**
  * Os bloqueios por acesso automatizado (seguranca.md, SEG-4). O Super Admin
- * vê tudo, com os indícios do cadastro, desbloqueia (a segunda vez da
- * empresa só com o motivo escrito) e ajusta os sinais; o administrador da
- * empresa vê os bloqueios da empresa dele, com o motivo, mas não desbloqueia.
+ * vê tudo, com os indícios do cadastro, desbloqueia, põe e tira empresas da
+ * lista negra e ajusta os sinais; o administrador da empresa vê os bloqueios
+ * da empresa dele, com o motivo, mas não desbloqueia.
  */
 @ApiTags('Bloqueio por acesso automatizado')
 @ApiBearerAuth()
@@ -59,8 +69,12 @@ export class AccessBlocksController {
     const companyIds = Array.from(
       new Set(rows.map((row) => row.companyId).filter(Boolean)),
     ) as string[];
-    const [hints, history] = await Promise.all([
+    const [hints, listed, history] = await Promise.all([
       signupHintsOf(this.prisma, companyIds),
+      this.prisma.accessBlacklist.findMany({
+        where: { companyId: { in: companyIds }, removedAt: null },
+        select: { id: true, companyId: true },
+      }),
       this.prisma.accessBlock.groupBy({
         by: ['companyId'],
         where: { companyId: { in: companyIds } },
@@ -70,8 +84,11 @@ export class AccessBlocksController {
     const timesOf = new Map(
       history.map((row) => [row.companyId, row._count._all]),
     );
+    const listOf = new Map(listed.map((row) => [row.companyId, row.id]));
     return named.map((row) => ({
       ...row,
+      // A entrada da empresa na lista negra, se estiver nela
+      blacklistId: row.companyId ? (listOf.get(row.companyId) ?? null) : null,
       // Quantas vezes a empresa já foi bloqueada, contando esta
       companyBlocks: row.companyId ? (timesOf.get(row.companyId) ?? 1) : 1,
       // Só informação: não bloqueiam nada
@@ -90,6 +107,48 @@ export class AccessBlocksController {
     @Req() req: any,
   ) {
     return this.access.release(id, req.user.userId, dto.note?.trim() || null);
+  }
+
+  @Get('blacklist')
+  @UseGuards(SystemAdminGuard)
+  @ApiOperation({ summary: 'Empresas na lista negra (Super Admin)' })
+  async blacklist() {
+    const rows = await this.access.blacklist();
+    const [companies, users] = await Promise.all([
+      this.prisma.company.findMany({
+        where: { id: { in: rows.map((row) => row.companyId) } },
+        select: { id: true, name: true },
+      }),
+      this.prisma.user.findMany({
+        where: { id: { in: rows.map((row) => row.createdById) } },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const companyOf = new Map(companies.map((c) => [c.id, c.name]));
+    const userOf = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((row) => ({
+      ...row,
+      companyName: companyOf.get(row.companyId) ?? null,
+      createdByName: userOf.get(row.createdById) ?? null,
+    }));
+  }
+
+  @Post('blacklist')
+  @UseGuards(SystemAdminGuard)
+  @ApiOperation({ summary: 'Põe a empresa na lista negra (Super Admin)' })
+  addToBlacklist(@Body() dto: BlacklistDto, @Req() req: any) {
+    return this.access.addToBlacklist(
+      dto.companyId,
+      req.user.userId,
+      dto.note?.trim() || null,
+    );
+  }
+
+  @Post('blacklist/:id/remove')
+  @UseGuards(SystemAdminGuard)
+  @ApiOperation({ summary: 'Tira a empresa da lista negra (Super Admin)' })
+  removeFromBlacklist(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    return this.access.removeFromBlacklist(id, req.user.userId);
   }
 
   @Get('signals')

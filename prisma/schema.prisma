@@ -6254,7 +6254,8 @@ model AccessBlock {
   releasedAt   DateTime?
   releasedById String?
   releaseNote  String?
-  /// Segunda vez da mesma empresa (12/12/2026): não se libera mais
+  /// Sem uso desde 14/12/2026: não existe bloqueio definitivo. A coluna fica
+  /// para não apagar dado; quem não deve voltar vai para a lista negra
   definitive        Boolean @default(false)
   /// No bloqueio da empresa: o usuário que disparou o sinal
   triggeredByUserId String?
@@ -6262,6 +6263,23 @@ model AccessBlock {
   @@index([userId, releasedAt])
   @@index([companyId, releasedAt])
   @@map("access_blocks")
+}
+
+/// Lista negra (seguranca.md, SEG-4, 14/12/2026): a empresa que o Super Admin
+/// decidiu que não volta. Enquanto estiver na lista, a empresa não acessa, e
+/// um cadastro novo com o mesmo e-mail ou o mesmo celular é recusado. Sai da
+/// lista só pelo Super Admin; a entrada e a saída ficam registradas.
+model AccessBlacklist {
+  id          String    @id @default(uuid())
+  createdAt   DateTime  @default(now())
+  companyId   String
+  createdById String
+  note        String?
+  removedAt   DateTime?
+  removedById String?
+
+  @@index([companyId, removedAt])
+  @@map("access_blacklist")
 }
 
 /// Cada sinal de acesso automatizado visto, bloqueando ou só observando: é a

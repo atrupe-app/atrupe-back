@@ -56,6 +56,7 @@ export class UserRegistrationService {
     // O teste gratuito pede o e-mail da empresa. Conferido aqui, e não só no
     // primeiro passo: o reenvio do código também abre a verificação.
     await this.protection.assertEmailAllowed(email);
+    await this.protection.assertNotBlacklisted(email, phone);
     const existToken = await this.prisma.mailVerification.findFirst({
       where: {
         email,
@@ -180,6 +181,10 @@ export class UserRegistrationService {
       createUserDto.termsVersion,
     );
     await this.protection.assertEmailAllowed(createUserDto.email);
+    await this.protection.assertNotBlacklisted(
+      createUserDto.email,
+      createUserDto.mobile,
+    );
     const isVerified = await this.prisma.mailVerification.findFirst({
       where: { email: createUserDto.email, verified: true },
     });

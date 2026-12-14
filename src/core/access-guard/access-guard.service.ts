@@ -31,10 +31,13 @@ export type Who = { userId: string; companyId: string | null };
  *   bloqueia na hora a **empresa inteira** (as sessões caem na requisição
  *   seguinte) e avisa por e-mail os administradores da empresa e os Super
  *   Admins. Quem não tem empresa é bloqueado sozinho.
- * - Primeira vez: a pessoa se justifica pelo suporte no WhatsApp, e o Super
- *   Admin pode liberar. Segunda vez da mesma empresa: o bloqueio é marcado
- *   definitivo; a instrução é não liberar, mas o Super Admin ainda pode, com
- *   o motivo por escrito (decisão do Maicol e do Bruno, 12/12/2026).
+ * - A pessoa se justifica pelo suporte no WhatsApp, e o Super Admin pode
+ *   liberar, quantas vezes forem: não existe bloqueio definitivo (decisão do
+ *   Maicol, 14/12/2026). Cada bloqueio e cada liberação ficam registrados.
+ * - Lista negra (14/12/2026): a empresa que o Super Admin decide que não
+ *   volta. Enquanto estiver na lista, a empresa não acessa, mesmo sem
+ *   bloqueio em vigor, e um cadastro novo com o mesmo e-mail ou o mesmo
+ *   celular é recusado (`SignupProtectionService.assertNotBlacklisted`).
  * - `isBlocked` diz se o usuário ou a empresa estão bloqueados.
  * - `release` é do Super Admin.
  *
@@ -49,7 +52,7 @@ export class AccessGuardService {
   private readonly recordedAt = new Map<string, number>();
   private readonly blockedAt = new Map<
     string,
-    { block: { definitive: boolean } | null; at: number }
+    { blocked: boolean; at: number }
   >();
   private config: { value: GuardConfig; at: number } | null = null;
 
@@ -100,32 +103,37 @@ export class AccessGuardService {
 
   /* ------------------------------------------------------------ bloqueio */
 
-  /** O bloqueio em vigor do usuário ou da empresa dele, se houver. */
-  async blockOf({
-    userId,
-    companyId,
-  }: Who): Promise<{ definitive: boolean } | null> {
+  /** Se o usuário ou a empresa dele estão bloqueados ou na lista negra. */
+  async blockOf({ userId, companyId }: Who): Promise<boolean> {
     const key = `${userId}|${companyId ?? ''}`;
     const cached = this.blockedAt.get(key);
-    if (cached && Date.now() - cached.at < BLOCK_CACHE_MS) return cached.block;
+    if (cached && Date.now() - cached.at < BLOCK_CACHE_MS) {
+      return cached.blocked;
+    }
 
-    const rows = await this.prisma.accessBlock.findMany({
-      where: {
-        releasedAt: null,
-        OR: [{ userId }, ...(companyId ? [{ companyId, userId: null }] : [])],
-      },
-      select: { definitive: true },
-    });
-    const block = rows.length
-      ? { definitive: rows.some((row) => row.definitive) }
-      : null;
+    const [block, listed] = await Promise.all([
+      this.prisma.accessBlock.findFirst({
+        where: {
+          releasedAt: null,
+          OR: [{ userId }, ...(companyId ? [{ companyId, userId: null }] : [])],
+        },
+        select: { id: true },
+      }),
+      companyId
+        ? this.prisma.accessBlacklist.findFirst({
+            where: { companyId, removedAt: null },
+            select: { id: true },
+          })
+        : null,
+    ]);
+    const blocked = !!block || !!listed;
     if (this.blockedAt.size >= MAX_KEYS) this.blockedAt.clear();
-    this.blockedAt.set(key, { block, at: Date.now() });
-    return block;
+    this.blockedAt.set(key, { blocked, at: Date.now() });
+    return blocked;
   }
 
-  async isBlocked(who: Who): Promise<boolean> {
-    return !!(await this.blockOf(who));
+  isBlocked(who: Who): Promise<boolean> {
+    return this.blockOf(who);
   }
 
   /** Bloqueio do usuário em qualquer empresa: confere no login. */
@@ -134,18 +142,17 @@ export class AccessGuardService {
   }
 
   /**
-   * Um sinal visto. Devolve o bloqueio quando bloqueou: quem chamou recusa a
-   * requisição.
+   * Um sinal visto. Devolve se bloqueou: quem chamou recusa a requisição.
    */
   async report(
     who: Who,
     signal: Signal,
     detail: string,
     path: string,
-  ): Promise<{ definitive: boolean } | null> {
+  ): Promise<boolean> {
     const config = await this.getConfig();
     const mode = config.modes[signal];
-    if (mode === 'off') return null;
+    if (mode === 'off') return false;
 
     const recordKey = `${who.userId}|${signal}|${mode}`;
     const last = this.recordedAt.get(recordKey);
@@ -175,21 +182,17 @@ export class AccessGuardService {
           `[observar] ${signal} usuário ${who.userId} empresa ${who.companyId ?? '-'}: ${detail}`,
         );
       }
-      return null;
+      return false;
     }
 
-    return { definitive: await this.block(who, signal, detail) };
+    await this.block(who, signal, detail);
+    return true;
   }
 
-  /** Devolve se o bloqueio é o definitivo (a segunda vez da empresa). */
-  private async block(
-    who: Who,
-    signal: Signal,
-    detail: string,
-  ): Promise<boolean> {
-    // Sem empresa (raro): bloqueia só o usuário, como antes
+  private async block(who: Who, signal: Signal, detail: string) {
+    // Sem empresa (raro): bloqueia só o usuário
     if (!who.companyId) {
-      if (await this.isUserBlocked(who.userId)) return false;
+      if (await this.isUserBlocked(who.userId)) return;
       await this.prisma.accessBlock.create({
         data: {
           userId: who.userId,
@@ -198,22 +201,17 @@ export class AccessGuardService {
           detail: detail.slice(0, 500),
         },
       });
-      this.afterBlock(who, signal, detail, false);
-      return false;
+      this.afterBlock(who, signal, detail);
+      return;
     }
 
     // A empresa já está bloqueada: nada a fazer
     const current = await this.prisma.accessBlock.findFirst({
       where: { companyId: who.companyId, userId: null, releasedAt: null },
-      select: { definitive: true },
+      select: { id: true },
     });
-    if (current) return current.definitive;
+    if (current) return;
 
-    // Já foi bloqueada e liberada antes: agora é definitivo
-    const before = await this.prisma.accessBlock.count({
-      where: { companyId: who.companyId, releasedAt: { not: null } },
-    });
-    const definitive = before > 0;
     await this.prisma.accessBlock.create({
       data: {
         companyId: who.companyId,
@@ -221,25 +219,18 @@ export class AccessGuardService {
         triggeredByUserId: who.userId,
         signal,
         detail: detail.slice(0, 500),
-        definitive,
       },
     });
-    this.afterBlock(who, signal, detail, definitive);
-    return definitive;
+    this.afterBlock(who, signal, detail);
   }
 
-  private afterBlock(
-    who: Who,
-    signal: Signal,
-    detail: string,
-    definitive: boolean,
-  ) {
+  private afterBlock(who: Who, signal: Signal, detail: string) {
     this.blockedAt.clear();
     this.sessionAccess.forgetUser(who.userId);
     this.logger.warn(
-      `Bloqueado por ${signal}: usuário ${who.userId}, empresa ${who.companyId ?? '-'}${definitive ? ' (definitivo)' : ''}: ${detail}`,
+      `Bloqueado por ${signal}: usuário ${who.userId}, empresa ${who.companyId ?? '-'}: ${detail}`,
     );
-    this.notify(who, signal, detail, definitive).catch((error) =>
+    this.notify(who, signal, detail).catch((error) =>
       this.logger.error(`Aviso do bloqueio não enviado: ${error}`),
     );
   }
@@ -247,15 +238,6 @@ export class AccessGuardService {
   async release(id: string, releasedById: string, note: string | null) {
     const block = await this.prisma.accessBlock.findUnique({ where: { id } });
     if (!block || block.releasedAt) return block;
-    // A segunda vez: a instrução é não liberar; quem libera assim mesmo
-    // deixa o motivo escrito
-    if (block.definitive && !note?.trim()) {
-      throw new BadRequestException({
-        code: 'NOTE_REQUIRED',
-        message:
-          'Este é o segundo bloqueio da empresa por atividade suspeita. A instrução é não liberar; para liberar assim mesmo, escreva o motivo.',
-      });
-    }
     const released = await this.prisma.accessBlock.update({
       where: { id },
       data: { releasedAt: new Date(), releasedById, releaseNote: note },
@@ -266,14 +248,64 @@ export class AccessGuardService {
     return released;
   }
 
+  /* --------------------------------------------------------- lista negra */
+
+  /** As empresas na lista negra agora, da mais recente para a mais antiga. */
+  blacklist() {
+    return this.prisma.accessBlacklist.findMany({
+      where: { removedAt: null },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  /** Põe a empresa na lista negra. Quem já está, continua como está. */
+  async addToBlacklist(
+    companyId: string,
+    createdById: string,
+    note: string | null,
+  ) {
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: { id: true },
+    });
+    if (!company) {
+      throw new BadRequestException({
+        code: 'COMPANY_NOT_FOUND',
+        message: 'Empresa não encontrada.',
+      });
+    }
+    const current = await this.prisma.accessBlacklist.findFirst({
+      where: { companyId, removedAt: null },
+    });
+    if (current) return current;
+    const entry = await this.prisma.accessBlacklist.create({
+      data: { companyId, createdById, note },
+    });
+    this.blockedAt.clear();
+    this.logger.warn(`Lista negra: empresa ${companyId}, por ${createdById}`);
+    return entry;
+  }
+
+  async removeFromBlacklist(id: string, removedById: string) {
+    const entry = await this.prisma.accessBlacklist.findUnique({
+      where: { id },
+    });
+    if (!entry || entry.removedAt) return entry;
+    const removed = await this.prisma.accessBlacklist.update({
+      where: { id },
+      data: { removedAt: new Date(), removedById },
+    });
+    this.blockedAt.clear();
+    this.logger.warn(
+      `Lista negra: empresa ${entry.companyId} saiu, por ${removedById}`,
+    );
+    return removed;
+  }
+
   /* --------------------------------------------------------------- aviso */
 
-  private async notify(
-    who: Who,
-    signal: Signal,
-    detail: string,
-    definitive: boolean,
-  ) {
+  private async notify(who: Who, signal: Signal, detail: string) {
     const [user, company] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: who.userId },
@@ -310,9 +342,7 @@ export class AccessGuardService {
     const text = who.companyId
       ? `Atividade suspeita na conta ${companyName}: o acesso da empresa foi bloqueado em ${when}, pelo uso do usuário ${userName}. ` +
         `${SIGNAL_LABEL[signal]}: ${detail}.` +
-        (definitive
-          ? ' É o segundo bloqueio desta empresa: ele é definitivo.'
-          : ' Para pedir a liberação, fale com o suporte do Atrupe pelo WhatsApp e explique o que aconteceu; o Super Admin analisa.')
+        ' Para pedir a liberação, fale com o suporte do Atrupe pelo WhatsApp e explique o que aconteceu; o Super Admin analisa.'
       : `Atividade suspeita: o usuário ${userName} foi bloqueado em ${when}. ` +
         `${SIGNAL_LABEL[signal]}: ${detail}. Só o Super Admin do Atrupe desbloqueia.`;
     const prefix = process.env.APP_ENV === 'production' ? '' : '[Homolog] ';

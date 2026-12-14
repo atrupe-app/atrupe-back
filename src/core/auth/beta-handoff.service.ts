@@ -183,7 +183,7 @@ export class BetaHandoffService {
     if (!user) throw ticketRefused();
     const automationBlock = await this.sessionAccess.automationBlockOf(user.id);
     if (automationBlock) {
-      throw blockedError(automationBlock.definitive);
+      throw blockedError();
     }
     const companyId = user.employee?.[0]?.company?.id ?? null;
     await this.betaChannel.assertChannel(companyId);

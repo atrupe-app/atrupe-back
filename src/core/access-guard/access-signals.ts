@@ -2,7 +2,9 @@
  * Os sinais de acesso automatizado (seguranca.md, SEG-4, decisão de
  * 26/10/2026): robô, script ou agente de IA tirando dados mais rápido do que
  * uma pessoa na tela. Ao primeiro sinal que estiver em "bloquear", a empresa
- * inteira é bloqueada na hora (12/12/2026); a segunda vez é definitiva.
+ * inteira é bloqueada na hora (12/12/2026). Não existe bloqueio definitivo
+ * (14/12/2026): o Super Admin libera, e quem não deve voltar vai para a
+ * lista negra.
  *
  * Cada sinal tem um modo, que o Super Admin troca sem publicar versão:
  * - `block`: bloqueia;

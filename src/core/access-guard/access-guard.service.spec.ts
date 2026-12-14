@@ -13,6 +13,7 @@ const matches = (row: any, where: any): boolean =>
 const make = (savedModes: Record<string, string> = {}) => {
   const blocks: any[] = [];
   const signals: any[] = [];
+  const listed: any[] = [];
   const prisma = {
     systemSetting: {
       findUnique: jest.fn().mockResolvedValue({
@@ -56,11 +57,31 @@ const make = (savedModes: Record<string, string> = {}) => {
         return row;
       }),
     },
+    accessBlacklist: {
+      create: jest.fn(async ({ data }) => {
+        const row = { id: `l${listed.length + 1}`, removedAt: null, ...data };
+        listed.push(row);
+        return row;
+      }),
+      findFirst: jest.fn(
+        async ({ where }) => listed.find((row) => matches(row, where)) ?? null,
+      ),
+      findUnique: jest.fn(async ({ where }) =>
+        listed.find((row) => row.id === where.id),
+      ),
+      update: jest.fn(async ({ where, data }) => {
+        const row = listed.find((item) => item.id === where.id);
+        Object.assign(row, data);
+        return row;
+      }),
+    },
     user: {
       findUnique: jest.fn().mockResolvedValue({ name: 'Ana', email: 'a@x' }),
       findMany: jest.fn().mockResolvedValue([{ name: 'Super', email: 's@x' }]),
     },
-    company: { findUnique: jest.fn().mockResolvedValue({ name: 'Gráfica' }) },
+    company: {
+      findUnique: jest.fn().mockResolvedValue({ id: 'c1', name: 'Gráfica' }),
+    },
     employee: {
       findMany: jest
         .fn()
@@ -79,7 +100,7 @@ const make = (savedModes: Record<string, string> = {}) => {
     mail as any,
     sessionAccess as any,
   );
-  return { service, blocks, signals, mail, sessionAccess };
+  return { service, blocks, signals, listed, mail, sessionAccess };
 };
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -91,7 +112,7 @@ describe('AccessGuardService', () => {
 
     await expect(
       service.report(who, 'TRAP', 'chamou /export/all', '/export/all'),
-    ).resolves.toEqual({ definitive: false });
+    ).resolves.toBe(true);
     await flush();
 
     expect(blocks).toHaveLength(1);
@@ -99,7 +120,6 @@ describe('AccessGuardService', () => {
       userId: null,
       companyId: 'c1',
       triggeredByUserId: 'u1',
-      definitive: false,
     });
     expect(signals[0]).toMatchObject({ signal: 'TRAP', mode: 'block' });
     expect(sessionAccess.forgetUser).toHaveBeenCalledWith('u1');
@@ -122,7 +142,7 @@ describe('AccessGuardService', () => {
         '9999 registros por página',
         '/client',
       ),
-    ).resolves.toBeNull();
+    ).resolves.toBe(false);
     expect(blocks).toHaveLength(0);
     expect(signals[0]).toMatchObject({ mode: 'observe' });
   });
@@ -167,7 +187,7 @@ describe('AccessGuardService', () => {
     expect(await service.isBlocked(who)).toBe(false);
   });
 
-  it('a segunda vez da empresa é definitiva e só libera com o motivo escrito', async () => {
+  it('não existe bloqueio definitivo: a segunda vez é igual à primeira e libera sem motivo', async () => {
     const { service, blocks, mail } = make();
     const who = { userId: 'u1', companyId: 'c1' };
     await service.report(who, 'TRAP', 'a', '/x');
@@ -177,20 +197,45 @@ describe('AccessGuardService', () => {
 
     await expect(
       service.report({ userId: 'u2', companyId: 'c1' }, 'TRAP', 'b', '/x'),
-    ).resolves.toEqual({ definitive: true });
+    ).resolves.toBe(true);
     await flush();
-    expect(blocks[1]).toMatchObject({ definitive: true });
-    expect(await service.blockOf(who)).toEqual({ definitive: true });
-    expect(mail.sendEmail.mock.calls[0][3].text).toContain('definitivo');
+    expect(blocks[1].definitive).toBe(false);
+    expect(await service.blockOf(who)).toBe(true);
+    expect(mail.sendEmail.mock.calls[0][3].text).not.toContain('definitiv');
+    expect(mail.sendEmail.mock.calls[0][3].text).toContain('WhatsApp');
 
-    await expect(
-      service.release(blocks[1].id, 'adm', '  '),
-    ).rejects.toMatchObject({ response: { code: 'NOTE_REQUIRED' } });
-    expect(blocks[1].releasedAt).toBeNull();
-
-    await service.release(blocks[1].id, 'adm', 'cliente explicou o uso');
+    await service.release(blocks[1].id, 'adm', null);
+    expect(blocks[1]).toMatchObject({ releasedById: 'adm' });
     expect(blocks[1].releasedAt).toBeInstanceOf(Date);
     expect(await service.isBlocked(who)).toBe(false);
+  });
+
+  it('a empresa na lista negra não acessa, mesmo sem bloqueio em vigor, até sair da lista', async () => {
+    const { service, listed } = make();
+    const who = { userId: 'u1', companyId: 'c1' };
+    expect(await service.isBlocked(who)).toBe(false);
+
+    const entry = await service.addToBlacklist('c1', 'adm', 'copiou as telas');
+    expect(entry).toMatchObject({ companyId: 'c1', createdById: 'adm' });
+    expect(await service.isBlocked(who)).toBe(true);
+    // Pôr de novo não cria outra entrada
+    await service.addToBlacklist('c1', 'adm2', null);
+    expect(listed).toHaveLength(1);
+
+    await service.removeFromBlacklist(entry.id, 'adm');
+    expect(listed[0]).toMatchObject({ removedById: 'adm' });
+    expect(listed[0].removedAt).toBeInstanceOf(Date);
+    expect(await service.isBlocked(who)).toBe(false);
+  });
+
+  it('liberar o bloqueio não tira a empresa da lista negra', async () => {
+    const { service, blocks } = make();
+    const who = { userId: 'u1', companyId: 'c1' };
+    await service.report(who, 'TRAP', 'a', '/x');
+    await flush();
+    await service.addToBlacklist('c1', 'adm', null);
+    await service.release(blocks[0].id, 'adm', null);
+    expect(await service.isBlocked(who)).toBe(true);
   });
 
   it('quem não tem empresa é bloqueado sozinho', async () => {

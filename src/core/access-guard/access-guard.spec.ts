@@ -217,7 +217,7 @@ describe('AccessGuard', () => {
 
   const make = (modes: Record<string, string> = {}) => {
     const access = {
-      blockOf: jest.fn().mockResolvedValue(null),
+      blockOf: jest.fn().mockResolvedValue(false),
       getConfig: jest
         .fn()
         .mockResolvedValue(
@@ -229,7 +229,7 @@ describe('AccessGuard', () => {
         const config = configOf({
           modes: { ...DEFAULT_CONFIG.modes, ...modes },
         });
-        return config.modes[signal] === 'block' ? { definitive: false } : null;
+        return config.modes[signal] === 'block';
       }),
     };
     return { guard: new AccessGuard(access as any), access };
@@ -296,27 +296,13 @@ describe('AccessGuard', () => {
 
   it('quem está bloqueado recebe 423 em qualquer rota', async () => {
     const { guard, access } = make();
-    access.blockOf.mockResolvedValue({ definitive: false });
+    access.blockOf.mockResolvedValue(true);
     const token = tokenOf({ sub: 'u1', companyId: 'c1' });
     await expect(
       guard.canActivate(
         contextOf('/client', { authorization: `Bearer ${token}` }),
       ),
     ).rejects.toMatchObject({ status: 423 });
-  });
-
-  it('o 423 diz quando o bloqueio é o definitivo', async () => {
-    const { guard, access } = make();
-    access.blockOf.mockResolvedValue({ definitive: true });
-    const token = tokenOf({ sub: 'u1', companyId: 'c1' });
-    await expect(
-      guard.canActivate(
-        contextOf('/client', { authorization: `Bearer ${token}` }),
-      ),
-    ).rejects.toMatchObject({
-      status: 423,
-      response: expect.objectContaining({ definitive: true }),
-    });
   });
 
   it('o navegador controlado por programa bloqueia na primeira tela', async () => {
@@ -431,7 +417,7 @@ describe('AccessGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(access.report).not.toHaveBeenCalled();
 
-    access.blockOf.mockResolvedValue({ definitive: false });
+    access.blockOf.mockResolvedValue(true);
     await expect(guard.canActivate(context)).rejects.toMatchObject({
       status: 423,
     });

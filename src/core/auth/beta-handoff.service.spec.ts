@@ -144,7 +144,7 @@ describe('BetaHandoffService', () => {
 
     beforeEach(() => {
       channel.isBetaApi.mockReturnValue(true);
-      access.automationBlockOf.mockResolvedValue(null);
+      access.automationBlockOf.mockResolvedValue(false);
       users.findActiveById.mockResolvedValue(user);
     });
 
@@ -218,7 +218,7 @@ describe('BetaHandoffService', () => {
     });
 
     it('recusa o bloqueado, o de fora do beta e o em análise', async () => {
-      access.automationBlockOf.mockResolvedValueOnce({ definitive: false });
+      access.automationBlockOf.mockResolvedValueOnce(true);
       await expect(service.redeem(ticketOf(), meta)).rejects.toThrow();
       channel.assertChannel.mockRejectedValueOnce(new ConflictException());
       await expect(service.redeem(ticketOf(), meta)).rejects.toThrow(

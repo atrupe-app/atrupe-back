@@ -9,6 +9,7 @@ describe('SessionAccessService', () => {
   const prisma = {
     employee: { findUnique: jest.fn(), findMany: jest.fn() },
     accessBlock: { findFirst: jest.fn(), findMany: jest.fn() },
+    accessBlacklist: { findMany: jest.fn() },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
     ownershipTransfer: { findFirst: jest.fn() },
   };
@@ -307,26 +308,24 @@ describe('SessionAccessService', () => {
   });
 
   describe('automationBlockOf (login de quem está bloqueado)', () => {
-    it('o bloqueio do próprio usuário impede o login', async () => {
-      prisma.accessBlock.findFirst.mockResolvedValue({ definitive: false });
-      await expect(service.automationBlockOf('user-1')).resolves.toEqual({
-        definitive: false,
-      });
+    beforeEach(() => {
+      prisma.accessBlacklist.findMany.mockResolvedValue([]);
     });
 
-    it('com todas as empresas bloqueadas, não entra; diz se é definitivo', async () => {
+    it('o bloqueio do próprio usuário impede o login', async () => {
+      prisma.accessBlock.findFirst.mockResolvedValue({ id: 'b1' });
+      await expect(service.automationBlockOf('user-1')).resolves.toBe(true);
+    });
+
+    it('com todas as empresas bloqueadas ou na lista negra, não entra', async () => {
       prisma.accessBlock.findFirst.mockResolvedValue(null);
       prisma.employee.findMany.mockResolvedValue([
         { companyId: 'c1' },
         { companyId: 'c2' },
       ]);
-      prisma.accessBlock.findMany.mockResolvedValue([
-        { companyId: 'c1', definitive: false },
-        { companyId: 'c2', definitive: true },
-      ]);
-      await expect(service.automationBlockOf('user-1')).resolves.toEqual({
-        definitive: true,
-      });
+      prisma.accessBlock.findMany.mockResolvedValue([{ companyId: 'c1' }]);
+      prisma.accessBlacklist.findMany.mockResolvedValue([{ companyId: 'c2' }]);
+      await expect(service.automationBlockOf('user-1')).resolves.toBe(true);
     });
 
     it('com outra empresa livre, entra (o guard recusa a bloqueada)', async () => {
@@ -335,10 +334,8 @@ describe('SessionAccessService', () => {
         { companyId: 'c1' },
         { companyId: 'c2' },
       ]);
-      prisma.accessBlock.findMany.mockResolvedValue([
-        { companyId: 'c1', definitive: false },
-      ]);
-      await expect(service.automationBlockOf('user-1')).resolves.toBeNull();
+      prisma.accessBlock.findMany.mockResolvedValue([{ companyId: 'c1' }]);
+      await expect(service.automationBlockOf('user-1')).resolves.toBe(false);
     });
   });
 });

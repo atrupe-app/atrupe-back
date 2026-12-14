@@ -15,7 +15,7 @@ import * as argon2 from 'argon2';
 describe('AuthService', () => {
   // Conta desativada por transferência: o login diz o motivo.
   const transferredAccess = jest.fn().mockResolvedValue(null);
-  const automationBlockOf = jest.fn().mockResolvedValue(null);
+  const automationBlockOf = jest.fn().mockResolvedValue(false);
 
   // Impressão da senha nos tokens e conferência da renovação
   const passwordStamp = jest.fn((hash: string) => `stamp-of-${hash}`);
@@ -176,7 +176,7 @@ describe('AuthService', () => {
         ...mockUser,
         password: hashedPassword,
       } as any);
-      automationBlockOf.mockResolvedValueOnce({ definitive: true });
+      automationBlockOf.mockResolvedValueOnce(true);
 
       await expect(
         service.validateUser('test@example.com', 'correct-password'),
