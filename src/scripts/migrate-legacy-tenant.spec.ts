@@ -592,14 +592,17 @@ describe('FINANCIAL_EXTRACTOR', () => {
     expect(row.ValorParcela).toBe('1065.45');
   });
 
-  it('deriva o status pelo pagamento', () => {
-    expect(FINANCIAL_EXTRACTOR.map(parcela).Status).toBe('PENDENTE');
+  it('deriva o status pelo pagamento, no nome que o importador conhece', () => {
+    // Em inglês, como o enum do banco. Com PAGO/PENDENTE o importador não
+    // reconhecia a situação, caía em PENDING sem avisar e descartava a data e
+    // o valor do pagamento: a conta migrada ficava toda em aberto.
+    expect(FINANCIAL_EXTRACTOR.map(parcela).Status).toBe('PENDING');
     expect(
       FINANCIAL_EXTRACTOR.map({
         ...parcela,
         DataPagamento: '2026-09-28T03:00:00.000Z',
       }).Status,
-    ).toBe('PAGO');
+    ).toBe('PAID');
   });
 
   it('inclui o id do lançamento na descrição', () => {

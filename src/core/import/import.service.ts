@@ -37,6 +37,7 @@ import {
   resolveOptionalEmail,
   sanitizeOptionalEmail,
 } from './optional-value-sanitizers';
+import { resolveInstallmentStatus } from './installment-status';
 import { deleteImportedSales } from './imported-sale-cleanup';
 import { importValueToCents, parseImportDecimal } from './import-number';
 import { exampleCodeFor, isExampleProduct } from './example-products';
@@ -4202,18 +4203,9 @@ export class ImportService {
               ? this.toDayDate(item.DataVencimento)
               : new Date();
 
-            // Validar status
-            let status: 'PENDING' | 'PAID' | 'OVERDUE' | 'CANCELED' = 'PENDING';
-            if (item.Status) {
-              const validStatuses = ['PENDING', 'PAID', 'OVERDUE', 'CANCELED'];
-              if (validStatuses.includes(item.Status.toUpperCase())) {
-                status = item.Status.toUpperCase() as
-                  | 'PENDING'
-                  | 'PAID'
-                  | 'OVERDUE'
-                  | 'CANCELED';
-              }
-            }
+            // Situação da parcela. O texto da planilha ou do legado vira uma
+            // situação do enum; sem situação, a data de pagamento decide.
+            const status = resolveInstallmentStatus(item);
 
             // Buscar condição de pagamento
             let paymentConditionId: string | null = null;
@@ -4247,13 +4239,19 @@ export class ImportService {
                 dueDate,
                 amount: installmentAmount,
                 status,
+                // Parcela baixada sem data ou sem valor na origem ainda entra
+                // coerente: o vencimento serve de data e o valor da parcela de
+                // valor pago. Sem isso ela ficaria paga com realizado zero, e
+                // o fluxo e o painel mostrariam um buraco no recebido.
                 paidDate:
-                  status === 'PAID' && item.DataPagamento
-                    ? this.toDayDate(item.DataPagamento)
+                  status === 'PAID'
+                    ? item.DataPagamento
+                      ? this.toDayDate(item.DataPagamento)
+                      : dueDate
                     : null,
                 paidAmount:
-                  status === 'PAID' && item.ValorPago
-                    ? this.toCents(item.ValorPago)
+                  status === 'PAID'
+                    ? this.toCents(item.ValorPago) || installmentAmount
                     : null,
                 paymentConditionId,
                 bankAccountId,
@@ -4263,7 +4261,7 @@ export class ImportService {
 
           // Atualizar status da receivable baseado nas parcelas
           const allPaid = installments.every(
-            (item) => item.Status?.toUpperCase() === 'PAID',
+            (item) => resolveInstallmentStatus(item) === 'PAID',
           );
           if (allPaid) {
             await this.prisma.receivable.update({
@@ -4338,18 +4336,9 @@ export class ImportService {
               ? this.toDayDate(item.DataVencimento)
               : new Date();
 
-            // Validar status
-            let status: 'PENDING' | 'PAID' | 'OVERDUE' | 'CANCELED' = 'PENDING';
-            if (item.Status) {
-              const validStatuses = ['PENDING', 'PAID', 'OVERDUE', 'CANCELED'];
-              if (validStatuses.includes(item.Status.toUpperCase())) {
-                status = item.Status.toUpperCase() as
-                  | 'PENDING'
-                  | 'PAID'
-                  | 'OVERDUE'
-                  | 'CANCELED';
-              }
-            }
+            // Situação da parcela. O texto da planilha ou do legado vira uma
+            // situação do enum; sem situação, a data de pagamento decide.
+            const status = resolveInstallmentStatus(item);
 
             // Buscar condição de pagamento
             let paymentConditionId: string | null = null;
@@ -4383,13 +4372,19 @@ export class ImportService {
                 dueDate,
                 amount: installmentAmount,
                 status,
+                // Parcela baixada sem data ou sem valor na origem ainda entra
+                // coerente: o vencimento serve de data e o valor da parcela de
+                // valor pago. Sem isso ela ficaria paga com realizado zero, e
+                // o fluxo e o painel mostrariam um buraco no recebido.
                 paidDate:
-                  status === 'PAID' && item.DataPagamento
-                    ? this.toDayDate(item.DataPagamento)
+                  status === 'PAID'
+                    ? item.DataPagamento
+                      ? this.toDayDate(item.DataPagamento)
+                      : dueDate
                     : null,
                 paidAmount:
-                  status === 'PAID' && item.ValorPago
-                    ? this.toCents(item.ValorPago)
+                  status === 'PAID'
+                    ? this.toCents(item.ValorPago) || installmentAmount
                     : null,
                 paymentConditionId,
                 bankAccountId,
@@ -4399,7 +4394,7 @@ export class ImportService {
 
           // Atualizar status da payable baseado nas parcelas
           const allPaid = installments.every(
-            (item) => item.Status?.toUpperCase() === 'PAID',
+            (item) => resolveInstallmentStatus(item) === 'PAID',
           );
           if (allPaid) {
             await this.prisma.payable.update({
