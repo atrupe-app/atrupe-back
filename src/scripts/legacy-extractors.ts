@@ -667,7 +667,10 @@ export const FINANCIAL_EXTRACTOR: LegacyExtractor = {
     ValorParcela: text(row.ValorParcela),
     ValorPago: text(row.ValorPago),
     DataPagamento: normalizeLegacyDate(row.DataPagamento),
-    Status: row.DataPagamento ? 'PAGO' : 'PENDENTE',
+    // Em inglês, como o enum do banco. O importador recebia PAGO, não
+    // reconhecia, caía em PENDING sem avisar e descartava a data e o valor do
+    // pagamento: a conta migrada ficava com o financeiro inteiro em aberto.
+    Status: row.DataPagamento ? 'PAID' : 'PENDING',
     Observacoes: text(row.Observacao),
   }),
 };

@@ -3,6 +3,10 @@ import {
   findActiveNatureByDescription,
   findActiveSubCategoryByDescription,
 } from '../import-references';
+import {
+  SITUACOES_ACEITAS,
+  normalizeInstallmentStatus,
+} from '../installment-status';
 
 // Quantas contas bancárias listar na mensagem de erro antes de resumir o restante
 const MAX_LISTED_BANK_ACCOUNTS = 10;
@@ -352,8 +356,13 @@ export const FINANCIAL_IMPORT_SCHEMA = {
       required: false,
       type: 'string',
       description:
-        'Status da parcela: PENDING, PAID, OVERDUE, CANCELED (padrão: PENDING)',
+        'Situação da parcela: PENDING, PAID, OVERDUE ou CANCELED. Aceita também o nome em português (PENDENTE, PAGO, VENCIDO, CANCELADO). Em branco, a parcela entra paga quando houver DataPagamento e pendente quando não houver.',
       example: 'PAID',
+      validate: async (value: string) => {
+        if (!value || value.trim() === '') return null;
+        if (normalizeInstallmentStatus(value)) return null;
+        return `Situação da parcela não reconhecida. Use ${SITUACOES_ACEITAS.join(', ')}`;
+      },
     },
     {
       name: 'DataPagamento',
