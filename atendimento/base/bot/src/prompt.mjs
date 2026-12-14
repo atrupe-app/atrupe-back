@@ -119,6 +119,23 @@ export const WAITING_RULES = [
   "Só use handoff de novo se aparecer um assunto novo que precise da equipe; nesse caso, escreva em text uma frase curta dizendo que acrescentou isso ao pedido.",
 ].join("\n");
 
+/**
+ * Quando o robô volta à conversa que a equipe assumiu e deixou sem resposta (Atrupe, 14/12/2026): dentro do
+ * horário, depois do prazo; fora do horário, na hora.
+ */
+export function resumedRules({ outOfHours = false } = {}) {
+  return [
+    outOfHours
+      ? "Esta conversa está com a equipe, mas a pessoa escreveu fora do horário de atendimento e ninguém da equipe está disponível agora. Você voltou para ela não ficar sem resposta."
+      : "Esta conversa está com a equipe, mas a pessoa escreveu e ninguém da equipe respondeu ainda. Você voltou para ela não ficar sem resposta.",
+    outOfHours
+      ? "Comece dizendo, em uma frase, que a equipe está fora do horário de atendimento e responde no próximo horário, e que você pode ajudar enquanto isso."
+      : "Comece dizendo, em uma frase, que a equipe ainda não conseguiu responder e que você pode ajudar enquanto isso.",
+    "Responda a dúvida se ela estiver nas regras, nas instruções, no conhecimento ou nas consultas. Não contradiga nem refaça o que a equipe já disse na conversa.",
+    "Se a pergunta for sobre o que a equipe estava resolvendo, ou não estiver no que você sabe, diga que deixou o recado para a equipe, que responde por aqui, e não invente. Não use handoff: a equipe já está na conversa.",
+  ].join("\n");
+}
+
 /** Quando a pessoa manda imagem ou vídeo; vai na parte variável, para a parte fixa seguir no cache. */
 export const MEDIA_RULES = [
   "A pessoa mandou imagem nesta conversa, e ela vem junto da mensagem. Um vídeo vem como uma grade de quadros, na ordem, e a fala dele vem transcrita no texto.",
@@ -158,7 +175,7 @@ export function profileText(config) {
  * { stable, profile, volatile }: a parte fixa da conta, a do perfil de quem fala (vazia sem perfil) e a parte
  * que muda a cada mensagem. config pode trazer o perfil da conversa (conversationConfig de conversation.mjs).
  */
-export function buildSystemPrompt(config, { now = new Date(), contactName = null, group = false, media = false, documents = false, waiting = false } = {}) {
+export function buildSystemPrompt(config, { now = new Date(), contactName = null, group = false, media = false, documents = false, waiting = false, resumed = null } = {}) {
   const brand = config.brand;
   const knowledge = clipKnowledge(knowledgeText(config.platform_knowledge), knowledgeText(config.knowledge));
   const hasPlatformRules = Boolean(config.platform_instructions || knowledge.platform);
@@ -194,7 +211,7 @@ export function buildSystemPrompt(config, { now = new Date(), contactName = null
     "",
     "Responda sempre com um objeto JSON com estes campos:",
     "action: \"reply\" para responder, \"lookup\" para consultar, \"handoff\" para passar para a equipe.",
-    "text: a mensagem para a pessoa em reply; em handoff, uma frase opcional para avisar a pessoa; vazio em lookup.",
+    "text: a mensagem para a pessoa em reply; em handoff, uma frase curta dizendo que você avisou a equipe e que segue na conversa para o que ela precisar enquanto isso (não diga que transferiu nem que vai sair); vazio em lookup.",
     "tool: o nome da consulta em lookup; vazio nos outros casos.",
     "input: em lookup, a entrada da consulta como um JSON em texto; vazio nos outros casos.",
     "reason: em handoff, o motivo em poucas palavras para a equipe; vazio nos outros casos.",
@@ -215,6 +232,7 @@ export function buildSystemPrompt(config, { now = new Date(), contactName = null
     facts ? `"""\n${facts}\n"""` : "",
     group ? GROUP_RULES : "",
     waiting ? WAITING_RULES : "",
+    resumed ? resumedRules(resumed) : "",
     media ? MEDIA_RULES : "",
     documents ? DOCUMENT_RULES : "",
   ]);
