@@ -38,6 +38,7 @@ import { PlanControlService } from '../../plan/plan-control.service';
 
 import { rankByName, usefulMemoKey } from './conciliation-name';
 import { decideMatch } from './conciliation-decision';
+import { guessCategory, plain } from './conciliation-category-guess';
 
 type Tx = Prisma.TransactionClient;
 
@@ -823,6 +824,18 @@ export class ConciliationService {
       account,
       lines.filter((line) => line.status === 'UNMATCHED'),
     );
+    // A despesa que a empresa ainda não classificou vem com a categoria
+    // provável pelo nome da loja (CX-7.9): só sugestão
+    const guesses = await this.guessedCategories(
+      companyId,
+      lines.filter(
+        (line) =>
+          line.status === 'UNMATCHED' &&
+          line.amount < 0 &&
+          !transfers.has(line.id) &&
+          !categories.has(usefulMemoKey(line.memo) ?? ''),
+      ),
+    );
     // No cartão de crédito: as faturas importadas e a conta que paga
     const credit =
       account.kind === 'CREDIT'
@@ -881,7 +894,9 @@ export class ConciliationService {
         reason: line.matchReason,
         suggestedCategory:
           line.status === 'UNMATCHED'
-            ? (categories.get(usefulMemoKey(line.memo) ?? '') ?? null)
+            ? (categories.get(usefulMemoKey(line.memo) ?? '') ??
+              guesses.get(line.id) ??
+              null)
             : null,
         suggestedTransfer: transfers.get(line.id) ?? null,
       })),
@@ -1023,6 +1038,48 @@ export class ConciliationService {
         })
         .filter((row): row is NonNullable<typeof row> => !!row),
     );
+  }
+
+  /**
+   * A categoria provável das despesas ainda sem categoria lembrada (CX-7.9),
+   * pelo nome da loja, entre as categorias de despesa ativas da empresa.
+   */
+  private async guessedCategories(
+    companyId: string,
+    lines: { id: string; memo: string }[],
+  ) {
+    const result = new Map<
+      string,
+      { natureId: string; categoryId: string; name: string; guessed: true }
+    >();
+    const wanted = lines
+      .map((line) => ({ id: line.id, target: guessCategory(line.memo) }))
+      .filter((row) => !!row.target);
+    if (!wanted.length) return result;
+    const options = (
+      await this.prisma.subCategory.findMany({
+        where: {
+          companyId,
+          isActive: true,
+          nature: { isActive: true, level1: '02' },
+        },
+        select: { id: true, description: true, natureId: true },
+      })
+    ).map((row) => ({ ...row, key: plain(row.description ?? '') }));
+    for (const row of wanted) {
+      const category = options.find((option) =>
+        option.key.startsWith(row.target!),
+      );
+      if (category) {
+        result.set(row.id, {
+          natureId: category.natureId,
+          categoryId: category.id,
+          name: category.description ?? '',
+          guessed: true,
+        });
+      }
+    }
+    return result;
   }
 
   /**
