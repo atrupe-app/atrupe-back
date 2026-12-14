@@ -22,6 +22,7 @@ const VARIATION_SELECT = {
   name: true,
   unitPrice: true,
   rentalDays: true,
+  colors: true,
   // O papel da variação (Papéis no LITE): sem custo nem preço
   paper: { select: PAPER_SELECT },
   _count: { select: { priceTiers: true, assemblies: true } },
@@ -36,6 +37,7 @@ const toVariation = (variation: VariationRow) => ({
   name: variation.name,
   unitPrice: variation.unitPrice,
   paper: variation.paper ?? null,
+  colors: variation.colors,
   rentalDays: variation.rentalDays,
   hasOwnAssembly: variation._count.assemblies > 0,
   hasOwnTiers: variation._count.priceTiers > 0,
@@ -44,6 +46,10 @@ const toVariation = (variation: VariationRow) => ({
 /** `undefined` não mexe no papel; nulo solta; o id liga. */
 const paperData = (paperId: string | null | undefined) =>
   paperId === undefined ? {} : { paperId };
+
+/** As cores de impressão: `undefined` não mexe; nulo tira. */
+const colorsData = (colors: string | null | undefined) =>
+  colors === undefined ? {} : { colors };
 
 /** Os dias do período da locação: `undefined` não mexe. */
 const rentalData = (rentalDays: number | null | undefined) =>
@@ -139,6 +145,7 @@ export class ProductVariationService {
               unitPrice,
               position,
               ...paperData(row.paperId),
+              ...colorsData(row.colors),
               ...rentalData(row.rentalDays),
             },
           });
@@ -150,6 +157,7 @@ export class ProductVariationService {
               unitPrice,
               position,
               ...paperData(row.paperId),
+              ...colorsData(row.colors),
               ...rentalData(row.rentalDays),
             },
           });
@@ -173,6 +181,7 @@ export class ProductVariationService {
 
     const data: Prisma.ProductVariationUncheckedUpdateInput = {
       ...paperData(dto.paperId),
+      ...colorsData(dto.colors),
       ...rentalData(dto.rentalDays),
     };
     if (dto.name !== undefined) {

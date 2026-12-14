@@ -1,6 +1,7 @@
 import {
   ArrayMaxSize,
   IsArray,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -10,6 +11,10 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+
+/** As cores de impressão da variação: frente x verso (gráfica rápida). */
+export const PRINT_COLORS = ['4x0', '4x1', '4x4', '1x0', '1x1'];
+const PRINT_COLORS_MESSAGE = 'Escolha as cores: 4x0, 4x1, 4x4, 1x0 ou 1x1';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -57,6 +62,17 @@ export class ProductVariationRowDto {
       'O papel da variação (material da empresa com a forma SHEET); nulo solta, ausente mantém o que estava',
   })
   paperId?: string | null;
+
+  @IsOptional()
+  @IsIn(PRINT_COLORS, { message: PRINT_COLORS_MESSAGE })
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    enum: PRINT_COLORS,
+    description:
+      'As cores de impressão da variação; nulo tira, ausente mantém o que estava',
+  })
+  colors?: string | null;
 
   @IsOptional()
   @IsInt({ message: RENTAL_DAYS })
@@ -108,6 +124,17 @@ export class UpdateProductVariationDto {
       'O papel da variação (material da empresa com a forma SHEET); nulo solta',
   })
   paperId?: string | null;
+
+  @IsOptional()
+  @IsIn(PRINT_COLORS, { message: PRINT_COLORS_MESSAGE })
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    enum: PRINT_COLORS,
+    description:
+      'As cores de impressão da variação; nulo tira, ausente mantém o que estava',
+  })
+  colors?: string | null;
 
   @IsOptional()
   @IsInt({ message: RENTAL_DAYS })

@@ -2234,6 +2234,10 @@ model ProductVariation {
   /// empresa com a forma SHEET. A contagem de folhas do item lê a folha e a
   /// área útil dele
   paperId        String?
+  /// As cores de impressão da variação (gráfica rápida, 13/12/2026): "4x0",
+  /// "4x1", "4x4", "1x0" ou "1x1". No LITE é só a escolha com o preço de
+  /// venda; no PRO dirá as passadas do custo de impressão
+  colors         String?
   /// Locação (área 14): os dias do período desta variação (Bissemana = 14)
   rentalDays     Int?
   createdAt      DateTime           @default(now())
