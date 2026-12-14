@@ -118,8 +118,8 @@ describe('AccessGuardService', () => {
     await expect(
       service.report(
         { userId: 'u1', companyId: 'c1' },
-        'FAST_PAGING',
-        '12 páginas',
+        'PAGE_ABOVE_LIMIT',
+        '9999 registros por página',
         '/client',
       ),
     ).resolves.toBeNull();

@@ -16,18 +16,62 @@ const get = (path: string, query: Record<string, unknown> = {}) => ({
   query,
 });
 
+/** Números pequenos, para os testes de cada sinal não dependerem dos de fábrica. */
+const SMALL = {
+  ...DEFAULT_CONFIG,
+  pagingCount: 10,
+  pagingSeconds: 10,
+  perMinute: 300,
+  modulesCount: 3,
+  modulesSeconds: 60,
+  exportsCount: 3,
+  exportsMinutes: 10,
+};
+
 describe('sinais de acesso automatizado', () => {
-  it('nascem bloqueando só a armadilha e o navegador controlado por programa', () => {
+  it('nascem bloqueando todos, menos os que o uso normal dispara ou que ainda se calibram', () => {
     const modes = configOf(null).modes;
-    expect(modes.TRAP).toBe('block');
-    expect(modes.AUTOMATED_BROWSER).toBe('block');
-    expect(
-      Object.entries(modes)
-        .filter(
-          ([signal]) => signal !== 'TRAP' && signal !== 'AUTOMATED_BROWSER',
-        )
-        .every(([, mode]) => mode === 'observe'),
-    ).toBe(true);
+    const observing = Object.entries(modes)
+      .filter(([, mode]) => mode !== 'block')
+      .map(([signal]) => signal)
+      .sort();
+    expect(observing).toEqual([
+      'NO_CLIENT_SIGNATURE',
+      'PAGE_ABOVE_LIMIT',
+      'SCREEN_TRAP',
+    ]);
+  });
+
+  it('o uso normal não acende os sinais de volume com os números de fábrica', () => {
+    // O que a homologação registrou em 10 e 11/12/2026, com folga: o sistema
+    // carregando 50 páginas de uma listagem, uma tela que lista 6 módulos e
+    // 400 requisições em um minuto
+    let trail = emptyTrail();
+    const seen = new Set<string>();
+    let now = 1_000;
+    const ask = (path: string, query: Record<string, unknown> = {}) => {
+      const result = signalsOf(trail, get(path, query), now, DEFAULT_CONFIG);
+      trail = result.trail;
+      result.found.forEach((item) => seen.add(item.signal));
+      now += 100;
+    };
+    for (let page = 1; page <= 50; page++) {
+      ask('/material', { page: String(page), limit: '100' });
+    }
+    for (const module of [
+      'sector',
+      'product',
+      'bank',
+      'client',
+      'sale',
+      'profile',
+    ]) {
+      ask(`/${module}`, { page: '1', limit: '50' });
+    }
+    for (let index = 0; index < 344; index++) ask('/sale/quotation/1');
+    for (let index = 0; index < 10; index++)
+      ask('/sale/quotation/1/result/export');
+    expect(Array.from(seen)).toEqual([]);
   });
 
   it('a configuração salva fora do formato volta ao padrão', () => {
@@ -50,7 +94,7 @@ describe('sinais de acesso automatizado', () => {
         trail,
         get('/client', { page: String(page) }),
         1_000 + page * 500,
-        DEFAULT_CONFIG,
+        SMALL,
       );
       trail = result.trail;
       found = result.found;
@@ -66,7 +110,7 @@ describe('sinais de acesso automatizado', () => {
         trail,
         get('/client', { page: '1' }),
         1_000 + i * 100,
-        DEFAULT_CONFIG,
+        SMALL,
       );
       trail = result.trail;
       found = result.found;
@@ -81,7 +125,7 @@ describe('sinais de acesso automatizado', () => {
         trail,
         get('/client', { page: String(page) }),
         page * 4_000,
-        DEFAULT_CONFIG,
+        SMALL,
       );
       trail = result.trail;
       expect(result.found.map((item) => item.signal)).not.toContain(
@@ -95,7 +139,7 @@ describe('sinais de acesso automatizado', () => {
       emptyTrail(),
       get('/product', { perPage: '9999' }),
       1_000,
-      DEFAULT_CONFIG,
+      SMALL,
     );
     expect(found.map((item) => item.signal)).toContain('PAGE_ABOVE_LIMIT');
   });
@@ -108,7 +152,7 @@ describe('sinais de acesso automatizado', () => {
         trail,
         get(path, { page: '1' }),
         1_000 + i * 1_000,
-        DEFAULT_CONFIG,
+        SMALL,
       );
       trail = result.trail;
       found = result.found;
@@ -124,7 +168,7 @@ describe('sinais de acesso automatizado', () => {
         trail,
         get('/sale/quotation/export'),
         1_000 + i * 60_000,
-        DEFAULT_CONFIG,
+        SMALL,
       );
       trail = result.trail;
       found = result.found;

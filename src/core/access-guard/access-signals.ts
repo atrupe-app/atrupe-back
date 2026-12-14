@@ -9,11 +9,20 @@
  * - `observe`: só registra, para calibrar o número antes de bloquear;
  * - `off`: nem registra.
  *
- * Nascem bloqueando só os sinais que uma pessoa na tela não dispara de jeito
- * nenhum: a armadilha e o navegador controlado por programa (12/12/2026). Os
- * de volume nascem observando: o número certo sai do uso real, e um número
- * errado bloquearia cliente de verdade. Várias áreas e exportações em pouco
- * tempo são coisa que pessoa faz: ficam só registradas, como prova.
+ * A armadilha e o navegador controlado por programa bloqueiam desde
+ * 12/12/2026: uma pessoa na tela não dispara nenhum dos dois.
+ *
+ * Os de volume (páginas rápidas, requisições por minuto, vários módulos e
+ * exportações) bloqueiam desde 14/12/2026, decisão do Maicol para a abertura
+ * ao uso geral. Os números saíram do que a homologação registrou com eles em
+ * "observar" (10 e 11/12/2026): com os números de antes, o uso normal
+ * bloquearia qualquer empresa no primeiro minuto. Uma tela só já lista 3
+ * módulos; o próprio sistema busca até 50 páginas em sequência ao carregar
+ * materiais, papéis e processos; e uma passagem rápida pelas telas chega a
+ * 300 requisições por minuto. Os de agora ficam acima do que a tela faz.
+ *
+ * "Registros por página" continua só observando: o próprio sistema pede
+ * 9999 e 999999 registros em várias telas, e bloquearia todo mundo.
  *
  * A armadilha na tela (14/12/2026) é para o assistente de IA que roda no
  * navegador da própria pessoa (extensão), que não se declara automatizado e
@@ -78,19 +87,19 @@ export const DEFAULT_CONFIG: GuardConfig = {
     TRAP: 'block',
     SCREEN_TRAP: 'observe',
     NO_CLIENT_SIGNATURE: 'observe',
-    FAST_PAGING: 'observe',
-    VOLUME: 'observe',
+    FAST_PAGING: 'block',
+    VOLUME: 'block',
     PAGE_ABOVE_LIMIT: 'observe',
-    MANY_MODULES: 'observe',
-    MANY_EXPORTS: 'observe',
+    MANY_MODULES: 'block',
+    MANY_EXPORTS: 'block',
   },
-  pagingCount: 10,
-  pagingSeconds: 10,
-  perMinute: 300,
+  pagingCount: 100,
+  pagingSeconds: 30,
+  perMinute: 600,
   pageLimit: 100,
-  modulesCount: 3,
+  modulesCount: 20,
   modulesSeconds: 60,
-  exportsCount: 3,
+  exportsCount: 10,
   exportsMinutes: 10,
 };
 
