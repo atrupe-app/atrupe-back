@@ -724,6 +724,9 @@ export const KEPT_MODELS = [
   // zerar os dados não desbloqueia nem apaga a prova; só o Super Admin libera
   'AccessBlock',
   'AccessSignal',
+  // A lista negra (SEG-4, 14/12/2026): zerar os dados não tira a empresa da
+  // lista; só o Super Admin tira
+  'AccessBlacklist',
   // A análise da conta de teste (proteção do cadastro): zerar os dados não
   // libera a conta nem apaga o aceite dos Termos e as telas que motivaram o
   // bloqueio; só o Super Admin libera
