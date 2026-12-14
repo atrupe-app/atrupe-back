@@ -265,6 +265,13 @@ export const RESET_STEPS: ResetStep[] = [
     group: 'financial',
     where: (companyId) => ({ companyId }),
   },
+  // O resumo das faturas do cartão de crédito sai com as linhas delas (CX-7),
+  // antes da conta do cartão, que ele prende
+  {
+    model: 'CreditCardInvoice',
+    group: 'financial',
+    where: (companyId) => ({ companyId }),
+  },
   // Os arquivos do financeiro saem com os lançamentos (ARQ-1)
   {
     model: 'FinancialFile',
