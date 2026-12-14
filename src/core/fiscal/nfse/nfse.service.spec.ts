@@ -12,6 +12,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { NfseStatus, OrderStatus } from '@prisma/client';
+import { fetchCepData } from '../utils/cep.util';
 
 // Mock fetchCepData para evitar chamadas HTTP reais
 jest.mock('../utils/cep.util', () => ({
@@ -1504,6 +1505,29 @@ describe('NfseService', () => {
             cIndOp: '100301',
           } as any),
         ).rejects.toThrow(/Informe o CEP do tomador/);
+      });
+
+      /**
+       * CEP preenchido que a consulta nao resolve: a mensagem nao pode mandar
+       * informar o CEP, porque ele ja' esta' na tela. O que falta e' o
+       * municipio, que sai dele.
+       */
+      it('manda conferir o CEP quando a consulta nao resolve o municipio', async () => {
+        (fetchCepData as jest.Mock).mockResolvedValueOnce(null);
+
+        await expect(
+          service.emit(mockCompanyId, {
+            ...comTomador({
+              cpf: '07126073402',
+              razaoSocial: 'Martta Magna',
+              cep: '56120000',
+            }),
+            cstIbsCbs: '000',
+            codClassificacao: '000001',
+            nbs: '121012200',
+            cIndOp: '100301',
+          } as any),
+        ).rejects.toThrow(/Confira o CEP do tomador/);
       });
 
       it('emite mesmo sem o municipio do tomador pessoa fisica', async () => {

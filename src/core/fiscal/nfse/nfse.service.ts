@@ -2516,12 +2516,25 @@ export class NfseService {
       municipioDoTomadorExigido &&
       (!tomadorMunicipio || Number(tomadorMunicipio) <= 0)
     ) {
-      throw new BadRequestException(
-        cpf
-          ? 'Informe o CEP do tomador: a nota declara IBS/CBS, e nesse caso a ' +
-            'prefeitura exige o endereço do tomador (o município sai do CEP).'
-          : 'Código IBGE do município do tomador é obrigatório para emitir NFS-e.',
-      );
+      // O município sai do CEP (ver a resolução por fetchCepData antes daqui),
+      // então chegar até este ponto significa uma de duas coisas: o CEP não
+      // veio, ou veio e não resolveu. Dizer sempre "informe o CEP" manda quem
+      // emite preencher um campo que já está preenchido na tela.
+      const cepInformado = (dto.tomador?.cep || '').replace(/\D/g, '');
+      let mensagem =
+        'Código IBGE do município do tomador é obrigatório para emitir NFS-e.';
+      if (cpf && cepInformado) {
+        mensagem =
+          'Confira o CEP do tomador: não foi possível identificar o município ' +
+          'por ele, e a nota declara IBS/CBS, caso em que a prefeitura exige ' +
+          'o endereço do tomador.';
+      } else if (cpf) {
+        mensagem =
+          'Informe o CEP do tomador: a nota declara IBS/CBS, e nesse caso a ' +
+          'prefeitura exige o endereço do tomador (o município sai do CEP).';
+      }
+
+      throw new BadRequestException(mensagem);
     }
 
     if (!dto.tomador?.razaoSocial?.trim()) {
