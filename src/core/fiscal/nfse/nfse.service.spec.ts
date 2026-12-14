@@ -1536,8 +1536,14 @@ describe('NfseService', () => {
         ).rejects.toThrow(/Faltam dados do tomador para emitir a NFS-e: CEP/);
       });
 
-      it('barra a pessoa fisica com IBS/CBS quando o CEP nao da o municipio', async () => {
+      /**
+       * CEP preenchido que a consulta nao resolve: a mensagem nao pode mandar
+       * informar o CEP, porque ele ja' esta' na tela. O que falta e' o
+       * municipio, que sai dele.
+       */
+      it('manda conferir o CEP quando a consulta nao resolve o municipio', async () => {
         (fetchCepData as jest.Mock).mockResolvedValueOnce(null);
+
         await expect(
           service.emit(mockCompanyId, {
             ...comTomador({
@@ -1550,7 +1556,7 @@ describe('NfseService', () => {
             nbs: '121012200',
             cIndOp: '100301',
           } as any),
-        ).rejects.toThrow(/Informe o CEP do tomador/);
+        ).rejects.toThrow(/Confira o CEP do tomador/);
         expect(invoicyApiService.emitNfse).not.toHaveBeenCalled();
       });
 
