@@ -1492,6 +1492,68 @@ describe('NfseService', () => {
         }
       });
 
+      /**
+       * Caso Terabyte, 14/12/2026: tirar o endereco de pessoa fisica trocou o
+       * E0245 pelo E0239 — com IBS/CBS declarado, o Ambiente Nacional exige o
+       * tomador identificado E com endereco nacional. O endereco volta nesse
+       * caso; o municipio precisa bater com o cadastro do CPF, e isso e' dado
+       * de quem emite, nao do sistema.
+       */
+      it('leva o endereco da pessoa fisica quando a nota declara IBS/CBS', async () => {
+        await service.emit(mockCompanyId, {
+          ...comTomador({
+            cpf: '07126073402',
+            razaoSocial: 'Martta Magna',
+            ...enderecoCompleto,
+          }),
+          cstIbsCbs: '000',
+          codClassificacao: '000001',
+          nbs: '121012200',
+          cIndOp: '100301',
+        } as any);
+
+        const tomador = tomadorEnviado();
+        expect(tomador.TomaCPF).toBe('07126073402');
+        expect(tomador.TomacMun).toBe(2616100);
+        expect(tomador.TomaCEP).toBe(56120000);
+      });
+
+      // No dev, a checagem do destinatario (recipient-check) ja pede o CEP de
+      // todo tomador antes da guarda da nota, entao o texto e' o dela. A guarda
+      // nova so' fala aqui quando o CEP existe e nao e' encontrado (abaixo).
+      it('pede o CEP da pessoa fisica quando a nota declara IBS/CBS', async () => {
+        await expect(
+          service.emit(mockCompanyId, {
+            ...comTomador({
+              cpf: '07126073402',
+              razaoSocial: 'Martta Magna',
+            }),
+            cstIbsCbs: '000',
+            codClassificacao: '000001',
+            nbs: '121012200',
+            cIndOp: '100301',
+          } as any),
+        ).rejects.toThrow(/Faltam dados do tomador para emitir a NFS-e: CEP/);
+      });
+
+      it('barra a pessoa fisica com IBS/CBS quando o CEP nao da o municipio', async () => {
+        (fetchCepData as jest.Mock).mockResolvedValueOnce(null);
+        await expect(
+          service.emit(mockCompanyId, {
+            ...comTomador({
+              cpf: '07126073402',
+              razaoSocial: 'Martta Magna',
+              cep: '56120000',
+            }),
+            cstIbsCbs: '000',
+            codClassificacao: '000001',
+            nbs: '121012200',
+            cIndOp: '100301',
+          } as any),
+        ).rejects.toThrow(/Informe o CEP do tomador/);
+        expect(invoicyApiService.emitNfse).not.toHaveBeenCalled();
+      });
+
       // O CEP e' exigencia daqui (recipient-check), e nao do main, e e' dele
       // que sai o municipio: nos dois casos abaixo, o CEP nao e' encontrado.
       it('emite mesmo sem o municipio do tomador pessoa fisica', async () => {

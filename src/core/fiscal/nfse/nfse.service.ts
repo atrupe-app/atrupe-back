@@ -1678,6 +1678,17 @@ export class NfseService {
         !(dto.tomador?.cnpj || '').replace(/\D/g, ''),
     );
 
+    /**
+     * Quando o endereço do tomador pessoa física fica de fora.
+     *
+     * Nota que declara IBS/CBS **precisa** do endereço: o Ambiente Nacional
+     * exige o tomador identificado e com endereço nacional informado quando há
+     * tributação de IBS/CBS e a incidência pode ocorrer no município dele
+     * (E0239, Terabyte 14/12/2026). Sem o grupo, o endereço não serve para
+     * nada na nota e só expõe a divergência com o cadastro do CPF (E0245).
+     */
+    const omitirEnderecoDoTomador = tomadorPessoaFisica && !grupoIbsCbsCompleto;
+
     const codTribNacionalDigitos = dto.codTribNacional?.replace(/\D/g, '');
 
     const tributMunicipio: string | number =
@@ -2003,15 +2014,17 @@ export class NfseService {
                 ? dto.tomador.cpf.replace(/\D/g, '')
                 : undefined,
               TomaRazaoSocial: dto.tomador.razaoSocial,
-              // Pessoa fisica vai sem endereco. Todo o grupo Tomador e' 0-1 no
-              // layout do provedor (C251 e filhos), entao nada obriga a
-              // mandar; e, quando mandamos, o Ambiente Nacional compara o
-              // municipio com o cadastro daquele CPF e recusa com E0245 se
-              // divergir — foi o caso da Terabyte em 10/12/2026, com CEP
-              // comprovadamente certo (56120-000 = Verdejante/PE). O imposto
-              // nao depende disso: quem define a incidencia e' o local da
-              // prestacao (cLocPrestacao), que continua indo.
-              ...(tomadorPessoaFisica
+              // Pessoa fisica sem IBS/CBS vai sem endereco. Todo o grupo
+              // Tomador e' 0-1 no layout do provedor (C251 e filhos), entao
+              // nada obriga a mandar; e, quando mandamos, o Ambiente Nacional
+              // compara o municipio com o cadastro daquele CPF e recusa com
+              // E0245 se divergir — caso da Terabyte em 10/12/2026, com CEP
+              // comprovadamente certo (56120-000 = Verdejante/PE).
+              //
+              // Com IBS/CBS declarado o endereco volta, porque ai o ADN o
+              // exige (E0239). Nesse caso o municipio precisa bater com o
+              // cadastro do CPF: nao ha o que o sistema faca por quem emite.
+              ...(omitirEnderecoDoTomador
                 ? {}
                 : {
                     TomaEndereco: dto.tomador.endereco,
@@ -2536,12 +2549,22 @@ export class NfseService {
       );
     }
 
-    // Só para pessoa jurídica. O endereço do tomador é 0-1 no layout, e para
-    // pessoa física ele nem é enviado (ver o grupo Tomador no montador do
-    // RPS): exigir aqui barrava a emissão por um dado que a nota não leva.
-    if (!cpf && (!tomadorMunicipio || Number(tomadorMunicipio) <= 0)) {
+    // O endereço do tomador é 0-1 no layout e, para pessoa física sem
+    // IBS/CBS, a nota nem o leva (ver o grupo Tomador no montador do RPS):
+    // exigir aqui barrava a emissão por um dado que o documento não carrega.
+    // Com IBS/CBS declarado ele volta a ser obrigatório para todos, porque o
+    // Ambiente Nacional recusa o tomador sem endereço nacional (E0239).
+    const notaDeclaraIbsCbs = Boolean(dto.cstIbsCbs && dto.codClassificacao);
+    const municipioDoTomadorExigido = !cpf || notaDeclaraIbsCbs;
+    if (
+      municipioDoTomadorExigido &&
+      (!tomadorMunicipio || Number(tomadorMunicipio) <= 0)
+    ) {
       throw new BadRequestException(
-        'Código IBGE do município do tomador é obrigatório para emitir NFS-e.',
+        cpf
+          ? 'Informe o CEP do tomador: a nota declara IBS/CBS, e nesse caso a ' +
+            'prefeitura exige o endereço do tomador (o município sai do CEP).'
+          : 'Código IBGE do município do tomador é obrigatório para emitir NFS-e.',
       );
     }
 
