@@ -487,9 +487,18 @@ export class ReceivableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   async compensateInstallment(
+    @Req() req,
     @Param('installmentId') installmentId: string,
     @Body() compensateDto: CompensateDto,
   ) {
+    // Lançar a taxa (o valor que caiu menor que o recebido) é do plano, como
+    // a diferença da baixa
+    if (compensateDto.amount != null) {
+      await this.planControl.enforceFeature(
+        req.user.companyId,
+        'payment_difference',
+      );
+    }
     await this.receivableService.compensateInstallment(
       installmentId,
       compensateDto,

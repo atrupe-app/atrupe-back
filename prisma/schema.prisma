@@ -526,6 +526,7 @@ model Supplier {
   payable            Payable[]
   receivable         Receivable[]
   scheduledExpense   ScheduledExpense[]
+  feeConditions      PaymentCondition[]  @relation("ConditionFeeSupplier")
   paymentConditions  SupplierPaymentCondition[]
   quotationLines     QuotationItemLine[]
   company            Company                    @relation(fields: [companyId], references: [id])
@@ -1539,6 +1540,10 @@ model PaymentCondition {
   paymentMethodId             String
   dayInterval                 Int?
   receivingType               String?
+  /// O fornecedor que fica com a taxa desta forma (a operadora de cartão):
+  /// a despesa da taxa sai no nome dele (Maicol, 15/12/2026). Opcional.
+  feeSupplierId               String?
+  feeSupplier                 Supplier?                     @relation("ConditionFeeSupplier", fields: [feeSupplierId], references: [id], onDelete: SetNull)
   clients                     ClientPaymentCondition[]
   CreditLimitPaymentCondition CreditLimitPaymentCondition[]
   installments                Installment[]

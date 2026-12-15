@@ -34,7 +34,10 @@ describe('ConditionService: isolamento por empresa', () => {
     await expect(service.findOne('pc-1', 'c-1')).resolves.toBe(condition);
     expect(prisma.paymentCondition.findFirst).toHaveBeenCalledWith({
       where: { id: 'pc-1', companyId: 'c-1' },
-      include: { installments: true },
+      include: {
+        installments: true,
+        feeSupplier: { select: { id: true, name: true } },
+      },
     });
   });
 
