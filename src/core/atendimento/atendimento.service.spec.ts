@@ -2087,6 +2087,42 @@ describe('AtendimentoService', () => {
       );
     });
 
+    it('a volta do robô avisa mesmo dentro dos 30 minutos, com o motivo no assunto', async () => {
+      const { service, fetchImpl, data } = make({
+        registro: {
+          pendentes: {
+            '7:22': {
+              conta: 7,
+              conversa: 22,
+              desde: minutos(12),
+              lembrado: false,
+              cliente: 'Maicol',
+              assunto: 'x',
+            },
+          },
+        },
+      });
+      await service.notifyHandoff(
+        7,
+        handoff({
+          category: 'volta',
+          topic: 'cadastro de patrimônio',
+          reason: 'o robô voltou: ninguém da equipe respondeu em 10 minutos',
+          excerpt: 'como cadastro um patrimônio?',
+        }),
+      );
+      const bodies = sent(fetchImpl);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0].template.components[0].parameters[1].text).toBe(
+        'o robô voltou: ninguém da equipe respondeu em 10 minutos. A pessoa escreveu: como cadastro um patrimônio?',
+      );
+      // A espera recomeça: o lembrete conta a partir da volta.
+      expect(data.registro.pendentes['7:22']).toMatchObject({
+        desde: '2026-12-09T22:05:00.000Z',
+        lembrado: false,
+      });
+    });
+
     it('sem números cadastrados ou sem o número oficial, não chama a Meta', async () => {
       const semNumeros = make({ avisos: { numeros: [] } });
       await semNumeros.service.notifyHandoff(7, handoff());

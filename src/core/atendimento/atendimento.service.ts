@@ -26,6 +26,7 @@ import {
   ResultadoEnvio,
   SituacaoModelo,
   UltimoEnvio,
+  assuntoDoAviso,
   clienteDoAviso,
   enviarModelo,
   linkDaConversa,
@@ -1432,6 +1433,9 @@ export class AtendimentoService {
    * cadastrados. Um aviso por conversa a cada 30 minutos, porque o robô pode
    * passar a mesma conversa de novo enquanto a pessoa espera. "nao_sei" não
    * conta: nessa hora o robô só ofereceu a equipe, e a conversa segue com ele.
+   * "volta" (o robô voltou porque a equipe não respondeu a pessoa a tempo)
+   * avisa mesmo dentro dos 30 minutos: o robô só volta depois de uma resposta
+   * da equipe, então é uma espera nova.
    */
   async notifyHandoff(accountId: number, event: GapEventPayload) {
     if (event?.kind !== 'handoff' || event.category === 'nao_sei') return;
@@ -1447,6 +1451,7 @@ export class AtendimentoService {
       const antes = (await this.store.loadAlertLog()).pendentes[chave];
       if (
         antes &&
+        event.category !== 'volta' &&
         agora - Date.parse(antes.desde) < INTERVALO_POR_CONVERSA_MIN * 60_000
       ) {
         return;
@@ -1461,11 +1466,7 @@ export class AtendimentoService {
         return;
       }
       const cliente = await this.clientOf(kit, state, conversa);
-      const assunto = variavelDoModelo(
-        event.category === 'falha'
-          ? `o robô não conseguiu responder. A pessoa escreveu: ${event.excerpt || 'não informado'}`
-          : event.topic || event.excerpt,
-      );
+      const assunto = variavelDoModelo(assuntoDoAviso(event));
       const resultados = await this.sendToTeam(canal, numeros, [
         cliente,
         assunto,
