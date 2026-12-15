@@ -1353,6 +1353,10 @@ model ScheduledExpense {
   supplierId    String?
   updatedAt     DateTime      @default(now()) @updatedAt
   isActive      Boolean       @default(true)
+  /// A forma de pagamento com que o lançamento da despesa fixa nasce
+  /// (Maicol, 15/12/2026). Opcional: as despesas antigas não têm.
+  paymentConditionId String?
+  paymentCondition   PaymentCondition? @relation(fields: [paymentConditionId], references: [id], onDelete: SetNull)
   payables      Payable[]
   nature        Nature?       @relation(fields: [categoryId], references: [id])
   company       Company       @relation(fields: [companyId], references: [id])
@@ -1546,6 +1550,7 @@ model PaymentCondition {
   bankAccountCashControls     BankAccountCashControl[]
   payableInstallments         PayableInstallment[]
   receivableInstallments      ReceivableInstallment[]
+  scheduledExpenses           ScheduledExpense[]
   quotationInstallments       QuotationInstallment[]
   // Fiscal: generate invoice on approval
   generateInvoice             Boolean                       @default(false) // Auto-generate NF on order approval?

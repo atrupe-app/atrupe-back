@@ -24,6 +24,7 @@ export class ScheduledExpenseService {
       supplierId: dto.supplierId,
       natureId: dto.categoryId,
       subCategoryId: dto.subCategoryId,
+      paymentConditionId: dto.paymentConditionId,
     });
 
     try {
@@ -36,6 +37,7 @@ export class ScheduledExpenseService {
           supplierId: dto.supplierId,
           categoryId: dto.categoryId,
           subCategoryId: dto.subCategoryId,
+          paymentConditionId: dto.paymentConditionId,
           isActive: dto.isActive ?? true,
           companyId,
         },
@@ -203,6 +205,7 @@ export class ScheduledExpenseService {
       supplierId: dto.supplierId,
       natureId: dto.categoryId,
       subCategoryId: dto.subCategoryId,
+      paymentConditionId: dto.paymentConditionId,
     });
 
     try {
@@ -220,6 +223,7 @@ export class ScheduledExpenseService {
           supplierId: dto.supplierId,
           categoryId: dto.categoryId,
           subCategoryId: dto.subCategoryId,
+          paymentConditionId: dto.paymentConditionId,
           isActive: dto.isActive,
         },
         include: {
@@ -762,6 +766,11 @@ export class ScheduledExpenseService {
     });
     const defaultBankAccountId = defaultBankAccount?.id || null;
 
+    // A forma de pagamento informada no lançamento precisa ser da empresa
+    await assertFinancialRefsOfCompany(this.prisma, companyId, {
+      paymentConditionId: launchData.paymentConditionId,
+    });
+
     for (const scheduledExpenseId of launchData.scheduledExpenseIds) {
       try {
         // Buscar a despesa agendada
@@ -839,7 +848,12 @@ export class ScheduledExpenseService {
             dueDate: dueDate,
             amount: amount,
             additionalFee: 0,
-            paymentConditionId: null,
+            // A do lançamento, ou a do cadastro da despesa fixa: o título
+            // já nasce com forma de pagamento, que continua editável
+            paymentConditionId:
+              launchData.paymentConditionId ??
+              scheduledExpense.paymentConditionId ??
+              null,
             bankAccountId: defaultBankAccountId,
             status: isPaid ? 'PAID' : 'PENDING',
             paidDate: resolvedPaidDate,

@@ -83,6 +83,15 @@ export class CreateScheduledExpenseDto {
   subCategoryId?: string;
 
   @IsOptional()
+  @IsUUID()
+  @ApiProperty({
+    description:
+      'Forma de pagamento com que o lançamento da despesa fixa nasce',
+    required: false,
+  })
+  paymentConditionId?: string;
+
+  @IsOptional()
   @ApiProperty({
     description: 'Status da despesa (ativa ou inativa)',
     example: true,
@@ -103,6 +112,15 @@ export class LaunchScheduledExpenseDto {
     type: [String],
   })
   scheduledExpenseIds: string[];
+
+  @IsOptional()
+  @IsUUID()
+  @ApiProperty({
+    description:
+      'Forma de pagamento deste lançamento (se informada, vale no lugar da que está na despesa fixa)',
+    required: false,
+  })
+  paymentConditionId?: string;
 
   @IsOptional()
   @IsDateString()
