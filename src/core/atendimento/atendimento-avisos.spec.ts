@@ -1,5 +1,6 @@
 import {
   MODELO_AVISO,
+  assuntoDoAviso,
   clienteDoAviso,
   erroDaMeta,
   numeroDoAviso,
@@ -33,6 +34,35 @@ describe('aviso à equipe: partes sem estado', () => {
     );
     expect(variavelDoModelo('   ')).toBe('não informado');
     expect(variavelDoModelo('a'.repeat(300), 50)).toHaveLength(50);
+  });
+
+  it('o assunto: o que aconteceu na falha e na volta do robô; nas outras passagens, o assunto da conversa', () => {
+    expect(
+      assuntoDoAviso({
+        category: 'volta',
+        reason:
+          'o robô voltou: a pessoa escreveu fora do horário de atendimento',
+        excerpt: 'oi, tem alguém aí?',
+      }),
+    ).toBe(
+      'o robô voltou: a pessoa escreveu fora do horário de atendimento. A pessoa escreveu: oi, tem alguém aí?',
+    );
+    expect(assuntoDoAviso({ category: 'volta' })).toBe(
+      'o robô voltou à conversa. A pessoa escreveu: não informado',
+    );
+    expect(assuntoDoAviso({ category: 'falha', excerpt: 'Teste' })).toBe(
+      'o robô não conseguiu responder. A pessoa escreveu: Teste',
+    );
+    expect(
+      assuntoDoAviso({
+        category: 'pedido_da_pessoa',
+        topic: 'boleto',
+        excerpt: 'x',
+      }),
+    ).toBe('boleto');
+    expect(
+      assuntoDoAviso({ category: 'risco', topic: ' ', excerpt: 'urgente' }),
+    ).toBe('urgente');
   });
 
   it('quem escreveu: nome e telefone, sem repetir o telefone que o Chatwoot põe como nome', () => {

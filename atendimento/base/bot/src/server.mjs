@@ -27,6 +27,8 @@ export function readEnv(source = process.env) {
     configStaleMs: number("CONFIG_STALE_MS", 600000),
     // Por quanto tempo o perfil de quem escreve (rota contact) vale numa conversa antes de perguntar de novo.
     profileTtlMs: number("PROFILE_TTL_MS", 300000),
+    // Quanto a equipe tem para responder, dentro do horário, antes de o robô voltar à conversa. 0 desliga.
+    resumeAfterMs: number("RESUME_AFTER_MINUTES", 10) * 60000,
     keys,
     // Imagem, áudio e vídeo (media.mjs). O ffmpeg vem no Dockerfile do robô.
     ffmpegPath: String(source.FFMPEG_PATH ?? "").trim() || "ffmpeg",

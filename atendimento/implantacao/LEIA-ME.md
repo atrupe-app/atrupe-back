@@ -135,6 +135,39 @@ da raiz do `atrupe-back`.
     a leva trouxe.
   - **Teste:** `atendimento/testes/robo-fim-na-pessoa.test.mjs`.
   - **O kit ainda tem o defeito** (versão instalada em 08/12/2026): levar a correção ao kit.
+- **14/12/2026, `bot/src/bot.mjs`, `bot/src/prompt.mjs`, `bot/src/server.mjs` e `server/provision.mjs`: o robô não
+  sai da conversa.** Decisão do Maicol: a passagem para a equipe não estava clara para quem atende, e a pessoa
+  ficava sem resposta depois que alguém da equipe respondia uma vez e saía.
+  - **A fila da equipe:** a etiqueta nova `aguardando-equipe` (vermelha, no menu do painel) marca a conversa em
+    que a pessoa espera alguém da equipe. O robô a põe quando chama a equipe ou quando volta a responder, e a
+    tira na primeira resposta de uma pessoa. Clicar nela no menu mostra só quem precisa de uma pessoa agora. A
+    `robo-passou` continua, como histórico de que o robô chamou a equipe.
+  - **A volta do robô:** a conversa está com a equipe, a pessoa escreve e ninguém da equipe responde em 10
+    minutos: o robô volta a responder, diz que a equipe ainda não conseguiu responder, deixa uma nota interna
+    ("O robô voltou a responder nesta conversa...") e põe a conversa na fila. Fora do horário de atendimento,
+    volta na hora, a não ser que alguém da equipe tenha escrito nos últimos 10 minutos. Vale também para a
+    conversa que a equipe abriu sem o robô. A resposta de uma pessoa da equipe faz o robô parar de novo.
+  - **O prazo:** `RESUME_AFTER_MINUTES` no `robo.env` (padrão 10; 0 desliga a volta). O relógio fica na memória
+    do robô: se o robô reiniciar, a contagem recomeça na mensagem seguinte da pessoa.
+  - **Sem teto na espera:** saiu o limite do dobro das respostas enquanto a equipe não responde. O robô segue
+    até uma pessoa responder.
+  - **O aviso à pessoa na passagem:** o robô diz que avisou a equipe e que segue na conversa, em vez de dizer
+    que transferiu. Se as mensagens fixas de passagem do Super Admin › Atendimento disserem "vou transferir",
+    troque por algo como "Avisei a equipe, que responde por aqui. Enquanto isso, sigo com você."
+  - **Para valer no ar:** mande os arquivos e rode o `implantar.sh`. A etiqueta nova é criada na conta na
+    próxima vez que a conta for conferida (o provisionamento cria as que faltam); enquanto ela não existir na
+    conta, o painel não a mostra.
+  - **Testes:** `atendimento/testes/robo-volta.test.mjs` e o `robo-espera.test.mjs`.
+- **15/12/2026, `bot/src/bot.mjs` e `shared/report.mjs`: a volta do robô avisa a equipe no WhatsApp.**
+  - **O que mudou:** quando o robô volta à conversa, ele manda à rota `events` uma passagem da categoria nova
+    `volta` ("a equipe não respondeu e o robô voltou", em `GAP_CATEGORIES`), com o motivo e o que a pessoa
+    escreveu. A API manda o aviso aos números de Super Admin › Atendimento › WhatsApp, como numa passagem, e o
+    lembrete de 30 minutos vale a partir dela. O aviso da volta sai mesmo que a conversa tenha sido avisada há
+    menos de 30 minutos, porque o robô só volta depois de uma resposta da equipe.
+  - **Precisa** do relatório ligado na tela do robô ("Registrar o que o robô passou para a equipe"), como o
+    aviso da passagem.
+  - **Testes:** dois em `robo-volta.test.mjs`; na API, `atendimento.service.spec.ts` e
+    `atendimento-avisos.spec.ts`.
 
 ## Backup
 

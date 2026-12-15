@@ -10,7 +10,7 @@ import { chatwootClient } from "./chatwoot.mjs";
 import { silentLogger } from "./log.mjs";
 import { createMemory, createSeenSet } from "./memory.mjs";
 import { NO_PROFILE, contactProfile, conversationConfig, handoffMessage, handoffSummary, ruleHandoff } from "./conversation.mjs";
-import { callsBot, isGroupContact, normalizeConfig } from "./policy.mjs";
+import { callsBot, isGroupContact, normalizeConfig, teamAvailable } from "./policy.mjs";
 import { scrub } from "./privacy.mjs";
 import { projectClient } from "./project.mjs";
 import { buildSuggestionPrompt, buildSystemPrompt, parseSuggestions, SUGGESTION_SCHEMA, toMessages } from "./prompt.mjs";
@@ -27,6 +27,14 @@ export const GROUP_LABEL = "grupo";
 /** A etiqueta da conversa que recebeu resposta pelo celular do número. */
 export const PHONE_LABEL = "celular";
 /** A nota, uma vez por conversa: o celular não diz quem digitou, então alguém da equipe registra. */
+/**
+ * A etiqueta da conversa em que a pessoa espera alguém da equipe (Atrupe, 14/12/2026): o robô a põe quando
+ * chama a equipe ou quando volta a responder porque a equipe não respondeu, e a tira quando uma pessoa da
+ * equipe responde. No menu do painel, ela é a fila de quem precisa de uma pessoa agora.
+ */
+export const WAITING_LABEL = "aguardando-equipe";
+/** Quanto a equipe tem para responder a pessoa, dentro do horário, antes de o robô voltar a responder. */
+const RESUME_AFTER_MS = 600000;
 export const PHONE_NOTE = "Esta conversa recebeu resposta pelo celular do número, que não diz quem escreveu. Quem respondeu, registre aqui numa nota.";
 
 /**
@@ -114,6 +122,43 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
   // O perfil de cada conversa: { info, at, ttl }. Fica guardado depois de vencer, para mandar previous_profile.
   const profiles = new Map();
   const profileTtl = Number.isFinite(env.profileTtlMs) ? env.profileTtlMs : 300000;
+  // A volta do robô à conversa que a equipe assumiu e deixou sem resposta (Atrupe, 14/12/2026). 0 desliga.
+  const resumeAfter = Number.isFinite(env.resumeAfterMs) ? env.resumeAfterMs : RESUME_AFTER_MS;
+  // Por conversa: o relógio que corre desde a primeira mensagem sem resposta, e as mensagens que chegaram.
+  const resumes = new Map();
+
+  function cancelResume(key) {
+    const waiting = resumes.get(key);
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    resumes.delete(key);
+  }
+
+  /**
+   * A pessoa escreveu numa conversa que está com a equipe. Se ninguém da equipe responder no prazo, o robô
+   * volta a responder; fora do horário de atendimento, volta na hora. A mensagem seguinte não reinicia o
+   * relógio: conta o tempo desde a primeira sem resposta.
+   */
+  function watchResume(key, item) {
+    if (resumeAfter <= 0) return;
+    const waiting = resumes.get(key);
+    if (waiting) {
+      waiting.items.push(item);
+      return;
+    }
+    // Fora do horário o robô volta na hora, a não ser que alguém da equipe tenha falado há pouco: aí a
+    // pessoa da equipe está na conversa, e vale o prazo de dentro do horário.
+    const teamIsHere = memory.transcript(key).some((entry) => entry.role === "equipe" && now() - Date.parse(entry.at) < resumeAfter);
+    const outOfHours = !teamIsHere && !teamAvailable(item.config.hours, new Date(now()));
+    const entry = { items: [item], outOfHours, timer: null };
+    resumes.set(key, entry);
+    entry.timer = setTimeout(() => {
+      resumes.delete(key);
+      for (const waited of entry.items) queue.push(key, { ...waited, resume: { outOfHours } });
+    }, outOfHours ? 0 : resumeAfter);
+    // O relógio não segura o processo de pé no desligamento.
+    entry.timer.unref?.();
+  }
 
   function rememberProfile(key, info, ttl) {
     profiles.delete(key);
@@ -233,8 +278,10 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       // Uma pessoa respondeu: a conversa é dela (invariante 15). O Chatwoot -ce não abre sozinho a conversa
       // pendente nessa hora (message.rb: captain_pending_conversation? é false fora do enterprise).
       const phone = config.chatwoot.relay_user_id !== null && Number(payload.sender?.id) === config.chatwoot.relay_user_id;
-      if (!phone && conversation.status !== "pending") return { key, record };
-      return { key, record, takeover: { phone } };
+      // A pessoa deixou de esperar a equipe: o relógio da volta do robô para, e a etiqueta da espera sai.
+      const answered = (conversation.labels ?? []).includes(WAITING_LABEL);
+      if (!phone && conversation.status !== "pending" && !answered) return { key, record, teamReplied: true };
+      return { key, record, teamReplied: true, takeover: { phone } };
     }
     if (payload.message_type !== "incoming") return {};
     const status = conversation.status;
@@ -253,7 +300,10 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     const handedOff = (conversation.labels ?? []).some((label) => config.handoff.labels.includes(label));
     const waiting = mode === "auto" && handedOff && lastOurs(key) !== "equipe";
     const act = status === "pending" || (status === "open" && (drafting || waiting));
-    return { key, record: text.trim() ? { id: payload.id, role: "cliente", text } : null, act };
+    // A conversa está com a equipe (alguém da equipe falou por último, ou foi a equipe que abriu): o robô não
+    // responde, mas conta o tempo. Sem resposta da equipe no prazo, ele volta (watchResume).
+    const watch = status === "open" && mode === "auto" && !waiting;
+    return { key, record: text.trim() ? { id: payload.id, role: "cliente", text } : null, act, watch };
   }
 
   async function report(config, ids, { category, topic, reason, excerpt }) {
@@ -293,14 +343,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       await cw.send(account, conversation, { content: note, privateNote: true });
     }
     if (pending) await cw.handoff(account, conversation);
-    if (config.handoff.labels.length) {
-      try {
-        const current = await cw.labels(account, conversation);
-        await cw.setLabels(account, conversation, [...new Set([...current, ...config.handoff.labels])]);
-      } catch {
-        // etiqueta é ajuda para a equipe; a passagem já aconteceu
-      }
-    }
+    await markWaiting(cw, ids, config);
     if (config.handoff.team_id) {
       try {
         await cw.assignTeam(account, conversation, config.handoff.team_id);
@@ -309,6 +352,21 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       }
     }
     await report(config, ids, { category, topic, reason, excerpt });
+  }
+
+  /**
+   * Marca a conversa como esperando a equipe: a etiqueta da passagem (com ela o robô segue atendendo até uma
+   * pessoa responder) e a da espera, que é a fila da equipe no menu do painel.
+   */
+  async function markWaiting(cw, ids, config) {
+    if (!config.handoff.labels.length) return;
+    try {
+      const current = await cw.labels(ids.account, ids.conversation);
+      const wanted = [...new Set([...current, ...config.handoff.labels, WAITING_LABEL])];
+      if (wanted.length !== current.length) await cw.setLabels(ids.account, ids.conversation, wanted);
+    } catch {
+      // etiqueta é ajuda para a equipe; a passagem já aconteceu
+    }
   }
 
   /** Conversa de grupo pendente: abre para a equipe sem escrever nada no grupo, com a etiqueta e o time. */
@@ -342,6 +400,9 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     let afterTakeover = false;
     // A conversa que o robô passou e a equipe ainda não respondeu: o robô segue atendendo (waitingForTeam).
     let waitingTeam = false;
+    // A conversa que a equipe assumiu e deixou sem resposta: o robô volta a responder (watchResume).
+    const resume = items.find((item) => item.resume)?.resume ?? null;
+    let resuming = false;
     const log = (fields) =>
       logger.info({ account: accountId, conversation: conversationId, mode: cfg.mode, ...(cfg.profile?.key ? { profile: cfg.profile.key } : {}), ...fields });
     let pending = last.payload.conversation.status === "pending";
@@ -379,6 +440,12 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         cfg = conversationConfig(config, await profileFor(key, { accountId, conversationId, inboxId, contact }));
         const draftingOnOpen = status === "open" && cfg.mode === "sugestao" && cfg.suggest_on_open;
         waitingTeam = status === "open" && !pending && cfg.mode === "auto" && (await waitingForTeam(cw, key, ids, cfg));
+        // A volta só vale se a pessoa continua sem resposta: a última fala da conversa ainda é dela.
+        if (resume && status === "open" && !waitingTeam && cfg.mode === "auto") {
+          const transcript = memory.transcript(key);
+          resuming = transcript.length > 0 && transcript[transcript.length - 1].role === "cliente";
+          waitingTeam = resuming;
+        }
         // D32: no automático, a conversa que a equipe assumiu recebe só sugestões, como no modo sugestão.
         const draftingAfterTakeover = status === "open" && !pending && !waitingTeam && cfg.mode === "auto" && cfg.suggest_after_takeover;
         if (!pending && !draftingOnOpen && !draftingAfterTakeover && !waitingTeam) {
@@ -389,11 +456,8 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
           cfg = { ...cfg, mode: "sugestao" };
           afterTakeover = true;
         }
-        // Na espera pela equipe, um teto para o robô não seguir sozinho sem fim: o dobro do limite de respostas.
-        if (waitingTeam && memory.turns(key) >= cfg.handoff.max_bot_turns * 2) {
-          log({ event: "skipped", status, code: "waiting_limit" });
-          return;
-        }
+        // Na espera pela equipe não há teto de respostas (Atrupe, 14/12/2026): o robô segue até uma pessoa
+        // da equipe responder, para a pessoa nunca ficar sem resposta.
 
         if (cfg.mode === "desligado") {
           if (pending) {
@@ -468,7 +532,8 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         group,
         media: media.images.length > 0,
         documents: media.documents > 0,
-        waiting: waitingTeam,
+        waiting: waitingTeam && !resuming,
+        resumed: resuming ? { outOfHours: resume.outOfHours } : null,
       });
       const messages = endWithPerson(toMessages(memory.transcript(key)), heard);
       if (media.images.length) attachImages(messages, media.images);
@@ -499,6 +564,15 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
           const sent = await cw.send(accountId, conversationId, { content: action.text });
           memory.add(key, { id: sent?.id, role: "robo", text: action.text });
           memory.countTurn(key);
+          // O robô voltou: a equipe fica sabendo por uma nota, e a conversa entra na fila de quem espera uma pessoa.
+          if (resuming) {
+            const why = resume.outOfHours ? "a pessoa escreveu fora do horário de atendimento" : `ninguém da equipe respondeu em ${Math.round(resumeAfter / 60000)} minutos`;
+            await cw.send(accountId, conversationId, { content: `O robô voltou a responder nesta conversa: ${why}. Ele para assim que alguém da equipe responder.`, privateNote: true }).catch(() => {});
+            await markWaiting(cw, ids, cfg);
+            // A volta vai à rota events como uma passagem (Atrupe, 15/12/2026): o projeto avisa a equipe no
+            // WhatsApp, como quando o robô passa a conversa, e ela entra no relatório das passagens.
+            await report(cfg, ids, { category: "volta", topic: action.topic, reason: `o robô voltou: ${why}`, excerpt });
+          }
           // A resposta não estava no conhecimento e o robô ofereceu a equipe: entra nas lacunas, como uma passagem.
           if (action.category === "nao_sei") {
             await report(cfg, ids, { category: "nao_sei", topic: action.topic, reason: "o robô não sabia e ofereceu a equipe", excerpt });
@@ -559,6 +633,13 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       const fresh = await cw.show(accountId, conversationId).catch(() => null);
       const status = fresh?.status ?? last.payload.conversation.status;
       if (status === "pending") await cw.handoff(accountId, conversationId);
+      // Uma pessoa respondeu: a conversa sai da fila de quem espera a equipe.
+      try {
+        const labels = await cw.labels(accountId, conversationId);
+        if (labels.includes(WAITING_LABEL)) await cw.setLabels(accountId, conversationId, labels.filter((label) => label !== WAITING_LABEL));
+      } catch {
+        // a etiqueta sai na próxima resposta da equipe
+      }
       if (phone) {
         const current = await cw.labels(accountId, conversationId);
         if (!current.includes(PHONE_LABEL)) {
@@ -659,6 +740,8 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
 
     const decision = classify(payload, config);
     if (decision.record) memory.add(decision.key, decision.record);
+    if (decision.teamReplied) cancelResume(decision.key);
+    if (decision.watch) watchResume(decision.key, { payload, accountId, config });
     if (decision.act) queue.push(decision.key, { payload, accountId, config });
     if (decision.takeover) queue.push(decision.key, { payload, accountId, config, takeover: decision.takeover });
     if (decision.learn) queue.push(decision.key, { payload, accountId, config, learn: true });
