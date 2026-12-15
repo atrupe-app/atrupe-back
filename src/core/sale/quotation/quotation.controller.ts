@@ -107,6 +107,23 @@ const UUID_ROUTE = ':id([0-9a-fA-F-]{36})';
 const QUICK_SALE_DISCARD_LOCKED =
   'Esta venda rápida já foi aprovada ou enviada ao caixa e não pode ser descartada. Para desistir, cancele a venda no caixa ou a ordem de serviço.';
 
+// A recusa pelo vendedor diz o que falta e onde liberar: o aviso vago deixava
+// o usuário sem saber que o motivo era o cargo ou o perfil de vendedor
+// (Maicol, 15/12/2026)
+const OTHER_SELLERS_PERMISSION = (action: 'view' | 'edit') =>
+  `"Vendas › Vendas de outros Vendedores" (${action === 'view' ? 'Visualiza' : 'Edita'})`;
+const ROLES_PATH =
+  'Quem administra a conta libera em Configurações › Empresa e sistema › Colaboradores e usuários › Cargos.';
+export const OTHER_SELLER = 'OTHER_SELLER';
+const otherSeller = (action: 'view' | 'edit') =>
+  `Este orçamento é de outro vendedor. Para ${action === 'view' ? 'abrir' : 'alterar'}, seu cargo precisa da permissão ${OTHER_SELLERS_PERMISSION(action)}. ${ROLES_PATH}`;
+export const OTHER_SELLER_MESSAGE = {
+  view: otherSeller('view'),
+  edit: otherSeller('edit'),
+};
+export const CREATE_FOR_OTHER_SELLER = `Você só pode criar orçamento no seu nome. Para criar no nome de outro vendedor, seu cargo precisa da permissão ${OTHER_SELLERS_PERMISSION('edit')}. ${ROLES_PATH}`;
+export const NOT_A_SELLER = `Você não está no Perfil de vendedor, por isso seu nome não aparece na lista. Para criar orçamento, quem administra a conta inclui você em Configurações › Vendas › Perfil de vendedor. Para criar no nome de outro vendedor, seu cargo precisa da permissão ${OTHER_SELLERS_PERMISSION('edit')}.`;
+
 const CREDIT_MONEY_FIELDS = [
   'limit',
   'openBalance',
@@ -256,11 +273,36 @@ export class QuotationController {
     }
 
     if (sellerFilter && quotation.sellerId !== sellerFilter) {
-      throw new ForbiddenException(
-        'Você não tem permissão para editar orçamentos de outros vendedores',
-      );
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        code: OTHER_SELLER,
+        message: OTHER_SELLER_MESSAGE[action],
+      });
     }
   }
+
+  /**
+   * Quem não acessa as vendas dos outros só cria orçamento no próprio nome.
+   * Antes o orçamento era criado no nome de outro vendedor e a tela seguinte
+   * recusava a abertura, sem dizer o motivo.
+   */
+  private async assertCanCreateFor(user, sellerId?: string) {
+    const own = await this.resolveSellerFilter(user, 'edit');
+    if (!own || !sellerId || sellerId === own) return;
+
+    const seller = await this.prisma.employee.findFirst({
+      where: { id: own, sellerProfile: { isNot: null } },
+      select: { id: true },
+    });
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      code: OTHER_SELLER,
+      message: seller ? CREATE_FOR_OTHER_SELLER : NOT_A_SELLER,
+    });
+  }
+
   @Post()
   @HasPermission('create', 'sale:quotation')
   @RequireUnblocked()
@@ -281,6 +323,7 @@ export class QuotationController {
         'quotation_quick_sale',
       );
     }
+    await this.assertCanCreateFor(req.user, createQuotationDto.sellerId);
     return this.quotationService.create(
       createQuotationDto,
       req.user?.userId,
