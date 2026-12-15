@@ -21,13 +21,19 @@ export const PERMISSION_DENIED_MESSAGE =
  * A recusa do guard. Também serve a quem confere a permissão no handler,
  * quando a chave depende do registro (a categoria pelo tipo, por exemplo).
  */
-export function permissionDenied(permissions: string[]) {
+export function permissionDenied(
+  permissions: string[],
+  options: { noRole?: boolean } = {},
+) {
   return new ForbiddenException({
     statusCode: 403,
     error: 'Forbidden',
     code: PERMISSION_DENIED,
     message: PERMISSION_DENIED_MESSAGE,
     permissions,
+    // Usuário sem cargo: não falta uma permissão, falta o cargo. A tela
+    // avisa isso em vez de apontar a permissão.
+    ...(options.noRole ? { noRole: true } : {}),
   });
 }
 
@@ -93,7 +99,7 @@ export class PermissionsGuard implements CanActivate {
 
     // Recusar com `false` deixava o 403 padrão do Nest, "Forbidden resource",
     // que chegava em inglês à tela. Com o código, o front mostra a mensagem.
-    throw permissionDenied(permissions);
+    throw permissionDenied(permissions, { noRole: !user.role });
   }
 
   private isObserving(context: ExecutionContext): boolean {
