@@ -605,6 +605,8 @@ export class FlowService {
           }
         : null,
       expenseSource: inst.payable.expenseSource || null,
+      // Para a baixa reconhecer o vale da folha (ADVANCE)
+      financialType: inst.payable.financialType || null,
       installmentsQuantity: inst.payable.installmentQty || 0,
       period: inst.payable?.referenceDate || null,
       notes: inst.payable.notes || '',

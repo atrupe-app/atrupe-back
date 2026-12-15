@@ -12,7 +12,10 @@ import {
 } from './dto/update-salary.dto';
 import { Logger } from '@nestjs/common';
 import { ItemType, Prisma } from '@prisma/client';
-import { SalaryExpenseService } from './salary-expense.service';
+import {
+  SalaryExpenseService,
+  advanceAboveBalance,
+} from './salary-expense.service';
 import { SalaryPdfService } from './salary-pdf.service';
 import { payrollEntriesOf } from '../salaries/payroll-math';
 
@@ -552,6 +555,8 @@ export class SalarySheetsService {
                 }
               : null,
             installmentsQuantity: payable.installments?.length || 0,
+            // Para a baixa reconhecer o vale (ADVANCE)
+            financialType: payable.financialType || null,
             period: payable.referenceDate || null,
             notes: payable.notes || '',
             status: payable.status || 'UNKNOWN',
@@ -649,8 +654,12 @@ export class SalarySheetsService {
       }
 
       if (newBalance < 0) {
+        // O vale não passa do que há a receber; acréscimo e desconto seguem
+        // com o aviso do saldo
         throw new BadRequestException(
-          `O saldo não pode ficar negativo. Saldo disponível: R$ ${(currentBalance / 100).toFixed(2)}`,
+          type === 'ADVANCE'
+            ? advanceAboveBalance(currentBalance)
+            : `O saldo não pode ficar negativo. Saldo disponível: R$ ${(currentBalance / 100).toFixed(2)}`,
         );
       }
 
@@ -759,7 +768,11 @@ export class SalarySheetsService {
     }
 
     if (newBalance < 0) {
-      throw new BadRequestException('O saldo não pode ficar negativo');
+      throw new BadRequestException(
+        newType === 'ADVANCE'
+          ? advanceAboveBalance(currentBalance)
+          : 'O saldo não pode ficar negativo',
+      );
     }
 
     const updatedSalaryItem = await this.prisma.payrollItem.update({

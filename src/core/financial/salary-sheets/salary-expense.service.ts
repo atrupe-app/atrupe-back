@@ -1,5 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
+
+const formatBrl = (cents: number) =>
+  `R$ ${(cents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** O vale não passa do que o colaborador tem a receber na folha. */
+export const advanceAboveBalance = (available: number) =>
+  `O vale não pode passar do que o colaborador tem a receber nesta folha (${formatBrl(Math.max(available, 0))}). Para um valor maior, pague até esse valor e lance a diferença nas próximas folhas.`;
 
 @Injectable()
 export class SalaryExpenseService {
@@ -366,6 +373,92 @@ export class SalaryExpenseService {
         `Erro ao atualizar despesa de adiantamento: ${error.message}`,
       );
     }
+  }
+
+  /**
+   * O vale pago por um valor diferente do lançado (Maicol, 15/12/2026): o
+   * valor pago passa a ser o valor do vale na folha. Confere antes de pagar:
+   * a folha precisa estar aberta, e o vale não passa do que o colaborador
+   * tem a receber nela. Devolve o que `applyAdvanceResize` precisa.
+   */
+  async checkAdvanceResize(
+    payable: {
+      companyId: string;
+      employeeId?: string | null;
+      description?: string | null;
+    },
+    currentAmount: number,
+    newAmount: number,
+  ) {
+    const match = /^Folha (\d{2})\/(\d{4}) - (.*)$/.exec(
+      payable.description ?? '',
+    );
+    const payroll =
+      match && payable.employeeId
+        ? await this.prisma.payroll.findFirst({
+            where: {
+              companyId: payable.companyId,
+              employeeId: payable.employeeId,
+              month: Number(match[1]) - 1,
+              year: Number(match[2]),
+            },
+          })
+        : null;
+    const items = payroll
+      ? await this.prisma.payrollItem.findMany({
+          where: { payrollId: payroll.id },
+        })
+      : [];
+    const advances = items.filter(
+      (item) => item.type === 'ADVANCE' && item.description === match?.[3],
+    );
+    const item =
+      advances.find((advance) => advance.amount === currentAmount) ??
+      advances[0];
+
+    if (!payroll || payroll.status !== 'OPEN' || !item) {
+      throw new BadRequestException(
+        `A folha deste vale não está aberta, então o valor dele não pode mudar. Pague o valor do vale (${formatBrl(currentAmount)}).`,
+      );
+    }
+
+    const sum = (type: string) =>
+      items
+        .filter((other) => other.type === type && other.id !== item.id)
+        .reduce((total, other) => total + other.amount, 0);
+    const available = sum('INCREASE') - sum('DISCOUNT') - sum('ADVANCE');
+    if (newAmount > available) {
+      throw new BadRequestException(advanceAboveBalance(available));
+    }
+
+    return { payroll, item };
+  }
+
+  /** Grava o valor novo do vale na folha e na despesa dele, e refaz o salário. */
+  async applyAdvanceResize(
+    resize: { payroll: any; item: { id: string } },
+    payableId: string,
+    installmentId: string,
+    newAmount: number,
+  ) {
+    await this.prisma.$transaction([
+      this.prisma.payrollItem.update({
+        where: { id: resize.item.id },
+        data: { amount: newAmount },
+      }),
+      this.prisma.payable.update({
+        where: { id: payableId },
+        data: { totalAmount: newAmount, totalValue: newAmount },
+      }),
+      this.prisma.payableInstallment.update({
+        where: { id: installmentId },
+        data: { amount: newAmount },
+      }),
+    ]);
+    await this.updateSalaryExpense(resize.payroll);
+    this.logger.log(
+      `Vale ${resize.item.id} passou a ${formatBrl(newAmount)} no pagamento`,
+    );
   }
 
   async deleteAdvanceExpense(payroll: any, description: string) {
