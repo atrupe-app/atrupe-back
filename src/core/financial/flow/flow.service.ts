@@ -292,7 +292,7 @@ export class FlowService {
 
     if (!['dueDate', 'paidDate'].includes(dateType)) {
       throw new BadRequestException(
-        'Invalid dateType. Use "dueDate" or "paidDate".',
+        'Tipo de data inválido. Use vencimento ou pagamento.',
       );
     }
 
@@ -321,7 +321,7 @@ export class FlowService {
 
     if (!['dueDate', 'paidDate'].includes(dateType)) {
       throw new BadRequestException(
-        'Invalid dateType. Use "dueDate" or "paidDate".',
+        'Tipo de data inválido. Use vencimento ou pagamento.',
       );
     }
 
@@ -424,7 +424,7 @@ export class FlowService {
         error.stack,
       );
       throw new InternalServerErrorException(
-        'Error fetching financial flow data',
+        'Não foi possível carregar o fluxo financeiro.',
       );
     }
   }

@@ -34,6 +34,7 @@ import {
   UpdateCommissionDto,
   UpdatePaymentDto,
 } from './dto/create-payment.dto';
+import { otherSellerDenied } from '../other-seller';
 
 const RESOURCE = 'quotation/payment';
 
@@ -72,11 +73,7 @@ export class PaymentController {
       user.employeeId &&
       quotation.sellerId !== user.employeeId
     ) {
-      throw new ForbiddenException(
-        action === 'view'
-          ? 'Você não tem permissão para ver pagamentos de orçamentos de outros vendedores'
-          : 'Você não tem permissão para editar pagamentos de orçamentos de outros vendedores',
-      );
+      throw otherSellerDenied(action);
     }
   }
 

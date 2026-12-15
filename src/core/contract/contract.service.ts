@@ -83,7 +83,9 @@ export class ContractService {
       });
     } catch (readError) {
       console.error('Error reading or converting file:', readError);
-      throw new NotFoundException('Error processing terms document');
+      throw new NotFoundException(
+        'Não foi possível processar o documento dos termos.',
+      );
     }
   }
 
@@ -96,7 +98,7 @@ export class ContractService {
       });
 
       if (!user) {
-        throw new NotFoundException('User not found');
+        throw new NotFoundException('Usuário não encontrado.');
       }
 
       const contract = await this.prisma.contract.findUnique({
@@ -106,7 +108,7 @@ export class ContractService {
       });
 
       if (!contract) {
-        throw new NotFoundException('Contract not found');
+        throw new NotFoundException('Contrato não encontrado.');
       }
 
       const existingAcceptance = await this.prisma.userContract.findUnique({
@@ -134,7 +136,9 @@ export class ContractService {
       return userContract;
     } catch (error) {
       console.log(error);
-      throw new InternalServerErrorException('Error accepting contract');
+      throw new InternalServerErrorException(
+        'Não foi possível registrar o aceite do contrato.',
+      );
     }
   }
 
@@ -148,9 +152,7 @@ export class ContractService {
     });
 
     if (existingContract) {
-      throw new ConflictException(
-        'A contract with this version already exists',
-      );
+      throw new ConflictException('Já existe um contrato com esta versão.');
     }
 
     const contract = await this.prisma.contract.create({
@@ -286,7 +288,7 @@ export class ContractService {
 
         if (!userContract) {
           throw new NotFoundException(
-            'No accepted contract found for this user',
+            'Este usuário ainda não aceitou nenhum contrato.',
           );
         }
       }
@@ -313,7 +315,7 @@ export class ContractService {
         throw error;
       }
       throw new InternalServerErrorException(
-        'Error fetching accepted contract',
+        'Não foi possível carregar o contrato aceito.',
       );
     }
   }

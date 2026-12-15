@@ -91,7 +91,7 @@ export class ClientController {
   async create(@Req() req, @Body() createClientDto: CreateClientDto) {
     createClientDto.companyId = req.user.companyId;
     if (createClientDto.companyId !== req.user.companyId) {
-      throw new UnauthorizedException('Unauthorized');
+      throw new UnauthorizedException('Não autorizado.');
     }
     await this.enforceResponsibleFeature(
       req.user.companyId,

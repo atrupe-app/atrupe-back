@@ -378,7 +378,7 @@ export class AdminDashboardService {
     });
 
     if (!company) {
-      throw new NotFoundException('Company not found');
+      throw new NotFoundException('Empresa não encontrada.');
     }
 
     // Buscar último acesso do usuário (da tabela UserActivity)

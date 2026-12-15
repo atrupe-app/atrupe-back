@@ -15,7 +15,7 @@ export class MethodService {
 
     if (existingMethod) {
       throw new BadRequestException(
-        `Payment method with code '${dto.code}' already exists`,
+        `Já existe uma forma de pagamento com o código '${dto.code}'.`,
       );
     }
 
@@ -78,7 +78,7 @@ export class MethodService {
 
       if (existingMethod) {
         throw new BadRequestException(
-          `Payment method with code '${updateMethodDto.code}' already exists`,
+          `Já existe uma forma de pagamento com o código '${updateMethodDto.code}'.`,
         );
       }
     }
@@ -109,7 +109,9 @@ export class MethodService {
       });
     } catch (error) {
       console.error(error);
-      throw new BadRequestException('Error removing payment method');
+      throw new BadRequestException(
+        'Não foi possível excluir a forma de pagamento.',
+      );
     }
   }
 }

@@ -263,7 +263,7 @@ export class CustomersService {
     });
 
     if (!customer) {
-      throw new BadRequestException('Customer not found');
+      throw new BadRequestException('Cliente não encontrado.');
     }
 
     // Verificar se o documento está sendo alterado e se já existe outro cliente com o mesmo documento
@@ -331,7 +331,7 @@ export class CustomersService {
     });
 
     if (!customer) {
-      throw new BadRequestException('Customer not found');
+      throw new BadRequestException('Cliente não encontrado.');
     }
 
     // Deletar no Asaas se não for um customer trial/temporário

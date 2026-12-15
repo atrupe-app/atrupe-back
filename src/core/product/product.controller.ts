@@ -301,7 +301,10 @@ export class ProductController {
       return { message: 'Products imported successfully' };
     } catch (error) {
       console.log(error);
-      throw new BadRequestException('Failed to import products', error.message);
+      throw new BadRequestException(
+        'Não foi possível importar os produtos.',
+        error.message,
+      );
     }
   }
 }

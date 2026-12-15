@@ -102,7 +102,7 @@ describe('SaleSeriesService', () => {
 
       await expect(service.create(dto)).rejects.toThrow(BadRequestException);
       await expect(service.create(dto)).rejects.toThrow(
-        'Sale series code already exists',
+        'Já existe uma série de venda com este código.',
       );
     });
   });

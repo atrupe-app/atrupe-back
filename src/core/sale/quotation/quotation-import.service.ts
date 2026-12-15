@@ -185,7 +185,7 @@ export class QuotationImportService {
 
       if (paymentMethods.length === 0) {
         throw new BadRequestException(
-          'No payment methods found for the company',
+          'A empresa não tem forma de pagamento cadastrada.',
         );
       }
 

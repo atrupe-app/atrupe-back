@@ -283,7 +283,7 @@ export class PayableService {
   async findAll(paginationDto: PayableFilterDto) {
     try {
       if (!paginationDto.companyId) {
-        throw new BadRequestException('companyId is required');
+        throw new BadRequestException('Empresa não identificada.');
       }
 
       const {

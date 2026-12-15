@@ -238,7 +238,9 @@ export class ProductionStageService {
       await this.updateStatusIfAllStagesAreDone(productionStage.scheduleId);
     } catch (error) {
       console.error(error);
-      throw new BadRequestException('Error on update production stage');
+      throw new BadRequestException(
+        'Não foi possível atualizar a etapa de produção.',
+      );
     }
   }
 

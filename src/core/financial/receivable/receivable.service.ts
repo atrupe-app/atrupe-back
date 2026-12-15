@@ -361,7 +361,7 @@ export class ReceivableService {
 
   async findAll(paginationDto: ReceivableFilterDto) {
     if (!paginationDto.companyId) {
-      throw new BadRequestException('companyId is required');
+      throw new BadRequestException('Empresa não identificada.');
     }
 
     const {

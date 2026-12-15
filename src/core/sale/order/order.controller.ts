@@ -182,7 +182,7 @@ export class OrderController {
   })
   async findOne(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
 
     const order = await this.orderService.findOne(id);

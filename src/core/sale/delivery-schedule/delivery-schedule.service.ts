@@ -644,7 +644,7 @@ export class DeliveryScheduleService {
       });
 
       if (!deliverySchedule) {
-        throw new NotFoundException('Delivery Schedule not found');
+        throw new NotFoundException('Agendamento de entrega não encontrado.');
       }
 
       const finished = await this.prisma.$transaction(async (prisma) => {
@@ -667,7 +667,7 @@ export class DeliveryScheduleService {
           });
         } catch (error) {
           throw new InternalServerErrorException(
-            'Failed to update delivery schedule and order status',
+            'Não foi possível atualizar o agendamento de entrega e a situação da ordem.',
             {
               cause: error,
             },
@@ -690,7 +690,7 @@ export class DeliveryScheduleService {
         throw error;
       }
       throw new InternalServerErrorException(
-        'An unexpected error occurred while finishing delivery schedule',
+        'Não foi possível concluir o agendamento de entrega.',
         {
           cause: error,
         },

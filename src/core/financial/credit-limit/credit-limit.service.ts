@@ -206,7 +206,9 @@ export class CreditLimitService {
     });
 
     if (!existingDefault) {
-      throw new NotFoundException(`CreditLimitDefault for ${type} not found`);
+      throw new NotFoundException(
+        `Padrão de limite de crédito não encontrado (${type}).`,
+      );
     }
 
     const updateData: { minValue?: number | null; maxValue?: number | null } =

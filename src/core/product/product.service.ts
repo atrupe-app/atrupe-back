@@ -546,7 +546,7 @@ export class ProductService {
     });
 
     if (!product) {
-      throw new NotFoundException('Product not found');
+      throw new NotFoundException('Produto não encontrado.');
     }
 
     const productionStages = product.productionStages as JsonArray | null;
@@ -718,7 +718,7 @@ export class ProductService {
       });
 
       if (!product) {
-        throw new BadRequestException('Product not found');
+        throw new BadRequestException('Produto não encontrado.');
       }
 
       // Check if the new code already exists for another product
@@ -927,7 +927,7 @@ export class ProductService {
       });
 
       if (!product) {
-        throw new NotFoundException('Product not found');
+        throw new NotFoundException('Produto não encontrado.');
       }
 
       // Se está tentando ativar o produto, validar se o setor está ativo
@@ -961,7 +961,7 @@ export class ProductService {
       });
 
       if (!product) {
-        throw new BadRequestException('Product not found');
+        throw new BadRequestException('Produto não encontrado.');
       }
       return this.prisma.product.update({
         where: { id },

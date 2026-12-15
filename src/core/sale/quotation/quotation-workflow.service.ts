@@ -685,9 +685,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     });
 
     if (!current) {
-      throw new NotFoundException(
-        `Quotation with ID '${quotationId}' not found.`,
-      );
+      throw new NotFoundException(`Orçamento não encontrado.`);
     }
     // Frente de caixa ou "Cobrar na venda": aprova sem condição de pagamento
     // e sem título (VR-10, 14/11/2026)
@@ -1491,9 +1489,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     });
 
     if (!quotation) {
-      throw new NotFoundException(
-        `Quotation with ID '${quotationId}' not found.`,
-      );
+      throw new NotFoundException(`Orçamento não encontrado.`);
     }
 
     if (quotation.status !== QuotationStatus.APPROVED) {

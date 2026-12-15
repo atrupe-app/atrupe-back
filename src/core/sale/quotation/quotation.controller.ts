@@ -99,6 +99,11 @@ import {
   isPendingPayment,
 } from '../quick-sale/quick-sale.rules';
 import { PENDING_PAYMENT_LOCKED } from './quotation-workflow.service';
+import {
+  CREATE_FOR_OTHER_SELLER,
+  NOT_A_SELLER,
+  otherSellerDenied,
+} from './other-seller';
 import { ReceiptDto } from '../../financial/cash-control/dto/receipt-part.dto';
 
 const RESOURCE = 'quotation';
@@ -106,23 +111,6 @@ const UUID_ROUTE = ':id([0-9a-fA-F-]{36})';
 // Os valores da conferência de crédito: sem ver valores, só os motivos
 const QUICK_SALE_DISCARD_LOCKED =
   'Esta venda rápida já foi aprovada ou enviada ao caixa e não pode ser descartada. Para desistir, cancele a venda no caixa ou a ordem de serviço.';
-
-// A recusa pelo vendedor diz o que falta e onde liberar: o aviso vago deixava
-// o usuário sem saber que o motivo era o cargo ou o perfil de vendedor
-// (Maicol, 15/12/2026)
-const OTHER_SELLERS_PERMISSION = (action: 'view' | 'edit') =>
-  `"Vendas › Vendas de outros Vendedores" (${action === 'view' ? 'Visualiza' : 'Edita'})`;
-const ROLES_PATH =
-  'Quem administra a conta libera em Configurações › Empresa e sistema › Colaboradores e usuários › Cargos.';
-export const OTHER_SELLER = 'OTHER_SELLER';
-const otherSeller = (action: 'view' | 'edit') =>
-  `Este orçamento é de outro vendedor. Para ${action === 'view' ? 'abrir' : 'alterar'}, seu cargo precisa da permissão ${OTHER_SELLERS_PERMISSION(action)}. ${ROLES_PATH}`;
-export const OTHER_SELLER_MESSAGE = {
-  view: otherSeller('view'),
-  edit: otherSeller('edit'),
-};
-export const CREATE_FOR_OTHER_SELLER = `Você só pode criar orçamento no seu nome. Para criar no nome de outro vendedor, seu cargo precisa da permissão ${OTHER_SELLERS_PERMISSION('edit')}. ${ROLES_PATH}`;
-export const NOT_A_SELLER = `Você não está no Perfil de vendedor, por isso seu nome não aparece na lista. Para criar orçamento, quem administra a conta inclui você em Configurações › Vendas › Perfil de vendedor. Para criar no nome de outro vendedor, seu cargo precisa da permissão ${OTHER_SELLERS_PERMISSION('edit')}.`;
 
 const CREDIT_MONEY_FIELDS = [
   'limit',
@@ -273,12 +261,7 @@ export class QuotationController {
     }
 
     if (sellerFilter && quotation.sellerId !== sellerFilter) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        error: 'Forbidden',
-        code: OTHER_SELLER,
-        message: OTHER_SELLER_MESSAGE[action],
-      });
+      throw otherSellerDenied(action);
     }
   }
 
@@ -295,12 +278,10 @@ export class QuotationController {
       where: { id: own, sellerProfile: { isNot: null } },
       select: { id: true },
     });
-    throw new ForbiddenException({
-      statusCode: 403,
-      error: 'Forbidden',
-      code: OTHER_SELLER,
-      message: seller ? CREATE_FOR_OTHER_SELLER : NOT_A_SELLER,
-    });
+    throw otherSellerDenied(
+      'edit',
+      seller ? CREATE_FOR_OTHER_SELLER : NOT_A_SELLER,
+    );
   }
 
   @Post()
@@ -417,7 +398,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateItemEdit(id, req.user);
     return this.quotationService.addMaterialItem(id, dto);
@@ -455,7 +436,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateItemEdit(id, req.user);
     await this.planControlService.enforceFeature(
@@ -1092,7 +1073,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
 
@@ -1123,7 +1104,7 @@ export class QuotationController {
     @Body() body?: { approvedAt?: string },
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     const approvedAt =
@@ -1182,7 +1163,7 @@ export class QuotationController {
   })
   async reprocessApproval(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return this.quotationService.reprocessApproval(id, req.user?.userId);
@@ -1206,7 +1187,7 @@ export class QuotationController {
   })
   async bill(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return this.quotationService.billQuotation(id);
@@ -1224,7 +1205,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     // O acompanhamento comercial é do LITE (CRM-7, 29/10/2026)
@@ -1246,7 +1227,7 @@ export class QuotationController {
   @ApiParam({ name: 'id', description: 'ID do orçamento' })
   async contacts(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     await this.planControlService.enforceFeature(
@@ -1277,7 +1258,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     // O cadastro de motivos é recurso de plano (LITE). Com ele, o motivo é
@@ -1319,7 +1300,7 @@ export class QuotationController {
   })
   async finish(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return await this.quotationService.finish(id, req.user?.userId);
@@ -1339,7 +1320,7 @@ export class QuotationController {
   })
   async open(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return this.quotationService.open(id, req.user?.userId);
@@ -1354,7 +1335,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Pagamento antecipado da venda pendente' })
   async paymentHold(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     return this.quotationService.paymentHold(id, req.user?.userId);
@@ -1372,7 +1353,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Conferência de crédito do orçamento' })
   async credit(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     const credit = await this.creditCheck.quotationCredit(id);
@@ -1389,7 +1370,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Situação de crédito do cliente' })
   async clientCredit(@Param('clientId') clientId: string, @Req() req) {
     if (!isUUID(clientId, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     const credit = await this.creditCheck.clientCredit(
       req.user.companyId,
@@ -1424,7 +1405,7 @@ export class QuotationController {
   })
   async findOne(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
 
     const quotation = await this.quotationService.findOne(id);
@@ -1592,7 +1573,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Por que o preço mudou desde a última venda' })
   async priceExplanation(@Param('itemId') itemId: string, @Req() req) {
     if (!isUUID(itemId, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     // O custo de cada recurso é da Base de custos: a tela só mostra o link
     // com ela, e a rota confere o mesmo
@@ -1689,7 +1670,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'As peças a cortar de cada item da venda' })
   async cutPlan(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     // O plano de corte sai da composição, que é do plano
     await this.planControlService.enforceFeature(
@@ -1908,7 +1889,7 @@ export class QuotationController {
     @Query('detailLevel') detailLevel?: string,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     const values = await canViewValues(req, this.abacService);

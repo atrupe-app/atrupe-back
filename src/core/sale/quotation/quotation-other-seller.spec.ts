@@ -4,8 +4,8 @@ import {
   NOT_A_SELLER,
   OTHER_SELLER,
   OTHER_SELLER_MESSAGE,
-  QuotationController,
-} from './quotation.controller';
+} from './other-seller';
+import { QuotationController } from './quotation.controller';
 
 /**
  * Quem não acessa as vendas dos outros vendedores (15/12/2026): a criação no

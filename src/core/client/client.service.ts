@@ -525,7 +525,7 @@ export class ClientService {
     });
 
     if (!client) {
-      throw new NotFoundException('Client not found');
+      throw new NotFoundException('Cliente não encontrado.');
     }
 
     // Obter todas as condições de pagamento
@@ -678,7 +678,7 @@ export class ClientService {
     try {
       const client = await this.prisma.client.findUnique({ where: { id } });
       if (!client) {
-        throw new NotFoundException('Client not found');
+        throw new NotFoundException('Cliente não encontrado.');
       }
 
       // Validar duplicidade de documento (CPF/CNPJ) se estiver sendo alterado

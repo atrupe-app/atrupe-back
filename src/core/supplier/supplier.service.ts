@@ -328,7 +328,9 @@ export class SupplierService {
       };
     } catch (e) {
       console.error(e);
-      throw new BadRequestException('Supplier list error');
+      throw new BadRequestException(
+        'Não foi possível carregar os fornecedores.',
+      );
     }
   }
 
@@ -397,7 +399,7 @@ export class SupplierService {
     });
 
     if (!supplier) {
-      throw new NotFoundException('Supplier not found');
+      throw new NotFoundException('Fornecedor não encontrado.');
     }
 
     // Obter todas as condições de pagamento
@@ -524,7 +526,7 @@ export class SupplierService {
     try {
       const supplier = await this.prisma.supplier.findUnique({ where: { id } });
       if (!supplier) {
-        throw new NotFoundException('SUPPLIER not found');
+        throw new NotFoundException('Fornecedor não encontrado.');
       }
 
       // Validar duplicidade de documento (CPF/CNPJ) se estiver sendo alterado
@@ -772,7 +774,7 @@ export class SupplierService {
     });
 
     if (!supplier) {
-      throw new NotFoundException('Supplier not found');
+      throw new NotFoundException('Fornecedor não encontrado.');
     }
 
     const newStatus =

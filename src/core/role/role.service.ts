@@ -157,7 +157,7 @@ export class RoleService {
       };
     } catch (error) {
       console.log(error);
-      throw new BadRequestException('Error fetching roles');
+      throw new BadRequestException('Não foi possível carregar os cargos.');
     }
   }
 
@@ -194,7 +194,7 @@ export class RoleService {
       });
     } catch (error) {
       console.log(error);
-      throw new BadRequestException('Error updating role');
+      throw new BadRequestException('Não foi possível atualizar o cargo.');
     }
   }
 

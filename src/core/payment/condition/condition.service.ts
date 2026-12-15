@@ -62,10 +62,10 @@ export class ConditionService {
 
   async findAvailable(companyId: string, type: string) {
     if (!type) {
-      throw new BadRequestException('Type is required');
+      throw new BadRequestException('Informe o tipo.');
     }
     if (type !== 'receivable' && type !== 'payable') {
-      throw new BadRequestException('Invalid type');
+      throw new BadRequestException('Tipo inválido.');
     }
     const typePayment = type === 'receivable' ? 'RECEIVABLE' : 'PAYABLE';
 
@@ -194,7 +194,9 @@ export class ConditionService {
       return paymentCondition;
     } catch (error) {
       console.error(error);
-      throw new BadRequestException('You shall not pass!');
+      throw new BadRequestException(
+        'Não foi possível carregar a condição de pagamento.',
+      );
     }
   }
 

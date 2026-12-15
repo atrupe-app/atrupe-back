@@ -53,7 +53,7 @@ export class SectorService {
     });
 
     if (!company) {
-      throw new NotFoundException('Company not found');
+      throw new NotFoundException('Empresa não encontrada.');
     }
 
     // Na empresa que já arrumou a ordem, o setor novo entra no fim
