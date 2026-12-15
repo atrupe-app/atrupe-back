@@ -608,7 +608,7 @@ export class SalarySheetsService {
 
   async addSalaryItem(payrollId: string, addSalaryItemDto: AddSalaryItemDto) {
     try {
-      const { type, amount, description } = addSalaryItemDto;
+      const { type, amount, description, paymentDate } = addSalaryItemDto;
 
       const payroll = await this.prisma.payroll.findUnique({
         where: { id: payrollId },
@@ -668,6 +668,7 @@ export class SalarySheetsService {
           payroll,
           amount,
           description,
+          paymentDate,
         );
         await this.expenseService.updateSalaryExpense(payroll); // Reduz o salário principal
         this.logger.log(
@@ -699,7 +700,8 @@ export class SalarySheetsService {
     itemId: string,
     updateSalaryItemDto: UpdateSalaryItemDto,
   ) {
-    const itemData = updateSalaryItemDto;
+    // A data de pagamento é da despesa do adiantamento, não do item da folha
+    const { paymentDate, ...itemData } = updateSalaryItemDto;
 
     const payrollItem = await this.prisma.payrollItem.findUnique({
       where: { id: itemId },
@@ -772,6 +774,7 @@ export class SalarySheetsService {
       await this.expenseService.updateAdvanceExpense(
         updatedSalaryItem,
         oldAmount,
+        paymentDate,
       );
     }
 

@@ -5,6 +5,7 @@ import {
   IsString,
   IsUUID,
   IsOptional,
+  IsDateString,
 } from 'class-validator';
 import { ItemType, SheetStatus } from '@prisma/client';
 
@@ -36,6 +37,16 @@ export class UpdateSalaryItemDto {
   @IsNumber()
   @IsOptional()
   amount?: number;
+
+  // A data em que o adiantamento (vale) será pago: o vencimento da despesa
+  // dele no financeiro. Sem ela, vale o dia do lançamento.
+  @ApiProperty({
+    description: 'Data de pagamento do adiantamento (só para ADVANCE)',
+    required: false,
+  })
+  @IsDateString()
+  @IsOptional()
+  paymentDate?: string;
 }
 
 export class ToggleSalarySheetStatusDto {

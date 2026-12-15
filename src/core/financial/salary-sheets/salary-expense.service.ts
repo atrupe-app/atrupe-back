@@ -133,9 +133,12 @@ export class SalaryExpenseService {
     payroll: any,
     amount: number,
     description: string,
+    paymentDate?: string,
   ) {
     try {
-      const currentDate = new Date();
+      // O vale vence na data de pagamento informada; sem ela, no dia do
+      // lançamento
+      const currentDate = paymentDate ? new Date(paymentDate) : new Date();
       const referenceDate = new Date(payroll.year, payroll.month, 1);
 
       const { natureId, subCategoryId } = await this.findSalaryCategories(
@@ -297,7 +300,11 @@ export class SalaryExpenseService {
     }
   }
 
-  async updateAdvanceExpense(payrollItem: any, oldAmount?: number) {
+  async updateAdvanceExpense(
+    payrollItem: any,
+    oldAmount?: number,
+    paymentDate?: string,
+  ) {
     try {
       if (payrollItem.type !== 'ADVANCE') {
         return;
@@ -340,6 +347,11 @@ export class SalaryExpenseService {
               where: { id: existingAdvancePayable.installments[0].id },
               data: {
                 amount: payrollItem.amount,
+                // A data só muda no vale ainda não pago
+                ...(paymentDate &&
+                existingAdvancePayable.installments[0].status !== 'PAID'
+                  ? { dueDate: new Date(paymentDate) }
+                  : {}),
               },
             });
           }

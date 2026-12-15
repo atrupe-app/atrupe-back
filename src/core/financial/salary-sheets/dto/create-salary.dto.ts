@@ -1,5 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsNumber, IsString } from 'class-validator';
+import {
+  IsEnum,
+  IsNotEmpty,
+  IsNumber,
+  IsString,
+  IsDateString,
+  IsOptional,
+} from 'class-validator';
 import { ItemType } from '@prisma/client';
 
 export class AddSalaryItemDto {
@@ -25,4 +32,14 @@ export class AddSalaryItemDto {
   })
   @IsNumber()
   amount: number;
+
+  // A data em que o adiantamento (vale) será pago: o vencimento da despesa
+  // dele no financeiro. Sem ela, vale o dia do lançamento.
+  @ApiProperty({
+    description: 'Data de pagamento do adiantamento (só para ADVANCE)',
+    required: false,
+  })
+  @IsDateString()
+  @IsOptional()
+  paymentDate?: string;
 }
