@@ -434,7 +434,9 @@ export class ReceivableController {
       (payInstallmentDto.difference != null &&
         Number(payInstallmentDto.difference) !== 0) ||
       payInstallmentDto.differenceNatureId ||
-      payInstallmentDto.differenceCategoryId
+      payInstallmentDto.differenceCategoryId ||
+      // A taxa da operadora lançada na baixa é o mesmo recurso
+      payInstallmentDto.deposited != null
     ) {
       await this.planControl.enforceFeature(
         req.user.companyId,

@@ -1073,6 +1073,28 @@ export class ReceivableService {
       );
     }
 
+    // A taxa da operadora na baixa em uma etapa (Maicol, 15/12/2026): quem
+    // não concilia informa na baixa o valor que caiu na conta. Conferida aqui,
+    // antes de qualquer escrita; lançada na compensação, logo abaixo. Na conta
+    // que provisiona, a taxa fica para a compensação, quando o dinheiro cai.
+    const cardFee =
+      payInstallmentDto.deposited != null &&
+      bankAccountData.incomeType !== 'PROVISION'
+        ? await resolveCardFee(this.prisma, {
+            received: amount,
+            deposited: payInstallmentDto.deposited,
+            feeSupplierId:
+              payInstallmentDto.feeSupplierId ??
+              (
+                await this.prisma.paymentCondition.findFirst({
+                  where: { id: paymentConditionId },
+                  select: { feeSupplierId: true },
+                })
+              )?.feeSupplierId,
+            companyId: installmentData.receivable.companyId,
+          })
+        : null;
+
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         // O caixa antes de tudo (Lista Lite 24/11, itens 5 e 6): sem caixa
@@ -1301,10 +1323,17 @@ export class ReceivableService {
 
       await this.updateReceivableStatus(result.receivableId);
 
-      // Chama compensateInstallment após atualizar a parcela
+      // Chama compensateInstallment após atualizar a parcela. A taxa da
+      // operadora informada na baixa sai junto, pela mesma regra
       if (bankAccountData.incomeType !== 'PROVISION') {
         await this.compensateInstallment(installmentId, {
           paidDate,
+          ...(cardFee
+            ? {
+                amount: payInstallmentDto.deposited,
+                feeSupplierId: cardFee.supplierId,
+              }
+            : {}),
         });
       }
 
