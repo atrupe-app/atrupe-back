@@ -9,8 +9,11 @@ import {
   Put,
   Query,
   Req,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import {
@@ -27,7 +30,11 @@ import {
   ApplyAiActionDto,
 } from './dto/ai-action.dto';
 import { UpdateAiModelConfigDto } from './dto/ai-model-config.dto';
+import { AiFeedbackDto, AiTranscribeDto } from './dto/ai-feedback.dto';
 import { AiChatThrottlerGuard } from './guards/ai-chat-throttler.guard';
+import { AiDailySummaryService } from './ai-daily-summary.service';
+import { AI_MEDIA_MAX_BYTES, AiMediaService } from './ai-media.service';
+import { AiQualityService } from './ai-quality.service';
 
 @Controller('ai')
 @UseGuards(JwtAuthGuard)
@@ -35,6 +42,9 @@ export class AiController {
   constructor(
     private readonly aiService: AiService,
     private readonly modelSelection: AiModelSelectionService,
+    private readonly dailySummaryService: AiDailySummaryService,
+    private readonly quality: AiQualityService,
+    private readonly media: AiMediaService,
   ) {}
 
   // A chave global, o plano (ai_assistant) e a cota do mês da empresa
@@ -87,6 +97,73 @@ export class AiController {
   @UseGuards(AiChatThrottlerGuard)
   quotationDraft(@Body() dto: AiQuotationDraftRequestDto, @Req() req: Request) {
     return this.aiService.quotationDraft(dto, (req as any).user);
+  }
+
+  // O resumo do dia (15/12/2026): consultas fixas, sem o modelo e sem cota
+  @Get('daily-summary')
+  async dailySummary(@Req() req: Request) {
+    const user = (req as any).user;
+    const access = await this.aiService.access(user);
+    return this.dailySummaryService.summary(user, access.features);
+  }
+
+  // O que o assistente fez pela empresa no mês
+  @Get('value-summary')
+  async valueSummary(@Req() req: Request) {
+    const user = (req as any).user;
+    await this.aiService.access(user);
+    return this.quality.valueSummary(user.companyId);
+  }
+
+  // A avaliação de uma resposta da própria conversa
+  @Post('messages/:id/feedback')
+  async feedback(
+    @Param('id') id: string,
+    @Body() dto: AiFeedbackDto,
+    @Req() req: Request,
+  ) {
+    const user = (req as any).user;
+    await this.aiService.access(user);
+    return this.quality.setFeedback(
+      id,
+      user,
+      dto.value === 'none' ? null : dto.value,
+      dto.comment,
+    );
+  }
+
+  // O que não resolveu no mês, para melhorar a ajuda e a proteção (superadmin)
+  @Get('quality')
+  @UseGuards(SystemAdminGuard)
+  getQuality(@Query('month') month?: string) {
+    if (month !== undefined && !isAiUsageMonth(month)) {
+      throw new BadRequestException('Informe o mês no formato AAAA-MM.');
+    }
+    return this.quality.quality(month ?? aiUsageMonth());
+  }
+
+  // O áudio ou a foto do pedido vira texto para a pessoa conferir; conta uma
+  // mensagem na cota e o arquivo não é guardado
+  @Post('transcribe')
+  @UseGuards(AiChatThrottlerGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: AI_MEDIA_MAX_BYTES + 256 * 1024, files: 1 },
+    }),
+  )
+  async transcribe(
+    @UploadedFile() file: Express.Multer.File,
+    @Body() dto: AiTranscribeDto,
+    @Req() req: Request,
+  ) {
+    const user = (req as any).user;
+    const access = await this.aiService.access(user);
+    return this.media.transcribe(
+      file,
+      dto.purpose === 'chat' ? 'chat' : 'order',
+      user,
+      access.limits,
+    );
   }
 
   @Get('conversations')

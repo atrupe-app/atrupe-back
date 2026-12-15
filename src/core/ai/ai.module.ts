@@ -14,6 +14,9 @@ import { PayableModule } from '../financial/payable/payable.module';
 import { CashControlModule } from '../financial/cash-control/cash-control.module';
 import { AiController } from './ai.controller';
 import { AiActionService } from './ai-action.service';
+import { AiDailySummaryService } from './ai-daily-summary.service';
+import { AiMediaService } from './ai-media.service';
+import { AiQualityService } from './ai-quality.service';
 import { AiQuotationDraftService } from './ai-quotation-draft.service';
 import { AiProposalsService } from './ai-proposals.service';
 import { AiLiteQueryService } from './ai-lite-query.service';
@@ -51,6 +54,9 @@ import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
   controllers: [AiController],
   providers: [
     AiService,
+    AiDailySummaryService,
+    AiQualityService,
+    AiMediaService,
     AiActionService,
     AiQuotationDraftService,
     AiProposalsService,

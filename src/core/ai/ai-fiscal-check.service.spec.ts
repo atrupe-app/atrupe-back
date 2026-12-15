@@ -268,6 +268,8 @@ describe('AiFiscalCheckService', () => {
           ambiente: 1,
           createdAt: new Date('2026-12-03T15:00:00Z'),
           motivoRejeicao: 'Rejeição 778: Informado NCM inexistente',
+          orderId: 'order-9',
+          quotationId: 'quotation-9',
         },
       ],
     });
@@ -286,6 +288,8 @@ describe('AiFiscalCheckService', () => {
           ambiente: true,
           createdAt: true,
           motivoRejeicao: true,
+          orderId: true,
+          quotationId: true,
         },
       }),
     );
@@ -300,6 +304,8 @@ describe('AiFiscalCheckService', () => {
           environment: 'Produção',
           date: '2026-12-03',
           reason: 'Rejeição 778: Informado NCM inexistente',
+          // O link vai para a O.S. de origem, que vale mais que o orçamento
+          url: '/vendas/ordens-de-servico/order-9',
         },
       ],
       whereToSee: 'Nota fiscal › Notas emitidas, filtro Rejeitadas',

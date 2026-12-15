@@ -11,6 +11,7 @@ import {
   noContactWhere,
 } from '../sale/quotation/follow-up/follow-up.service';
 import { ReportService } from '../../svc/report/report.service';
+import { aiLinks } from './ai-links';
 import {
   AiProposalDeniedError,
   AiQuotationDraftService,
@@ -80,6 +81,7 @@ export class AiLiteQueryService {
         count,
         records: rows.map(({ contacts, client, seller, tag, ...row }) => ({
           ...row,
+          url: aiLinks.quotation(row.id),
           client: client?.name ?? null,
           seller: seller?.name ?? null,
           tag: tag?.title ?? null,

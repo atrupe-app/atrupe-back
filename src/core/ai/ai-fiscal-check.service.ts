@@ -10,6 +10,7 @@ import { AbacService } from '../auth/abac/abac.service';
 import { FiscalIssuerReadinessService } from '../fiscal/invoicy/fiscal-issuer-readiness.service';
 import { codigosCstDeOutroRegime } from '../fiscal/utils/icms-cst.util';
 import { AiSafetyService } from './ai-safety.service';
+import { fiscalDocumentUrl } from './ai-links';
 import { AiRequestUser } from './ai.types';
 
 export class AiFiscalCheckDeniedError extends Error {
@@ -125,6 +126,8 @@ export class AiFiscalCheckService {
       ambiente: true,
       createdAt: true,
       motivoRejeicao: true,
+      orderId: true,
+      quotationId: true,
     } as const;
     const page = {
       orderBy: { createdAt: 'desc' as const },
@@ -157,9 +160,12 @@ export class AiFiscalCheckService {
         ambiente: number;
         createdAt: Date;
         motivoRejeicao: string | null;
+        orderId?: string | null;
+        quotationId?: string | null;
       }) => ({
         document: DOC_LABEL[docType],
         number: note.numero,
+        url: fiscalDocumentUrl(note),
         series: String(note.serie ?? ''),
         environment: note.ambiente === 1 ? 'Produção' : 'Homologação',
         date: note.createdAt.toISOString().slice(0, 10),
@@ -263,6 +269,15 @@ export class AiFiscalCheckService {
       ready: pending.size === 0,
       pending: [...pending.values()],
     };
+  }
+
+  /**
+   * Só o certificado, para o resumo do dia: com a permissão de ver a
+   * configuração fiscal, e sem ler emissores nem produtos.
+   */
+  async certificateStatus(user: AiRequestUser, now = new Date()) {
+    await this.ensure(user, CONFIG_PERMISSIONS);
+    return this.certificateCheck(user.companyId, now);
   }
 
   private async certificateCheck(companyId: string, now: Date) {

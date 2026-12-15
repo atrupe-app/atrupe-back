@@ -3,7 +3,7 @@ import {
   HttpException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { AiService } from './ai.service';
+import { AiService, gapsOf, periodOf } from './ai.service';
 import { AiSafetyService } from './ai-safety.service';
 import { AiUsageService } from './ai-usage.service';
 
@@ -208,6 +208,144 @@ describe('AiService access control', () => {
         data: { messages: { decrement: 1 } },
       }),
     );
+  });
+
+  describe('a resposta traz o período, as sugestões e as lacunas (15/12/2026)', () => {
+    const toolCall = (name: string, args: Record<string, unknown> = {}) => ({
+      id: `call-${name}`,
+      type: 'function' as const,
+      function: { name, arguments: JSON.stringify(args) },
+    });
+
+    function withTools(
+      calls: ReturnType<typeof toolCall>[],
+      results: Record<string, unknown>,
+      features: Record<string, boolean> = { ai_assistant: true },
+    ) {
+      const made = makeService(true, { features });
+      made.provider.complete
+        .mockResolvedValueOnce({ content: '', toolCalls: calls })
+        .mockResolvedValueOnce({ content: 'Pronto.', toolCalls: [] });
+      made.tools.execute.mockImplementation(async (name: string) => ({
+        name,
+        status: 'success',
+        content: results[name] ?? {},
+      }));
+      made.prisma.aiMessage.create.mockResolvedValue({ id: 'message-1' });
+      return made;
+    }
+
+    it('o período que o modelo pediu volta em cada consulta', async () => {
+      const { service, prisma } = withTools(
+        [
+          toolCall('get_sales_summary', {
+            startDate: '2026-12-01',
+            endDate: '2026-12-15',
+          }),
+        ],
+        {},
+      );
+
+      const result = await service.chat(
+        { message: 'Quanto vendi este mês?' },
+        user,
+      );
+
+      expect(result.messageId).toBe('message-1');
+      expect(result.toolCalls).toEqual([
+        {
+          name: 'get_sales_summary',
+          status: 'success',
+          period: { startDate: '2026-12-01', endDate: '2026-12-15' },
+        },
+      ]);
+      // E fica guardado, para a conversa reaberta mostrar o mesmo
+      expect(prisma.aiMessage.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            toolCalls: [
+              expect.objectContaining({
+                period: { startDate: '2026-12-01', endDate: '2026-12-15' },
+              }),
+            ],
+          }),
+        }),
+      );
+    });
+
+    it('sugere o próximo passo do que rodou, só com o recurso no plano', async () => {
+      const { service } = withTools(
+        [toolCall('get_follow_up_today')],
+        {},
+        { ai_assistant: true, sales_follow_up: true },
+      );
+
+      const result = await service.chat(
+        { message: 'Quem devo retomar hoje?' },
+        user,
+      );
+
+      expect(result.suggestions).toEqual([
+        'Marque o próximo contato dos orçamentos atrasados para amanhã às 9h',
+      ]);
+    });
+
+    it('a ajuda sem artigo vira lacuna no painel de qualidade', async () => {
+      const { service, prisma } = withTools(
+        [toolCall('search_help_content', { query: 'etiqueta térmica' })],
+        { search_help_content: { processes: [], academy: [] } },
+      );
+
+      await service.chat(
+        { message: 'Como imprimo etiqueta térmica no Atrupe?' },
+        user,
+      );
+
+      expect(prisma.aiMessage.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadata: expect.objectContaining({ gaps: ['help_not_found'] }),
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('periodOf e gapsOf', () => {
+    it('periodOf lê o período do recebimento quando é ele que veio', () => {
+      expect(
+        periodOf({
+          receivedStartDate: '2026-11-01',
+          receivedEndDate: '2026-11-30',
+        }),
+      ).toEqual({ startDate: '2026-11-01', endDate: '2026-11-30' });
+      expect(periodOf({ startDate: 'ontem' })).toBeUndefined();
+      expect(periodOf({})).toBeUndefined();
+    });
+
+    it('gapsOf marca consulta negada, erro e resposta vazia', () => {
+      expect(
+        gapsOf(
+          [
+            { name: 'get_cash_status', status: 'denied', content: {} },
+            { name: 'get_sales_summary', status: 'error', content: {} },
+          ],
+          true,
+        ),
+      ).toEqual(['tool_denied', 'tool_error', 'no_answer']);
+      expect(
+        gapsOf(
+          [
+            {
+              name: 'search_help_content',
+              status: 'success',
+              content: { processes: [{ id: 'clientes' }], academy: [] },
+            },
+          ],
+          false,
+        ),
+      ).toEqual([]);
+    });
   });
 
   describe('access-status', () => {
