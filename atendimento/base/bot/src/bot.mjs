@@ -569,6 +569,9 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
             const why = resume.outOfHours ? "a pessoa escreveu fora do horário de atendimento" : `ninguém da equipe respondeu em ${Math.round(resumeAfter / 60000)} minutos`;
             await cw.send(accountId, conversationId, { content: `O robô voltou a responder nesta conversa: ${why}. Ele para assim que alguém da equipe responder.`, privateNote: true }).catch(() => {});
             await markWaiting(cw, ids, cfg);
+            // A volta vai à rota events como uma passagem (Atrupe, 15/12/2026): o projeto avisa a equipe no
+            // WhatsApp, como quando o robô passa a conversa, e ela entra no relatório das passagens.
+            await report(cfg, ids, { category: "volta", topic: action.topic, reason: `o robô voltou: ${why}`, excerpt });
           }
           // A resposta não estava no conhecimento e o robô ofereceu a equipe: entra nas lacunas, como uma passagem.
           if (action.category === "nao_sei") {

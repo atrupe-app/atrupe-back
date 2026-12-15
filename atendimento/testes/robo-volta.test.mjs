@@ -14,8 +14,9 @@ const SECRET = "segredo";
 /** O prazo da equipe nos testes, no lugar dos 10 minutos. */
 const RESUME_MS = 40;
 
-function harness({ aiAnswers, hours = null, resumeAfterMs = RESUME_MS, maxBotTurns = 30 }) {
+function harness({ aiAnswers, hours = null, resumeAfterMs = RESUME_MS, maxBotTurns = 30, reportEnabled = false }) {
   const sent = [];
+  const events = [];
   const state = { status: "pending", labels: [] };
   const prompts = [];
   let msgId = 1000;
@@ -40,7 +41,7 @@ function harness({ aiAnswers, hours = null, resumeAfterMs = RESUME_MS, maxBotTur
     brand: "Atrupe",
     chatwoot: { bot_token: "t", bot_secret: SECRET },
     ai: { provider: "project" },
-    report: { enabled: false },
+    report: { enabled: reportEnabled },
     handoff: { max_bot_turns: maxBotTurns },
     hours,
   };
@@ -50,6 +51,7 @@ function harness({ aiAnswers, hours = null, resumeAfterMs = RESUME_MS, maxBotTur
     if (path === "config") body = config;
     else if (path === "contact") body = { profile: null };
     else if (path === "history") body = [];
+    else if (path === "events") events.push(JSON.parse(init.body));
     else if (path === "generate") {
       const system = JSON.parse(init.body).system;
       prompts.push(typeof system === "string" ? system : JSON.stringify(system));
@@ -82,7 +84,7 @@ function harness({ aiAnswers, hours = null, resumeAfterMs = RESUME_MS, maxBotTur
   };
   const toClient = () => sent.filter((m) => !m.privateNote).map((m) => m.content);
   const notes = () => sent.filter((m) => m.privateNote).map((m) => m.content);
-  return { sent, state, prompts, fromClient, fromTeam, afterDeadline, toClient, notes };
+  return { sent, state, prompts, events, fromClient, fromTeam, afterDeadline, toClient, notes };
 }
 
 const reply = (text) => ({ action: "reply", text, tool: "", input: "", reason: "", category: "", topic: "", summary: {} });
@@ -111,6 +113,36 @@ test("a equipe assumiu e não respondeu no prazo: o robô volta, avisa a equipe 
   assert.match(h.prompts[1], /ninguém da equipe respondeu ainda\. Você voltou/);
   assert.ok(h.notes().some((note) => /O robô voltou a responder nesta conversa: ninguém da equipe respondeu/.test(note)));
   assert.ok(h.state.labels.includes(WAITING_LABEL));
+});
+
+test("a volta vai à rota events como passagem, para o projeto avisar a equipe no WhatsApp", async () => {
+  const h = harness({
+    aiAnswers: [handoff("Avisei a equipe e sigo por aqui."), { ...reply("A equipe ainda não conseguiu responder. Vá em Cadastros › Clientes."), topic: "cadastro de cliente" }],
+    reportEnabled: true,
+  });
+  await h.fromClient("meu boleto veio errado");
+  await h.fromTeam("Oi Ana, já vejo para você.");
+  await h.fromClient("e como cadastro um cliente?");
+  assert.deepEqual(h.events.map((e) => e.category), ["decisao_humana"]);
+  await h.afterDeadline();
+  const volta = h.events.filter((e) => e.category === "volta");
+  assert.equal(volta.length, 1);
+  assert.equal(volta[0].kind, "handoff");
+  assert.equal(volta[0].conversation_id, 7);
+  assert.equal(volta[0].topic, "cadastro de cliente");
+  assert.match(volta[0].reason, /^o robô voltou: ninguém da equipe respondeu em \d+ minutos$/);
+  assert.match(volta[0].excerpt, /como cadastro um cliente/);
+});
+
+test("depois de voltar, as respostas seguintes não repetem o aviso", async () => {
+  const h = harness({ aiAnswers: [handoff("Avisei a equipe e sigo por aqui."), reply("resposta 1"), reply("resposta 2")], reportEnabled: true });
+  await h.fromClient("meu boleto veio errado");
+  await h.fromTeam("Oi Ana, já vejo para você.");
+  await h.fromClient("e como cadastro um cliente?");
+  await h.afterDeadline();
+  await h.fromClient("e um produto?");
+  assert.equal(h.toClient().length, 3);
+  assert.equal(h.events.filter((e) => e.category === "volta").length, 1);
 });
 
 test("a equipe respondeu dentro do prazo: o robô não volta", async () => {

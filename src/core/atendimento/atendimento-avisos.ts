@@ -142,6 +142,30 @@ export function variavelDoModelo(texto: unknown, maximo = 200): string {
   return limpo.length > maximo ? `${limpo.slice(0, maximo - 1)}…` : limpo;
 }
 
+/**
+ * O assunto do aviso, pelo evento do robô (rota events). Na falha e na volta
+ * do robô (a equipe não respondeu a pessoa a tempo), o assunto diz o que
+ * aconteceu e o que a pessoa escreveu; nas outras passagens, o assunto que o
+ * robô deu à conversa.
+ */
+export function assuntoDoAviso(evento: {
+  category?: string | null;
+  topic?: string | null;
+  reason?: string | null;
+  excerpt?: string | null;
+}): string {
+  const trecho = String(evento.excerpt ?? '').trim();
+  const escreveu = `A pessoa escreveu: ${trecho || 'não informado'}`;
+  if (evento.category === 'falha') {
+    return `o robô não conseguiu responder. ${escreveu}`;
+  }
+  if (evento.category === 'volta') {
+    const motivo = String(evento.reason ?? '').trim();
+    return `${motivo || 'o robô voltou à conversa'}. ${escreveu}`;
+  }
+  return String(evento.topic ?? '').trim() || trecho;
+}
+
 /** Quem escreveu, como a equipe reconhece: o nome e o telefone. */
 export function clienteDoAviso(
   remetente:

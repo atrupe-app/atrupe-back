@@ -157,7 +157,17 @@ da raiz do `atrupe-back`.
   - **Para valer no ar:** mande os arquivos e rode o `implantar.sh`. A etiqueta nova é criada na conta na
     próxima vez que a conta for conferida (o provisionamento cria as que faltam); enquanto ela não existir na
     conta, o painel não a mostra.
-  - **Testes:** `atendimento/testes/robo-volta.test.mjs` (9) e o `robo-espera.test.mjs`.
+  - **Testes:** `atendimento/testes/robo-volta.test.mjs` e o `robo-espera.test.mjs`.
+- **15/12/2026, `bot/src/bot.mjs` e `shared/report.mjs`: a volta do robô avisa a equipe no WhatsApp.**
+  - **O que mudou:** quando o robô volta à conversa, ele manda à rota `events` uma passagem da categoria nova
+    `volta` ("a equipe não respondeu e o robô voltou", em `GAP_CATEGORIES`), com o motivo e o que a pessoa
+    escreveu. A API manda o aviso aos números de Super Admin › Atendimento › WhatsApp, como numa passagem, e o
+    lembrete de 30 minutos vale a partir dela. O aviso da volta sai mesmo que a conversa tenha sido avisada há
+    menos de 30 minutos, porque o robô só volta depois de uma resposta da equipe.
+  - **Precisa** do relatório ligado na tela do robô ("Registrar o que o robô passou para a equipe"), como o
+    aviso da passagem.
+  - **Testes:** dois em `robo-volta.test.mjs`; na API, `atendimento.service.spec.ts` e
+    `atendimento-avisos.spec.ts`.
 
 ## Backup
 
