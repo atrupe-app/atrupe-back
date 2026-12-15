@@ -60,7 +60,9 @@ function harness({ aiAnswers, hours = null, resumeAfterMs = RESUME_MS, maxBotTur
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
   const bot = createBot({
-    env: { projectUrl: "http://projeto/atendimento/robo", secret: "s", chatwootUrl: "http://cw", debounceMs: 5, configTtlMs: 60000, configStaleMs: 60000, keys: {}, resumeAfterMs },
+    // Aqui as mensagens chegam na velocidade de uma máquina: o freio contra outra automação (robo-automatica.test.mjs)
+    // fica de fora, para os testes medirem só a volta e a espera.
+    env: { projectUrl: "http://projeto/atendimento/robo", secret: "s", chatwootUrl: "http://cw", debounceMs: 5, configTtlMs: 60000, configStaleMs: 60000, keys: {}, resumeAfterMs, fastRunLimit: 1000 },
     fetchImpl,
     chatwootFactory,
     mediaFactory: () => ({ available: async () => false, transcriber: () => null, collect: async () => ({ images: [], texts: [], notes: [], skipped: [], documents: 0 }) }),
