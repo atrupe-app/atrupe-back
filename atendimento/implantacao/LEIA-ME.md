@@ -168,6 +168,22 @@ da raiz do `atrupe-back`.
     aviso da passagem.
   - **Testes:** dois em `robo-volta.test.mjs`; na API, `atendimento.service.spec.ts` e
     `atendimento-avisos.spec.ts`.
+- **15/12/2026, `bot/src/bot.mjs`: resposta automática do outro lado e conversa com outra automação.** Sem o
+  teto de respostas na espera, a mensagem de ausência do WhatsApp Business da pessoa faria o robô conversar sem
+  fim (na conversa 28, em 14/12, chegou "Agradecemos sua mensagem. Não estamos disponíveis no momento...").
+  - **Resposta automática:** a mensagem que chega até 30 segundos depois de uma fala nossa (do robô ou da
+    equipe) com frase de ausência ("mensagem automática", "não estamos disponíveis", "agradecemos sua
+    mensagem", "retornaremos em breve", "fora do horário"...) ou com o mesmo texto que a pessoa já mandou não
+    recebe resposta, não conta o prazo da volta e não entra na memória do robô. No registro do robô:
+    `skipped` com `auto_reply`.
+  - **Freio:** 6 respostas seguidas da pessoa, cada uma até 8 segundos depois da nossa fala, param o robô
+    naquela conversa. Nada vai à pessoa; a equipe recebe a nota "O robô parou de responder nesta conversa...",
+    a conversa entra na fila `aguardando-equipe` e vai à rota `events` como `limite` (aviso no WhatsApp). A
+    resposta de alguém da equipe solta o robô. Não é teto de respostas: quem escreve no ritmo de uma pessoa
+    não chega lá.
+  - **Os números** ficam em `AUTO_REPLY_WINDOW_MS`, `FAST_REPLY_MS` e `FAST_RUN_LIMIT`, no começo do `bot.mjs`.
+  - **Testes:** `atendimento/testes/robo-automatica.test.mjs`. O `robo-volta.test.mjs` desliga o freio, porque
+    ali as mensagens chegam na velocidade de uma máquina.
 
 ## Backup
 
