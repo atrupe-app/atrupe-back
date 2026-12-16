@@ -39,6 +39,26 @@ describe('priceSimpleItem: a conta do formulário do item no servidor', () => {
     expect(price.rules).toEqual(['quantidade mínima de 0,5 m²']);
   });
 
+  it('abaixo da tiragem mínima, vale o preço da faixa do mínimo', () => {
+    // Pediu 200 com tiragem mínima de 500: paga os 500 da faixa de 500
+    const price = priceSimpleItem({
+      unitKind: 'UNITY',
+      catalogUnitCost: 100,
+      measure: {},
+      quantity: 200,
+      minQuantity: 500,
+      tiers: [
+        { from: 500, unitPrice: 80 },
+        { from: 1000, unitPrice: 70 },
+      ],
+    });
+
+    expect(price.unitPrice).toBe(80);
+    expect(price.chargedQuantity).toBe(500);
+    expect(price.total).toBe(40_000);
+    expect(price.rules).toEqual(['faixa 500+', 'quantidade mínima de 500 un']);
+  });
+
   it('faixa de quantidade: o preço da maior faixa alcançada', () => {
     const price = priceSimpleItem({
       unitKind: 'UNITY',
