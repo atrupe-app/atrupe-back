@@ -1491,6 +1491,67 @@ describe('QuotationWorkflowService', () => {
       expect(prisma.quotationHistory.create).toHaveBeenCalledTimes(1);
     });
 
+    it('o acabamento acrescentado ao item leva o setor dele para o fluxo', async () => {
+      // O acabamento do LITE é um produto dentro do item (Maicol,
+      // 15/12/2026): o setor dele entra depois do fluxo, como ícone fixo
+      prisma.quotation.findUnique.mockImplementation(async (args) =>
+        args.select
+          ? {
+              companyId: mockCompanyId,
+              status: QuotationStatus.APPROVED,
+              order: { status: orderStatus },
+            }
+          : {
+              ...mockQuotation,
+              quotationProduct: [
+                {
+                  id: 'qp-1',
+                  productId: 'product-1',
+                  lines: [
+                    { product: { sectorId: 'sector-2' }, process: null },
+                    // Setor que não é de produção: fica fora
+                    { product: { sectorId: 'sector-x' }, process: null },
+                    // Terceirizado avulso: sem setor
+                    { product: null, process: null },
+                  ],
+                },
+              ],
+              deliveryInfo: {
+                deliveryType: 'PICKUP',
+                deliverySchedule: state.deliverySchedule
+                  ? { id: 'schedule-1' }
+                  : null,
+              },
+            },
+      );
+
+      await service.reprocessApproval(mockQuotationId, mockUserId);
+
+      expect(prisma.productionStage.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({ stageId: 'sector-1', order: 1 }),
+          expect.objectContaining({ stageId: 'sector-2', order: 2 }),
+          expect.objectContaining({ stageId: 'sector-pickup', order: 3 }),
+        ],
+      });
+      expect(prisma.productionItemStage.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            quotationProductId: 'qp-1',
+            stageId: 'sector-1',
+            order: 1,
+            fixed: false,
+          }),
+          expect.objectContaining({
+            quotationProductId: 'qp-1',
+            stageId: 'sector-2',
+            order: 2,
+            fixed: true,
+          }),
+        ],
+      });
+    });
+
     it('venda que não está aprovada: 409', async () => {
       prisma.quotation.findUnique.mockResolvedValue({
         companyId: mockCompanyId,

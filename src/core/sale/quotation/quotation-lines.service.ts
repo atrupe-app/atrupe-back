@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { Prisma, QuotationLineKind } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
-import { COMMERCIAL_FACTOR } from '../../assembly/assembly-graph';
 import { UnitKind } from '../../assembly/engine/types';
 import { ProcessService } from '../../assembly/process.service';
 import { ProductSaleService } from '../../assembly/product-sale.service';
@@ -21,6 +20,12 @@ import {
   AddOutsourcedItemDto,
   PreviewOutsourcedItemDto,
 } from './dto/outsourced-item.dto';
+import {
+  PartProduct,
+  isMeasured,
+  partMeasureOf,
+  pricePart,
+} from './part-price';
 import { itemValue, recalculateQuotationTotal } from './quotation-totals';
 import { LINE_VIEW_SELECT } from './quotation.includes';
 
@@ -32,7 +37,14 @@ export const APPROVED_WITH_STOCK =
 const MEASURE_REQUIRED = 'Informe a medida da linha';
 
 // Dinheiro das respostas das linhas: sem `values:values:view`, não sai
-const LINE_MONEY = ['price', 'suggestedPrice', 'markup', 'linesTotal', 'total'];
+const LINE_MONEY = [
+  'price',
+  'unitPrice',
+  'suggestedPrice',
+  'markup',
+  'linesTotal',
+  'total',
+];
 
 type Measure = { quantity: number; width: number; height: number };
 type FieldValue = { fieldId: string; value: number };
@@ -58,6 +70,20 @@ type LineQuote = {
   instructions: Instruction[];
   suggestedPrice: number | null;
   markup: number | null;
+  /** A variação do produto acrescentado (o acabamento do LITE) */
+  variationId?: string | null;
+  /** Como o preço do produto acrescentado se formou, para a tela explicar */
+  detail?: PartDetail | null;
+};
+
+type PartDetail = {
+  unitKind: UnitKind;
+  /** Centavos por unidade comercial */
+  unitPrice: number;
+  /** A faixa de quantidade que valeu ("a partir de") */
+  tierFrom: number | null;
+  /** A quantidade mínima cobrada, quando a vendida ficou abaixo */
+  minimum: number | null;
 };
 
 type ItemContext = {
@@ -78,6 +104,15 @@ const measureTags = (measure: Measure) => [
   `${num(measure.quantity)} un`,
   `${num(measure.width / 1000)} × ${num(measure.height / 1000)} m`,
 ];
+
+// A medida da parte como a tela mostra: só quantidade no vendido por
+// unidade, quantidade e metros no vendido por metro
+const partTags = (unitKind: UnitKind, measure: Measure) =>
+  unitKind === 'AREA'
+    ? measureTags(measure)
+    : unitKind === 'LENGTH'
+      ? [`${num(measure.quantity)} un`, `${num(measure.width / 1000)} m`]
+      : [`${num(measure.quantity)} un`];
 
 // A proporção da parte ao mudar a medida do item (contrato, módulo 2)
 const partMeasure = (measure: Measure) =>
@@ -167,6 +202,7 @@ export class QuotationLinesService {
         instructions: quote.instructions,
         suggestedPrice: quote.suggestedPrice,
         markup: quote.markup,
+        ...(quote.detail ? { detail: quote.detail } : {}),
       },
       values,
     );
@@ -189,6 +225,7 @@ export class QuotationLinesService {
         tags: quote.tags,
         processId: quote.processId,
         productId: quote.productId,
+        variationId: quote.variationId ?? null,
         supplierId: quote.supplierId,
         supplierName: quote.supplierName,
         followsBase: quote.followsBase,
@@ -455,14 +492,19 @@ export class QuotationLinesService {
       where: { id: itemId },
       select: {
         quantity: true,
-        items: { select: { width: true, height: true }, take: 1 },
-        quotation: { select: { companyId: true } },
+        items: {
+          select: { width: true, height: true, quantity: true },
+          orderBy: { createdAt: 'asc' },
+        },
+        quotation: { select: { companyId: true, subCompanyId: true } },
         lines: {
           where: { followsBase: true },
           select: {
             id: true,
             kind: true,
             processId: true,
+            productId: true,
+            variationId: true,
             measure: true,
             fields: true,
             price: true,
@@ -506,15 +548,41 @@ export class QuotationLinesService {
         continue;
       }
       if (line.kind === 'PART' && line.measure) {
+        // O preço volta à tabela do produto na medida nova (variação, faixa
+        // de quantidade e mínimo); o custo segue a proporção. Produto que
+        // saiu do catálogo ou ficou sem preço: a linha segue a proporção
+        const product = line.productId
+          ? await this.partProduct(
+              [row.quotation.companyId, row.quotation.subCompanyId].filter(
+                (id): id is string => !!id,
+              ),
+              line.productId,
+            )
+          : null;
+        const next = product
+          ? partMeasureOf(product.unitKind, measure)
+          : measure;
         const before = partMeasure(line.measure as Measure);
         if (!(before > 0)) continue;
-        const after = partMeasure(measure);
+        const after = partMeasure(next);
+        let price = Math.round((line.price / before) * after);
+        if (product) {
+          try {
+            price = pricePart(product, line.variationId, next).price;
+          } catch (error) {
+            this.logger.warn(
+              `Linha ${line.id} refeita pela proporção: ${error.message}`,
+            );
+          }
+        }
         await this.prisma.quotationItemLine.update({
           where: { id: line.id },
           data: {
-            measure: asJson(measure),
-            tags: measureTags(measure),
-            price: Math.round((line.price / before) * after),
+            measure: asJson(next),
+            tags: product
+              ? partTags(product.unitKind, next)
+              : measureTags(next),
+            price,
             cost: Math.round((line.cost / before) * after),
             resolvedAt: new Date(),
           },
@@ -534,7 +602,10 @@ export class QuotationLinesService {
       select: {
         id: true,
         quantity: true,
-        items: { select: { width: true, height: true }, take: 1 },
+        items: {
+          select: { width: true, height: true, quantity: true },
+          orderBy: { createdAt: 'asc' },
+        },
         quotation: {
           select: { status: true, companyId: true, subCompanyId: true },
         },
@@ -557,14 +628,28 @@ export class QuotationLinesService {
     } satisfies ItemContext;
   }
 
-  // A medida do item em mm; o vendido por unidade conta como 1 × 1 m
+  // A medida do item em mm; o vendido por unidade conta como 1 × 1 m. A
+  // quantidade é a vendida, como na composição do item (compositionMeasure):
+  // no produto de uma linha ela fica na linha (500 cartões), e não no item,
+  // que vale 1. Antes a linha que acompanha o item saía sempre para 1
+  // (corrigido em 15/12/2026, com o acabamento do LITE)
   private itemMeasure(row: {
     quantity: number;
-    items: { width: number | null; height: number | null }[];
+    items: {
+      width: number | null;
+      height: number | null;
+      quantity?: number | null;
+    }[];
   }): Measure {
     const first = row.items[0];
+    const pieces = first?.quantity || 0;
+    const itemQuantity = row.quantity || 1;
     return {
-      quantity: row.quantity || 1,
+      quantity: !pieces
+        ? itemQuantity
+        : row.items.length > 1
+          ? pieces * itemQuantity
+          : pieces,
       width: first?.width || 1000,
       height: first?.height || 1000,
     };
@@ -639,60 +724,99 @@ export class QuotationLinesService {
     };
   }
 
-  private async partQuote(
-    item: ItemContext,
-    dto: ItemLineDto,
-  ): Promise<LineQuote> {
-    if (!dto.productId) bad('Escolha o produto');
+  /** O produto do catálogo com a tabela de preço dele, para a linha. */
+  private async partProduct(companies: string[], productId: string) {
     const product = await this.prisma.product.findFirst({
-      where: { id: dto.productId, companyId: { in: item.companies } },
+      where: { id: productId, companyId: { in: companies } },
       select: {
         id: true,
         name: true,
         companyId: true,
         isActive: true,
+        minQuantity: true,
         sector: { select: { name: true } },
-        items: { select: { unitKind: true, unitCost: true }, take: 1 },
+        items: {
+          select: { unitKind: true, unitCost: true },
+          orderBy: { position: 'asc' },
+        },
+        variations: {
+          select: {
+            id: true,
+            name: true,
+            unitPrice: true,
+            priceTiers: { select: { from: true, unitPrice: true } },
+          },
+        },
+        priceTiers: {
+          where: { variationId: null },
+          select: { from: true, unitPrice: true },
+        },
         assemblies: {
           where: { variationKey: '' },
           select: { status: true, _count: { select: { blocks: true } } },
         },
       },
     });
+    if (!product) return null;
+    const assembly = product.assemblies[0];
+    return {
+      id: product.id,
+      companyId: product.companyId,
+      isActive: product.isActive,
+      sector: product.sector.name,
+      // O produto é sempre vendável (IP-14 revisto em 29/10/2026): a
+      // composição em montagem não entra no custo; só a aprovada
+      composed: !!assembly?._count.blocks && assembly.status === 'RELEASED',
+      name: product.name,
+      unitKind: (product.items[0]?.unitKind ?? 'UNITY') as UnitKind,
+      rawUnitCost: product.items[0]?.unitCost ?? null,
+      single: product.items.length === 1,
+      minQuantity: product.minQuantity,
+      variations: product.variations.map((variation) => ({
+        id: variation.id,
+        name: variation.name,
+        unitPrice: variation.unitPrice,
+        tiers: variation.priceTiers,
+      })),
+      tiers: product.priceTiers,
+    } satisfies PartProduct & Record<string, unknown>;
+  }
+
+  private async partQuote(
+    item: ItemContext,
+    dto: ItemLineDto,
+  ): Promise<LineQuote> {
+    if (!dto.productId) bad('Escolha o produto');
+    const product = await this.partProduct(item.companies, dto.productId!);
     if (!product) throw new NotFoundException('Produto não encontrado');
     if (!product.isActive) bad('Produto inativo não entra no orçamento');
-    // O produto é sempre vendável (IP-14 revisto em 29/10/2026): a
-    // composição em montagem não entra no custo; só a aprovada
-    const assembly = product.assemblies[0];
-    const composed =
-      !!assembly?._count.blocks && assembly.status === 'RELEASED';
-    const unitKind = (product.items[0]?.unitKind ?? 'UNITY') as UnitKind;
-    const raw = product.items[0]?.unitCost ?? 0;
-    if (!(raw > 0)) bad('Este produto está sem preço de venda');
-    const unitPrice = Math.round(raw * COMMERCIAL_FACTOR[unitKind]);
+    const { unitKind } = product;
 
-    // Por área ou por metro, a parte tem medida; por unidade, só quantidade
-    const measured = unitKind === 'AREA' || unitKind === 'LENGTH';
-    const followsBase = measured ? (dto.followsBase ?? true) : null;
-    const measure: Measure = measured
-      ? followsBase
-        ? item.measure
-        : this.ownMeasure(dto.measure, unitKind === 'AREA')
-      : { quantity: dto.measure?.quantity ?? 1, width: 0, height: 0 };
-    const factor =
-      unitKind === 'AREA'
-        ? (measure.width / 1000) * (measure.height / 1000)
-        : unitKind === 'LENGTH'
-          ? measure.width / 1000
-          : 1;
-    const price = Math.round(unitPrice * factor * measure.quantity);
+    // Por área ou por metro, a parte tem medida; por unidade, só quantidade.
+    // Acompanhando o item, a medida (ou a quantidade) é a dele: o acabamento
+    // de 500 cartões é de 500 (Maicol, 15/12/2026). O vendido por unidade só
+    // acompanha quando a tela pede, para a linha antiga seguir como estava
+    const measured = isMeasured(unitKind);
+    const followsBase = measured
+      ? (dto.followsBase ?? true)
+      : dto.followsBase === true
+        ? true
+        : null;
+    const measure: Measure = followsBase
+      ? partMeasureOf(unitKind, item.measure)
+      : measured
+        ? this.ownMeasure(dto.measure, unitKind === 'AREA')
+        : { quantity: dto.measure?.quantity ?? 1, width: 0, height: 0 };
+
+    // A tabela de preço completa do produto: variação, faixa e mínimo
+    const priced = pricePart(product, dto.variationId, measure);
 
     // O custo pela composição do produto, quando ele tem (corrige o custo
     // zero do exemplo); sem composição, o custo fica zero
     let cost = 0;
     let resolved: unknown = null;
     let instructions: Instruction[] = [];
-    if (composed) {
+    if (product.composed) {
       try {
         const { snapshot } = await this.productSale.itemComposition(
           product.companyId ?? item.companies[0],
@@ -724,27 +848,30 @@ export class QuotationLinesService {
 
     return {
       kind: 'PART',
-      name: product.name,
-      sector: product.sector.name,
-      tags: measured
-        ? unitKind === 'LENGTH'
-          ? [`${num(measure.quantity)} un`, `${num(measure.width / 1000)} m`]
-          : measureTags(measure)
-        : [`${num(measure.quantity)} un`],
+      name: priced.name,
+      sector: product.sector,
+      tags: partTags(unitKind, measure),
       processId: null,
       productId: product.id,
+      variationId: priced.variationId,
       supplierId: null,
       supplierName: null,
       followsBase,
-      followsBaseDefault: measured ? true : null,
+      followsBaseDefault: true,
       measure,
       fields: null,
-      price,
+      price: priced.price,
       cost,
       resolved,
       instructions,
       suggestedPrice: null,
       markup: null,
+      detail: {
+        unitKind,
+        unitPrice: priced.unitPrice,
+        tierFrom: priced.tierFrom,
+        minimum: priced.minimum,
+      },
     };
   }
 

@@ -1781,6 +1781,8 @@ model QuotationItemLine {
   tags               String[]          @default([])
   processId          String?
   productId          String?
+  /// A variação do produto acrescentado: o preço é refeito pela tabela dela
+  variationId        String?
   supplierId         String?
   supplierName       String?
   /// Acompanha a medida do item: refeita quando ela muda (05/10/2026)
@@ -1800,6 +1802,7 @@ model QuotationItemLine {
   quotationProduct   QuotationProduct  @relation(fields: [quotationProductId], references: [id], onDelete: Cascade)
   process            Process?          @relation(fields: [processId], references: [id], onDelete: SetNull)
   product            Product?          @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variation          ProductVariation? @relation(fields: [variationId], references: [id], onDelete: SetNull)
   supplier           Supplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   @@index([quotationProductId])
@@ -2257,6 +2260,7 @@ model ProductVariation {
   priceTiers     ProductPriceTier[]
   assemblies     ProductAssembly[]
   quotationItems QuotationProduct[]
+  quotationLines QuotationItemLine[]
 
   @@index([productId])
   @@map("product_variations")

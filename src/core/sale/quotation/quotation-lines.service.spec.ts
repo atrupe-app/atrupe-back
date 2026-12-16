@@ -136,7 +136,10 @@ describe('QuotationLinesService', () => {
       companyId: 'c-1',
       isActive: true,
       sector: { name: 'Corte' },
+      minQuantity: null,
       items: [{ unitKind: 'AREA', unitCost: 0.0045 }],
+      variations: [],
+      priceTiers: [],
       assemblies: [],
     });
     const preview = await service.preview(
@@ -151,6 +154,173 @@ describe('QuotationLinesService', () => {
       true,
     );
     expect(preview.price).toBe(9000);
+  });
+
+  // O acabamento do LITE: um produto dentro do item (Maicol, 15/12/2026)
+  const finishing = (over: Record<string, unknown> = {}) => ({
+    id: 'pr-2',
+    name: 'Laminação',
+    companyId: 'c-1',
+    isActive: true,
+    sector: { name: 'Acabamento' },
+    minQuantity: null,
+    items: [{ unitKind: 'UNITY', unitCost: 50 }],
+    variations: [],
+    priceTiers: [],
+    assemblies: [],
+    ...over,
+  });
+
+  it('a quantidade que a linha acompanha é a vendida: a da linha do item', async () => {
+    // 500 cartões: a quantidade fica na linha do item, e o item vale 1
+    prisma.quotationProduct.findFirst.mockResolvedValue({
+      ...itemRow(),
+      quantity: 1,
+      items: [{ width: 90, height: 50, quantity: 500 }],
+    });
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({ priceTiers: [{ from: 500, unitPrice: 30 }] }),
+    );
+    const preview = await service.preview(
+      quotationId,
+      itemId,
+      { kind: 'PART', productId: 'pr-2', followsBase: true } as any,
+      true,
+    );
+    expect(preview).toMatchObject({
+      price: 15000,
+      tags: ['500 un'],
+      detail: { tierFrom: 500 },
+    });
+    // No produto de várias linhas, a da primeira × a do item
+    prisma.quotationProduct.findFirst.mockResolvedValue({
+      ...itemRow(),
+      quantity: 3,
+      items: [
+        { width: 90, height: 50, quantity: 2 },
+        { width: null, height: null, quantity: 1 },
+      ],
+    });
+    const multi = await service.preview(
+      quotationId,
+      itemId,
+      { kind: 'PART', productId: 'pr-2', followsBase: true } as any,
+      true,
+    );
+    expect(multi.tags).toEqual(['6 un']);
+  });
+
+  it('o acabamento por unidade acompanha a quantidade do item', async () => {
+    prisma.product.findFirst.mockResolvedValue(finishing());
+    await service.add(
+      quotationId,
+      itemId,
+      { kind: 'PART', productId: 'pr-2', followsBase: true } as any,
+      true,
+    );
+    expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          name: 'Laminação',
+          sector: 'Acabamento',
+          followsBase: true,
+          measure: { quantity: 2, width: 0, height: 0 },
+          tags: ['2 un'],
+          price: 100,
+          variationId: null,
+        }),
+      }),
+    );
+  });
+
+  it('o acabamento com variação grava a variação e explica o preço', async () => {
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({
+        minQuantity: 10,
+        variations: [
+          { id: 'v-1', name: 'Fosca', unitPrice: 80, priceTiers: [] },
+        ],
+      }),
+    );
+    const dto = {
+      kind: 'PART',
+      productId: 'pr-2',
+      variationId: 'v-1',
+      followsBase: true,
+    } as any;
+    const preview = await service.preview(quotationId, itemId, dto, true);
+    expect(preview).toMatchObject({
+      price: 800,
+      detail: { unitKind: 'UNITY', unitPrice: 80, tierFrom: null, minimum: 10 },
+    });
+    // Sem a permissão de valores, o preço por unidade também não sai
+    const hidden = await service.preview(quotationId, itemId, dto, false);
+    expect(hidden).not.toHaveProperty('price');
+    expect(hidden.detail).toEqual({
+      unitKind: 'UNITY',
+      tierFrom: null,
+      minimum: 10,
+    });
+    await expect(
+      service.preview(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-2' } as any,
+        true,
+      ),
+    ).rejects.toThrow(
+      new BadRequestException('Escolha a variação de Laminação'),
+    );
+  });
+
+  it('o acabamento de preço zero entra no item', async () => {
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({ items: [{ unitKind: 'UNITY', unitCost: 0 }] }),
+    );
+    const preview = await service.preview(
+      quotationId,
+      itemId,
+      { kind: 'PART', productId: 'pr-2', followsBase: true } as any,
+      true,
+    );
+    expect(preview.price).toBe(0);
+  });
+
+  it('a quantidade nova do item refaz o acabamento pela faixa', async () => {
+    prisma.quotationProduct.findUnique = jest.fn().mockResolvedValue({
+      quantity: 500,
+      items: [{ width: 90, height: 50 }],
+      quotation: { companyId: 'c-1', subCompanyId: null },
+      lines: [
+        {
+          id: 'l-9',
+          kind: 'PART',
+          processId: null,
+          productId: 'pr-2',
+          variationId: null,
+          measure: { quantity: 100, width: 0, height: 0 },
+          fields: null,
+          price: 5000,
+          cost: 1000,
+        },
+      ],
+    });
+    prisma.quotationItemLine.update = jest.fn();
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({ priceTiers: [{ from: 500, unitPrice: 30 }] }),
+    );
+    expect(await service.recalculate(itemId)).toBe(1);
+    expect(prisma.quotationItemLine.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'l-9' },
+        data: expect.objectContaining({
+          measure: { quantity: 500, width: 0, height: 0 },
+          tags: ['500 un'],
+          price: 15000, // 500 × R$ 0,30 da faixa, e não a proporção (25000)
+          cost: 5000,
+        }),
+      }),
+    );
   });
 
   it('o terceirizado de quem não vê valores grava o preço sugerido', async () => {

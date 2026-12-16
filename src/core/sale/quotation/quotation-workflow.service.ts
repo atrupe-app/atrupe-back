@@ -1600,8 +1600,21 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     const quotation = await this.prisma.quotation.findUnique({
       where: { id: quotationId },
       include: {
-        // As unidades de venda do item: a etapa zerada tira o ícone fixo
-        quotationProduct: { include: { items: true } },
+        // As unidades de venda do item: a etapa zerada tira o ícone fixo.
+        // E o que foi acrescentado dentro do item (o acabamento): o setor
+        // do produto ou do processo entra no fluxo do item
+        quotationProduct: {
+          include: {
+            items: true,
+            lines: {
+              orderBy: { createdAt: 'asc' },
+              select: {
+                product: { select: { sectorId: true } },
+                process: { select: { sectorId: true } },
+              },
+            },
+          },
+        },
         deliveryInfo: {
           include: {
             deliverySchedule: true,
@@ -1753,6 +1766,22 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         composedSectorIds.indexOf(a.id) - composedSectorIds.indexOf(b.id),
     );
 
+    // O que foi acrescentado dentro do item (Maicol, 15/12/2026): o
+    // acabamento escolhido no orçamento passa pelo setor dele, depois do
+    // fluxo do item. É cobrado no item, então o ícone é fixo
+    const lineSectors = new Map(
+      quotation.quotationProduct.map((item) => [
+        item.id,
+        [
+          ...new Set(
+            (item.lines ?? [])
+              .map((line) => line.product?.sectorId ?? line.process?.sectorId)
+              .filter((id): id is string => !!id && activeSectors.has(id)),
+          ),
+        ],
+      ]),
+    );
+
     const allStages: ProductionStageJson[] = [
       ...[...flowOf.values()].flatMap((flow) =>
         flow.map((stage) => ({ id: stage.stageId, isActive: true })),
@@ -1765,6 +1794,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         id: sector.id,
         isActive: true,
       })),
+      ...[...lineSectors.values()].flatMap((sectors) =>
+        sectors.map((id) => ({ id, isActive: true })),
+      ),
     ];
 
     const uniqueStages = Array.from(
@@ -1794,10 +1826,12 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
           : item.materialId && materialSector.get(item.materialId)
             ? [materialSector.get(item.materialId) as string]
             : [];
-      const fixed = new Set(
-        (flow ?? []).filter((stage) => stage.fixed).map((s) => s.stageId),
-      );
-      return [...new Set(sectors)]
+      const added = lineSectors.get(item.id) ?? [];
+      const fixed = new Set([
+        ...(flow ?? []).filter((stage) => stage.fixed).map((s) => s.stageId),
+        ...added,
+      ]);
+      return [...new Set([...sectors, ...added])]
         .filter((sectorId) => orderSectors.has(sectorId))
         .map((stageId, index) => ({
           scheduleId,
