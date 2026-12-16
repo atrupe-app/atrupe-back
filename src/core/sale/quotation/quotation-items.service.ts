@@ -12,6 +12,10 @@ import { ComposedItemService } from './composed-item.service';
 import { PrismaService } from 'nestjs-prisma';
 import { Prisma } from '@prisma/client';
 import { ProductSaleService } from '../../assembly/product-sale.service';
+import {
+  isPrintStructure,
+  variationForSale,
+} from '../../product-variation/product-variation.service';
 import { SaleChoicesDto } from '../../assembly/dto/sale.dto';
 import { AddItemDto } from './dto/create-quotation.dto';
 import { UpdateItemDto } from './dto/update-quotation.dto';
@@ -79,6 +83,9 @@ export function compositionMeasure(
   };
 }
 
+export const VARIATION_WITHOUT_PRICE =
+  'Esta variação está sem preço e não fica à venda';
+
 // O item sem produto (material, montado na hora; Fase 4.4 e 4.5)
 /** O que não muda no item da O.S. aprovada (GP-51, 23/11/2026). */
 const APPROVED_LOCKED_FIELDS = [
@@ -133,12 +140,42 @@ export class QuotationItemsService {
       if (!variations.some((item) => item.id === variationId)) {
         throw new NotFoundException('Variação não encontrada');
       }
+      // Na gráfica, a variação sem preço não fica à venda (Maicol,
+      // 15/12/2026). Só na inclusão: o item já lançado segue como está
+      if (required) await this.assertVariationForSale(productId, variationId);
       return variationId;
     }
     if (required && variations.length) {
       throw new BadRequestException('Escolha a variação do produto');
     }
     return null;
+  }
+
+  private async assertVariationForSale(productId: string, variationId: string) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      select: {
+        structure: true,
+        items: {
+          select: { unitCost: true },
+          orderBy: { position: 'asc' },
+          take: 1,
+        },
+        variations: {
+          where: { id: variationId },
+          select: { unitPrice: true, _count: { select: { priceTiers: true } } },
+        },
+      },
+    });
+    const variation = product?.variations[0];
+    if (!product || !variation) return;
+    const forSale = variationForSale({
+      print: isPrintStructure(product.structure),
+      productUnitPrice: product.items[0]?.unitCost ?? null,
+      unitPrice: variation.unitPrice,
+      tiers: variation._count.priceTiers,
+    });
+    if (!forSale) throw new BadRequestException(VARIATION_WITHOUT_PRICE);
   }
 
   /**

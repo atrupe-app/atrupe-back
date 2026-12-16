@@ -34,6 +34,7 @@ import {
   UpdateProductVariationDto,
 } from './dto/product-variation.dto';
 import { PriceTierQueryDto, SavePriceTiersDto } from './dto/price-tier.dto';
+import { SavePriceTableDto } from './dto/price-table.dto';
 import { ProductVariationService } from './product-variation.service';
 
 const PRODUCTS = 'product_settings:products';
@@ -172,5 +173,44 @@ export class ProductVariationController {
       throw permissionDenied([VALUES_PERMISSION]);
     }
     return this.service.saveTiers(req.user.companyId, id, dto);
+  }
+
+  // A tabela de preço por quantidade inteira (Maicol, 15/12/2026): o botão
+  // "Tabelar por quantidade" do cadastro lê e grava tudo de uma vez
+  @Get(':id/price-table')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('product_composition')
+  @HasAnyPermission(
+    { action: 'view', resource: PRODUCTS },
+    { action: 'view', resource: 'cost:pricing' },
+  )
+  @MoneyFields('unitPrice')
+  @ApiOperation({
+    summary: 'Lê a tabela de preço por quantidade inteira do produto',
+  })
+  priceTable(@Req() req, @Param('id', ProductId) id: string) {
+    return this.service.priceTable(req.user.companyId, id);
+  }
+
+  @Put(':id/price-table')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('product_composition')
+  @HasAnyPermission(
+    { action: 'edit', resource: PRODUCTS },
+    { action: 'edit', resource: 'cost:pricing' },
+  )
+  @ApiOperation({
+    summary: 'Grava a tabela de preço por quantidade inteira do produto',
+  })
+  async savePriceTable(
+    @Req() req,
+    @Param('id', ProductId) id: string,
+    @Body() dto: SavePriceTableDto,
+  ) {
+    // A tabela é preço: quem não vê valores não a grava
+    if (!(await canViewValues(req, this.abacService))) {
+      throw permissionDenied([VALUES_PERMISSION]);
+    }
+    return this.service.savePriceTable(req.user.companyId, id, dto);
   }
 }

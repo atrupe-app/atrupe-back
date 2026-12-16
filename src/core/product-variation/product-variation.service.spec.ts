@@ -1,5 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { ProductVariationService } from './product-variation.service';
+import {
+  ProductVariationService,
+  variationForSale,
+} from './product-variation.service';
 
 const P = '7d7f2f8e-4c1b-4d7e-9a43-0f5b1a9c2e10';
 const V1 = '0a3c4f4e-1a2b-4c5d-8e9f-001122334455';
@@ -25,6 +28,11 @@ describe('ProductVariationService', () => {
     prisma = {
       product: {
         findFirst: jest.fn().mockResolvedValue({ id: P, _count: { items: 1 } }),
+        // O produto como a lista de variações o lê, para o `forSale`
+        findUnique: jest.fn().mockResolvedValue({
+          structure: 'STANDARD',
+          items: [{ unitCost: 1 }],
+        }),
       },
       productVariation: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -84,6 +92,7 @@ describe('ProductVariationService', () => {
             paper: null,
             hasOwnAssembly: false,
             hasOwnTiers: true,
+            forSale: true,
           },
           {
             id: V2,
@@ -92,6 +101,7 @@ describe('ProductVariationService', () => {
             paper: null,
             hasOwnAssembly: false,
             hasOwnTiers: false,
+            forSale: true,
           },
         ],
       });
@@ -437,6 +447,236 @@ describe('ProductVariationService', () => {
       await expect(
         service.saveTiers('c-1', P, { variationId: V2, tiers: [] }),
       ).rejects.toThrow('Variação não encontrada');
+    });
+  });
+
+  // A tabela inteira, do botão "Tabelar por quantidade" (Maicol, 15/12/2026)
+  describe('tabela de preço por quantidade', () => {
+    const tableProduct = (over: Record<string, unknown> = {}) => ({
+      id: P,
+      name: 'Cartão de visita',
+      minQuantity: 500,
+      structure: 'SHEET',
+      items: [{ unitKind: 'UNITY', unitCost: 0 }],
+      variations: [
+        {
+          id: V1,
+          name: 'Couchê 300 · 4x0',
+          unitPrice: 40,
+          priceTiers: [{ from: 1000, unitPrice: 30 }],
+        },
+        { id: V2, name: 'Couchê 300 · 4x4', unitPrice: null, priceTiers: [] },
+      ],
+      priceTiers: [],
+      ...over,
+    });
+
+    it('lê uma linha por variação, com o preço e as faixas', async () => {
+      prisma.product.findFirst.mockResolvedValue(tableProduct());
+
+      const table = await service.priceTable('c-1', P);
+
+      expect(table).toEqual({
+        unitKind: 'UNITY',
+        single: true,
+        print: true,
+        minQuantity: 500,
+        unitPrice: 0,
+        rows: [
+          {
+            variationId: V1,
+            name: 'Couchê 300 · 4x0',
+            unitPrice: 40,
+            tiers: [{ from: 1000, unitPrice: 30 }],
+          },
+          {
+            variationId: V2,
+            name: 'Couchê 300 · 4x4',
+            unitPrice: null,
+            tiers: [],
+          },
+        ],
+        suggestedQuantities: [],
+      });
+    });
+
+    it('sem variações, a linha é a do produto, com o preço por m²', async () => {
+      prisma.product.findFirst.mockResolvedValue(
+        tableProduct({
+          name: 'Lona',
+          structure: 'STANDARD',
+          items: [{ unitKind: 'AREA', unitCost: 0.006 }],
+          variations: [],
+          priceTiers: [{ from: 10, unitPrice: 5000 }],
+        }),
+      );
+
+      const table = await service.priceTable('c-1', P);
+
+      expect(table).toMatchObject({
+        unitKind: 'AREA',
+        print: false,
+        unitPrice: 6000,
+        rows: [
+          {
+            variationId: null,
+            name: 'Lona',
+            unitPrice: null,
+            tiers: [{ from: 10, unitPrice: 5000 }],
+          },
+        ],
+      });
+    });
+
+    it('o produto ainda sem tabela sugere as quantidades do último tabelado', async () => {
+      prisma.product.findFirst.mockResolvedValue(
+        tableProduct({ variations: [] }),
+      );
+      prisma.productPriceTier.findFirst = jest
+        .fn()
+        .mockResolvedValue({ productId: 'outro' });
+      prisma.productPriceTier.findMany.mockResolvedValue([
+        { from: 100 },
+        { from: 500 },
+        { from: 1000 },
+      ]);
+
+      const table = await service.priceTable('c-1', P);
+
+      expect(table.suggestedQuantities).toEqual([100, 500, 1000]);
+      expect(prisma.productPriceTier.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { product: { companyId: 'c-1' }, productId: { not: P } },
+        }),
+      );
+      expect(prisma.productPriceTier.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { productId: 'outro' } }),
+      );
+    });
+
+    it('grava o preço, as faixas de cada linha e a quantidade mínima', async () => {
+      prisma.productVariation.findMany.mockResolvedValue([
+        { id: V1 },
+        { id: V2 },
+      ]);
+      prisma.product.update = jest.fn();
+      prisma.product.findFirst
+        .mockResolvedValueOnce({ id: P, _count: { items: 1 } })
+        .mockResolvedValue(tableProduct());
+
+      await service.savePriceTable('c-1', P, {
+        minQuantity: 0,
+        rows: [
+          {
+            variationId: V1,
+            unitPrice: 45,
+            tiers: [
+              { from: 1000, unitPrice: 30 },
+              { from: 500, unitPrice: 38 },
+            ],
+          },
+          { variationId: V2, unitPrice: null, tiers: [] },
+        ],
+      });
+
+      expect(prisma.productVariation.update).toHaveBeenCalledWith({
+        where: { id: V1 },
+        data: { unitPrice: 45 },
+      });
+      expect(prisma.productVariation.update).toHaveBeenCalledWith({
+        where: { id: V2 },
+        data: { unitPrice: null },
+      });
+      expect(prisma.productPriceTier.createMany).toHaveBeenCalledTimes(1);
+      expect(prisma.productPriceTier.createMany).toHaveBeenCalledWith({
+        data: [
+          { from: 500, unitPrice: 38, productId: P, variationId: V1 },
+          { from: 1000, unitPrice: 30, productId: P, variationId: V1 },
+        ],
+      });
+      expect(prisma.productPriceTier.deleteMany).toHaveBeenCalledWith({
+        where: { productId: P, variationId: V2 },
+      });
+      // Zero tira a quantidade mínima
+      expect(prisma.product.update).toHaveBeenCalledWith({
+        where: { id: P },
+        data: { minQuantity: null },
+      });
+    });
+
+    it('sem o preço e sem a quantidade mínima no corpo, não mexe neles', async () => {
+      prisma.productVariation.findMany.mockResolvedValue([{ id: V1 }]);
+      prisma.product.update = jest.fn();
+      prisma.product.findFirst
+        .mockResolvedValueOnce({ id: P, _count: { items: 1 } })
+        .mockResolvedValue(tableProduct());
+
+      await service.savePriceTable('c-1', P, {
+        rows: [{ variationId: V1, tiers: [] }],
+      });
+
+      expect(prisma.productVariation.update).not.toHaveBeenCalled();
+      expect(prisma.product.update).not.toHaveBeenCalled();
+    });
+
+    it('recusa variação de outro produto, linha repetida e a linha do produto com variações', async () => {
+      prisma.productVariation.findMany.mockResolvedValue([{ id: V1 }]);
+
+      await expect(
+        service.savePriceTable('c-1', P, {
+          rows: [{ variationId: V2, tiers: [] }],
+        }),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.savePriceTable('c-1', P, {
+          rows: [
+            { variationId: V1, tiers: [] },
+            { variationId: V1, tiers: [] },
+          ],
+        }),
+      ).rejects.toThrow('A mesma variação veio duas vezes');
+      await expect(
+        service.savePriceTable('c-1', P, { rows: [{ tiers: [] }] }),
+      ).rejects.toThrow('Com variações, a tabela é de cada variação');
+      await expect(
+        service.savePriceTable('c-1', P, {
+          rows: [
+            {
+              variationId: V1,
+              tiers: [
+                { from: 100, unitPrice: 1 },
+                { from: 100, unitPrice: 2 },
+              ],
+            },
+          ],
+        }),
+      ).rejects.toThrow('Duas faixas começam na mesma quantidade');
+      expect(prisma.productPriceTier.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('na gráfica, a variação sem preço não fica à venda', () => {
+    const base = {
+      print: true,
+      productUnitPrice: 0,
+      unitPrice: null,
+      tiers: 0,
+    };
+
+    it('sem preço próprio, sem preço no produto e sem faixa: fora', () => {
+      expect(variationForSale(base)).toBe(false);
+      expect(variationForSale({ ...base, unitPrice: 0 })).toBe(false);
+      expect(variationForSale({ ...base, productUnitPrice: null })).toBe(false);
+    });
+
+    it('com preço próprio, com preço no produto ou com faixa: vende', () => {
+      expect(variationForSale({ ...base, unitPrice: 40 })).toBe(true);
+      expect(variationForSale({ ...base, productUnitPrice: 0.5 })).toBe(true);
+      expect(variationForSale({ ...base, tiers: 2 })).toBe(true);
+    });
+
+    it('fora da gráfica, a regra não vale', () => {
+      expect(variationForSale({ ...base, print: false })).toBe(true);
     });
   });
 });

@@ -172,6 +172,31 @@ describe('QuotationItemsService', () => {
       prisma.quotationProduct.findMany.mockResolvedValue([]);
     });
 
+    it('na gráfica, a variação sem preço não entra no orçamento (15/12/2026)', async () => {
+      prisma.product.findFirst.mockResolvedValue({
+        ...mockProduct,
+        items: [mockProduct.productItem[0]],
+      });
+      prisma.productVariation.findMany.mockResolvedValue([{ id: 'v-1' }]);
+      const priced = (unitPrice: number | null, structure = 'SHEET') => ({
+        structure,
+        items: [{ unitCost: 0 }],
+        variations: [{ unitPrice, _count: { priceTiers: 0 } }],
+      });
+      prisma.product.findUnique = jest.fn().mockResolvedValue(priced(null));
+      await expect(add({ variationId: 'v-1' })).rejects.toThrow(
+        'Esta variação está sem preço e não fica à venda',
+      );
+      expect(prisma.quotationProduct.create).not.toHaveBeenCalled();
+
+      // Fora da gráfica, e na gráfica com preço, entra
+      prisma.product.findUnique.mockResolvedValue(priced(null, 'STANDARD'));
+      await add({ variationId: 'v-1' });
+      prisma.product.findUnique.mockResolvedValue(priced(40));
+      await add({ variationId: 'v-1' });
+      expect(prisma.quotationProduct.create).toHaveBeenCalledTimes(2);
+    });
+
     it('produto inativo não entra (PAD-7)', async () => {
       prisma.product.findFirst.mockResolvedValue({
         ...mockProduct,

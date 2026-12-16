@@ -13,8 +13,33 @@ import {
   UpdateProductVariationDto,
 } from './dto/product-variation.dto';
 import { PriceTierDto, SavePriceTiersDto } from './dto/price-tier.dto';
+import { SavePriceTableDto } from './dto/price-table.dto';
+import { COMMERCIAL_FACTOR } from '../assembly/assembly-graph';
+import { UnitKind } from '../assembly/engine/types';
 
 const PRODUCT_NOT_FOUND = 'Produto não encontrado';
+export const PRICE_TABLE_ROW_OF_PRODUCT =
+  'Com variações, a tabela é de cada variação';
+export const PRICE_TABLE_ROW_REPEATED = 'A mesma variação veio duas vezes';
+
+/** O produto de impressão em folha (gráfica rápida e offset). */
+export const isPrintStructure = (structure: string | null | undefined) =>
+  structure === 'SHEET' || structure === 'OFFSET';
+
+/**
+ * Na gráfica, a variação sem preço não fica à venda (Maicol, 15/12/2026):
+ * sem preço próprio, sem preço no produto e sem faixa de quantidade. Com
+ * preço no produto, a variação em branco continua valendo o do produto.
+ */
+export const variationForSale = (input: {
+  print: boolean;
+  productUnitPrice: number | null;
+  unitPrice: number | null;
+  tiers: number;
+}) =>
+  !input.print ||
+  input.tiers > 0 ||
+  (input.unitPrice ?? input.productUnitPrice ?? 0) > 0;
 const VARIATION_NOT_FOUND = 'Variação não encontrada';
 
 const VARIATION_SELECT = {
@@ -265,6 +290,166 @@ export class ProductVariationService {
     return this.tiers(companyId, productId, variationId ?? undefined);
   }
 
+  /**
+   * A tabela de preço por quantidade inteira (Maicol, 15/12/2026): uma linha
+   * por variação, com o preço dela e as faixas; sem variações, a linha é a
+   * do produto. O produto ainda sem tabela recebe, como sugestão, as
+   * quantidades do último produto tabelado da empresa.
+   */
+  async priceTable(companyId: string, productId: string) {
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, companyId },
+      select: {
+        id: true,
+        name: true,
+        minQuantity: true,
+        structure: true,
+        items: {
+          select: { unitKind: true, unitCost: true },
+          orderBy: { position: 'asc' },
+        },
+        variations: {
+          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+          select: {
+            id: true,
+            name: true,
+            unitPrice: true,
+            priceTiers: {
+              orderBy: { from: 'asc' },
+              select: { from: true, unitPrice: true },
+            },
+          },
+        },
+        priceTiers: {
+          where: { variationId: null },
+          orderBy: { from: 'asc' },
+          select: { from: true, unitPrice: true },
+        },
+      },
+    });
+    if (!product) throw new NotFoundException(PRODUCT_NOT_FOUND);
+
+    const unitKind = (product.items[0]?.unitKind ?? 'UNITY') as UnitKind;
+    const raw = product.items[0]?.unitCost ?? null;
+    const rows = product.variations.length
+      ? product.variations.map((variation) => ({
+          variationId: variation.id as string | null,
+          name: variation.name,
+          unitPrice: variation.unitPrice,
+          tiers: toTiers(variation.priceTiers),
+        }))
+      : [
+          {
+            variationId: null as string | null,
+            name: product.name,
+            unitPrice: null as number | null,
+            tiers: toTiers(product.priceTiers),
+          },
+        ];
+    const tabled = rows.some((row) => row.tiers.length > 0);
+
+    return {
+      unitKind,
+      single: product.items.length <= 1,
+      print: isPrintStructure(product.structure),
+      minQuantity: product.minQuantity,
+      // O preço de venda do produto, em centavos por unidade comercial
+      unitPrice:
+        raw === null ? null : Math.round(raw * COMMERCIAL_FACTOR[unitKind]),
+      rows,
+      suggestedQuantities: tabled
+        ? []
+        : await this.lastTabledQuantities(companyId, productId),
+    };
+  }
+
+  /** As quantidades do último produto tabelado da empresa, fora este. */
+  private async lastTabledQuantities(companyId: string, productId: string) {
+    const last = await this.prisma.productPriceTier.findFirst({
+      where: { product: { companyId }, productId: { not: productId } },
+      orderBy: { createdAt: 'desc' },
+      select: { productId: true },
+    });
+    if (!last) return [];
+    const tiers = await this.prisma.productPriceTier.findMany({
+      where: { productId: last.productId },
+      distinct: ['from'],
+      orderBy: { from: 'asc' },
+      select: { from: true },
+    });
+    return tiers.map((tier) => tier.from);
+  }
+
+  /**
+   * Grava a tabela inteira numa transação: o preço de cada variação que
+   * veio, as faixas de cada linha (a linha que veio sem faixas fica sem) e
+   * a quantidade mínima. A linha que não veio fica como está.
+   */
+  async savePriceTable(
+    companyId: string,
+    productId: string,
+    dto: SavePriceTableDto,
+  ) {
+    await this.findProduct(companyId, productId);
+    const variations = await this.prisma.productVariation.findMany({
+      where: { productId },
+      select: { id: true },
+    });
+    const known = new Set(variations.map((item) => item.id));
+    const keys = dto.rows.map((row) => row.variationId ?? '');
+    if (new Set(keys).size !== keys.length) {
+      throw new BadRequestException(PRICE_TABLE_ROW_REPEATED);
+    }
+    const rows = dto.rows.map((row) => {
+      const variationId = row.variationId ?? null;
+      if (variationId && !known.has(variationId)) {
+        throw new NotFoundException(VARIATION_NOT_FOUND);
+      }
+      if (!variationId && known.size) {
+        throw new BadRequestException(PRICE_TABLE_ROW_OF_PRODUCT);
+      }
+      return {
+        variationId,
+        unitPrice: row.unitPrice,
+        tiers: this.sortedTiers(row.tiers),
+      };
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const row of rows) {
+        if (row.variationId && row.unitPrice !== undefined) {
+          await tx.productVariation.update({
+            where: { id: row.variationId },
+            data: { unitPrice: row.unitPrice },
+          });
+        }
+        await tx.productPriceTier.deleteMany({
+          where: { productId, variationId: row.variationId },
+        });
+        if (row.tiers.length) {
+          await tx.productPriceTier.createMany({
+            data: row.tiers.map((tier) => ({
+              ...tier,
+              productId,
+              variationId: row.variationId,
+            })),
+          });
+        }
+      }
+      if (dto.minQuantity !== undefined) {
+        await tx.product.update({
+          where: { id: productId },
+          data: {
+            minQuantity:
+              dto.minQuantity && dto.minQuantity > 0 ? dto.minQuantity : null,
+          },
+        });
+      }
+    });
+
+    return this.priceTable(companyId, productId);
+  }
+
   private sortedTiers(tiers: PriceTierDto[]) {
     const sorted = [...tiers].sort((a, b) => a.from - b.from);
     if (new Set(sorted.map((tier) => tier.from)).size !== sorted.length) {
@@ -281,13 +466,41 @@ export class ProductVariationService {
     });
   }
 
+  /**
+   * As variações com `forSale`: na gráfica, a que está sem preço não fica à
+   * venda, e o orçamento não a oferece. O servidor diz, para a tela não
+   * depender de ver o preço.
+   */
   private async variationsOf(db: Prisma.TransactionClient, productId: string) {
-    const rows = await db.productVariation.findMany({
-      where: { productId },
-      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
-      select: VARIATION_SELECT,
-    });
-    return rows.map(toVariation);
+    const [rows, product] = await Promise.all([
+      db.productVariation.findMany({
+        where: { productId },
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+        select: VARIATION_SELECT,
+      }),
+      db.product.findUnique({
+        where: { id: productId },
+        select: {
+          structure: true,
+          items: {
+            select: { unitCost: true },
+            orderBy: { position: 'asc' },
+            take: 1,
+          },
+        },
+      }),
+    ]);
+    const print = isPrintStructure(product?.structure);
+    const productUnitPrice = product?.items?.[0]?.unitCost ?? null;
+    return rows.map((row) => ({
+      ...toVariation(row),
+      forSale: variationForSale({
+        print,
+        productUnitPrice,
+        unitPrice: row.unitPrice,
+        tiers: row._count.priceTiers,
+      }),
+    }));
   }
 
   /**
