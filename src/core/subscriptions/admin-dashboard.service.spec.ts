@@ -430,6 +430,105 @@ describe('AdminDashboardService', () => {
     const whereOfList = () =>
       mockPrismaService.company.findMany.mock.calls[0][0].where;
 
+    const orderOfList = () =>
+      mockPrismaService.company.findMany.mock.calls[0][0].orderBy;
+
+    it('abre pela data de criação, as contas mais novas primeiro', async () => {
+      await listWith([company()]);
+      expect(orderOfList()).toEqual([{ createdAt: 'desc' }, { id: 'asc' }]);
+    });
+
+    it('pelo nome continua disponível', async () => {
+      await listWith([company()], { sort: 'name' });
+      expect(orderOfList()).toEqual([{ name: 'asc' }, { id: 'asc' }]);
+    });
+
+    it('último acesso mais recente primeiro: quem nunca acessou fica no fim', async () => {
+      await listWith([company()], { sort: 'last_access_desc' });
+      expect(orderOfList()).toEqual([
+        { lastAccessAt: { sort: 'desc', nulls: 'last' } },
+        { id: 'asc' },
+      ]);
+    });
+
+    it('último acesso mais antigo primeiro: quem nunca acessou fica no começo', async () => {
+      await listWith([company()], { sort: 'last_access_asc' });
+      expect(orderOfList()).toEqual([
+        { lastAccessAt: { sort: 'asc', nulls: 'first' } },
+        { id: 'asc' },
+      ]);
+    });
+
+    describe('último acesso na linha', () => {
+      // A migração terminou em 17/12: o acesso é conhecido desde 10/12.
+      const migrated = [{ finished_at: new Date('2026-12-17T12:00:00Z') }];
+      const fresh = async () => {
+        const module: TestingModule = await Test.createTestingModule({
+          providers: [
+            AdminDashboardService,
+            { provide: PrismaService, useValue: mockPrismaService },
+          ],
+        }).compile();
+        service = module.get<AdminDashboardService>(AdminDashboardService);
+      };
+
+      it('com data, mostra a data', async () => {
+        (mockPrismaService as any).$queryRaw = jest
+          .fn()
+          .mockResolvedValue(migrated);
+        await fresh();
+        const lastAccessAt = new Date('2026-12-16T09:00:00Z');
+        const result: any = await listWith([company({ lastAccessAt })]);
+        expect(result.data[0]).toMatchObject({
+          lastAccessAt,
+          lastAccessKnown: true,
+        });
+      });
+
+      it('conta nova sem data: nunca acessou', async () => {
+        (mockPrismaService as any).$queryRaw = jest
+          .fn()
+          .mockResolvedValue(migrated);
+        await fresh();
+        const result: any = await listWith([
+          company({
+            lastAccessAt: null,
+            createdAt: new Date('2026-12-12T12:00:00Z'),
+          }),
+        ]);
+        expect(result.data[0]).toMatchObject({
+          lastAccessAt: null,
+          lastAccessKnown: true,
+        });
+      });
+
+      it('conta antiga sem data: sem registro', async () => {
+        (mockPrismaService as any).$queryRaw = jest
+          .fn()
+          .mockResolvedValue(migrated);
+        await fresh();
+        const result: any = await listWith([company({ lastAccessAt: null })]);
+        expect(result.data[0]).toMatchObject({
+          lastAccessAt: null,
+          lastAccessKnown: false,
+        });
+      });
+
+      it('sem conseguir ler a data da migração, a lista abre e nada é dado como conhecido', async () => {
+        (mockPrismaService as any).$queryRaw = jest
+          .fn()
+          .mockRejectedValue(new Error('sem tabela'));
+        await fresh();
+        const result: any = await listWith([
+          company({
+            lastAccessAt: null,
+            createdAt: new Date('2026-12-12T12:00:00Z'),
+          }),
+        ]);
+        expect(result.data[0].lastAccessKnown).toBe(false);
+      });
+    });
+
     it('a linha traz o que a cobrança precisa: módulos, usuários, valor e forma de cobrança', async () => {
       const result: any = await listWith(
         [company()],
@@ -872,6 +971,60 @@ describe('AdminDashboardService', () => {
   // ─── listTrialCompanies ────────────────────────────────────────────────
 
   describe('listTrialCompanies', () => {
+    it('pelo último acesso, ordena a lista inteira e vem num grupo só', async () => {
+      const future = new Date();
+      future.setDate(future.getDate() + 5);
+      const trial = (
+        id: string,
+        createdAt: string,
+        lastAccessAt: Date | null,
+      ) => ({
+        id: `sub-${id}`,
+        companyId: id,
+        status: 'ACTIVE',
+        nextDueDate: future,
+        createdAt: new Date(createdAt),
+        Company: {
+          id,
+          name: id,
+          createdAt: new Date(createdAt),
+          lastAccessAt,
+          address: [],
+        },
+        plan: { name: 'TRIAL', planType: 'TRIAL' },
+        customer: {},
+      });
+      mockPrismaService.subscription.findMany.mockReset();
+      mockPrismaService.subscription.findMany.mockResolvedValueOnce([
+        trial('c1', '2026-12-01', new Date('2026-12-16T10:00:00Z')),
+        trial('c2', '2026-12-10', new Date('2026-12-15T10:00:00Z')),
+        trial('c3', '2026-12-05', null),
+      ]);
+      mockPrismaService.employee.findFirst.mockResolvedValue(null);
+      mockPrismaService.company.findMany.mockResolvedValue([]);
+
+      const result: any = await service.listTrialCompanies(
+        1,
+        10,
+        'ativas',
+        'last_access_desc',
+      );
+
+      expect(
+        mockPrismaService.subscription.findMany.mock.calls[0][0].orderBy,
+      ).toEqual([
+        { Company: { lastAccessAt: { sort: 'desc', nulls: 'last' } } },
+        { id: 'asc' },
+      ]);
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].date).toBe('');
+      expect(result.data[0].data.map((row: any) => row.company.id)).toEqual([
+        'c1',
+        'c2',
+        'c3',
+      ]);
+    });
+
     it('should return trial companies with correct status categorization', async () => {
       const future = new Date();
       future.setDate(future.getDate() + 5);

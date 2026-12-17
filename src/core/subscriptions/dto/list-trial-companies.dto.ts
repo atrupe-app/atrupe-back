@@ -8,6 +8,7 @@ import {
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
+import { ACCOUNT_SORT_VALUES, AccountSort } from '../account-sort';
 
 export class ListTrialCompaniesDto {
   @ApiPropertyOptional({ description: 'Página atual', default: 1, minimum: 1 })
@@ -39,12 +40,12 @@ export class ListTrialCompaniesDto {
 
   @ApiPropertyOptional({
     description: 'Campo de ordenação',
-    enum: ['name', 'updated_at', 'created_at'],
-    default: 'name',
+    enum: ACCOUNT_SORT_VALUES,
+    default: 'created_at',
   })
   @IsOptional()
-  @IsIn(['name', 'updated_at', 'created_at'])
-  sort?: 'name' | 'updated_at' | 'created_at' = 'name';
+  @IsIn(ACCOUNT_SORT_VALUES)
+  sort?: AccountSort = 'created_at';
 
   @ApiPropertyOptional({
     description: 'Busca por nome da empresa, email ou telefone',
