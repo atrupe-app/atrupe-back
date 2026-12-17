@@ -164,6 +164,7 @@ export class AuthController {
         sessionId: response.sessionId,
         endpoint: '/auth/refresh',
         method: 'POST',
+        isSystemAdmin: req.user.role === 'SYSTEM_ADMIN',
         ipAddress:
           req.headers['x-user-ip'] ||
           req.headers['x-forwarded-for'] ||
@@ -213,7 +214,7 @@ export class AuthController {
     req: any,
     response: Pick<
       LoginResponse,
-      'id' | 'company' | 'employeeId' | 'sessionId'
+      'id' | 'company' | 'employeeId' | 'sessionId' | 'isSystemAdmin'
     >,
   ) {
     this.activityMonitorService
@@ -224,6 +225,7 @@ export class AuthController {
         sessionId: response.sessionId,
         endpoint: '/auth/login',
         method: 'POST',
+        isSystemAdmin: !!response.isSystemAdmin,
         ipAddress:
           req.headers['x-user-ip'] ||
           req.headers['x-forwarded-for'] ||

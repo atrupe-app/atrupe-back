@@ -4,9 +4,46 @@ import { v4 as uuidv4 } from 'uuid';
 
 type AccessStatus = 'active' | 'inactive';
 
+/**
+ * De quanto em quanto tempo o último acesso da empresa é regravado: a lista
+ * do Super Admin mostra dias e horas, e gravar a cada chamada pesaria no uso.
+ */
+export const COMPANY_ACCESS_INTERVAL_MS = 5 * 60 * 1000;
+
 @Injectable()
 export class ActivityMonitorService {
   constructor(private prisma: PrismaService) {}
+
+  /** Quando o último acesso de cada empresa foi gravado por este servidor. */
+  private readonly companyAccessSavedAt = new Map<string, number>();
+
+  /**
+   * O último acesso da empresa, guardado na própria conta: o registro de
+   * atividade é apagado depois de 7 dias, e a lista de contas do Super Admin
+   * precisa da data para mostrar e ordenar. O acesso do Super Admin dentro da
+   * conta de um cliente não conta. Falhar aqui não atrapalha o uso.
+   */
+  async touchCompanyAccess(
+    companyId: string | undefined,
+    isSystemAdmin = false,
+    now: Date = new Date(),
+  ): Promise<void> {
+    if (!companyId || isSystemAdmin) return;
+    const savedAt = this.companyAccessSavedAt.get(companyId);
+    if (savedAt && now.getTime() - savedAt < COMPANY_ACCESS_INTERVAL_MS) return;
+    this.companyAccessSavedAt.set(companyId, now.getTime());
+    try {
+      // Direto no banco: pelo Prisma, a "última atualização" da conta
+      // (updatedAt) mudaria a cada acesso.
+      await this.prisma.$executeRaw`
+        UPDATE "companies" SET "lastAccessAt" = ${now}
+        WHERE "id" = ${companyId}
+          AND ("lastAccessAt" IS NULL OR "lastAccessAt" < ${now})`;
+    } catch (error) {
+      this.companyAccessSavedAt.delete(companyId);
+      throw error;
+    }
+  }
 
   async trackActivity(data: {
     userId: string;
@@ -17,9 +54,15 @@ export class ActivityMonitorService {
     method?: string;
     ipAddress?: string;
     userAgent?: string;
+    /** O Super Admin não conta como acesso da empresa. */
+    isSystemAdmin?: boolean;
   }): Promise<void> {
-    const { userId, sessionId, ...activityData } = data;
+    const { userId, sessionId, isSystemAdmin, ...activityData } = data;
     const resolvedSessionId = sessionId || uuidv4();
+
+    await this.touchCompanyAccess(activityData.companyId, isSystemAdmin).catch(
+      () => undefined,
+    );
 
     const existingActivity = await this.prisma.userActivity.findFirst({
       where: {

@@ -45,6 +45,8 @@ model Company {
   signupOriginLast       Json?
   signupOriginSource     String?
   signupOriginCampaign   String?
+  /// O acesso mais recente de um usuário da empresa (o Super Admin não conta).
+  lastAccessAt           DateTime?
   // Quando uma transferência de titularidade trocou o CNPJ: os emissores e as
   // notas de antes pertencem ao CNPJ anterior — ficam como histórico, sem
   // manipulação, e a configuração fiscal recomeça do zero.
@@ -174,6 +176,7 @@ model Company {
   rentalContractModels RentalContractModel[]
 
   @@index([signupOriginSource])
+  @@index([lastAccessAt])
   @@map("companies")
 }
 
