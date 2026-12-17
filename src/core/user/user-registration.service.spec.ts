@@ -11,6 +11,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { SignupProtectionService } from '../signup-protection/signup-protection.service';
 import { AccountReviewService } from '../signup-protection/account-review.service';
 import { BetaChannelService } from '../auth/beta-channel.service';
+import * as argon2 from 'argon2';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers de fábrica
@@ -467,6 +468,96 @@ describe('UserRegistrationService', () => {
         }),
       );
       expect(result.underReview).toBe(false);
+    });
+
+    it('pelo Google ou pela Microsoft: sem o código do e-mail, sem senha conhecida e com a identidade ligada', async () => {
+      // Nenhuma verificação de e-mail por código existe para este endereço
+      mockPrisma.mailVerification.findFirst.mockResolvedValue(null);
+      const userCreate = jest
+        .fn()
+        .mockResolvedValue({ id: 'user-1', email: 'joao@gmail.com' });
+      mockPrisma.$transaction.mockImplementationOnce(async (cb) =>
+        cb({
+          user: { create: userCreate, update: jest.fn() },
+          customer: { create: jest.fn().mockResolvedValue({ id: 'cust-1' }) },
+          subscription: { create: jest.fn() },
+          plan: {
+            findFirst: jest.fn().mockResolvedValue({
+              id: 'plan-trial',
+              planType: 'TRIAL',
+              planLimits: [{ limit: { key: 'trial_days' }, value: 7 }],
+            }),
+          },
+        }),
+      );
+      mockCompanyService.createMainCompany.mockResolvedValueOnce({
+        id: 'company-1',
+      });
+      mockCompanyService.createFirstAccess.mockResolvedValueOnce(undefined);
+
+      const { password: _password, ...data } = makeCreateUserDto({
+        email: 'outro@empresa.com',
+      });
+      mockPrisma.company.update.mockClear();
+      const result = await service.createFromProvider(
+        {
+          ...data,
+          origin: {
+            first: { source: 'google', campaign: 'marca' },
+            last: { source: 'meta', campaign: 'dez' },
+          },
+        } as any,
+        {
+          provider: 'GOOGLE',
+          subject: 'g-123',
+          email: 'joao@gmail.com',
+        },
+      );
+
+      expect(result.userId).toBe('user-1');
+      // A origem vem com os dados da empresa, e vai para a conta
+      expect(mockPrisma.company.update).toHaveBeenCalledWith({
+        where: { id: 'company-1' },
+        data: expect.objectContaining({
+          signupOriginSource: 'meta',
+          signupOriginCampaign: 'dez',
+          signupOriginFirst: expect.objectContaining({ source: 'google' }),
+        }),
+      });
+      const created = userCreate.mock.calls[0][0].data;
+      // O e-mail é o que o provedor confirmou, e não o que veio nos dados
+      expect(created.email).toBe('joao@gmail.com');
+      expect(created.passwordSetAt).toBeNull();
+      expect(created.identities.create).toMatchObject({
+        provider: 'GOOGLE',
+        subject: 'g-123',
+        email: 'joao@gmail.com',
+      });
+      // A senha gravada é o hash de um valor aleatório: a senha vazia, que
+      // é o que o cadastro pelo provedor traz, não entra
+      expect(created.password).toMatch(/^\$argon2/);
+      expect(await argon2.verify(created.password, '')).toBe(false);
+      // As mesmas regras do cadastro por e-mail
+      expect(mockAccountReview.recordSignup).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'joao@gmail.com', termsVersion: 1 }),
+      );
+    });
+
+    it('pelo provedor, sem o aceite dos Termos não cria nada', async () => {
+      const { password: _password, ...data } = makeCreateUserDto({
+        termsAccepted: false,
+      });
+      mockProtection.assertTermsAccepted.mockImplementationOnce(() => {
+        throw new BadRequestException({ code: 'TERMS_NOT_ACCEPTED' });
+      });
+      await expect(
+        service.createFromProvider(data as any, {
+          provider: 'MICROSOFT',
+          subject: 't:s',
+          email: 'ana@outlook.com',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('sem o aceite dos Termos não cria nada', async () => {

@@ -634,6 +634,11 @@ model User {
   signupOppref         String?
   signupUtm            Json?
   signupGclid          String?
+  /// Quando a pessoa criou a senha dela. Nulo na conta criada pelo Google ou
+  /// pela Microsoft que ainda não tem senha (17/12/2026): a coluna password
+  /// guarda um valor aleatório, que ninguém conhece
+  passwordSetAt        DateTime?              @default(now())
+  identities           UserIdentity[]
   employee             Employee[]
   userContract         UserContract[]
   userRole             UserRole[]
@@ -655,6 +660,31 @@ model User {
 
   @@index([email])
   @@map("users")
+}
+
+enum IdentityProvider {
+  GOOGLE
+  MICROSOFT
+}
+
+/// A conta do Google ou da Microsoft com que o administrador entra
+/// (17/12/2026). O `subject` é o identificador da pessoa no provedor, que não
+/// muda quando ela troca de e-mail lá: a entrada reconhece por ele primeiro, e
+/// só depois pelo e-mail.
+model UserIdentity {
+  id          String           @id @default(uuid())
+  userId      String
+  provider    IdentityProvider
+  subject     String
+  /// O e-mail que o provedor devolveu quando a identidade foi ligada
+  email       String
+  createdAt   DateTime         @default(now())
+  lastLoginAt DateTime?
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subject])
+  @@index([userId])
+  @@map("user_identities")
 }
 
 /// As novidades do sistema (19/11/2026): cada atualização que o Super Admin

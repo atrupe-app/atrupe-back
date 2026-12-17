@@ -24,6 +24,9 @@ import {
 import { IsEmail, IsString, MinLength, MaxLength } from 'class-validator';
 import { browserMetaOf } from '../signup-protection/request-meta';
 import { ApiProperty } from '@nestjs/swagger';
+import { TurnstileService } from '../signup-protection/turnstile.service';
+import { ProviderAuthService } from './provider/provider-auth.service';
+import { ProviderEnterDto, ProviderSignupDto } from './provider/provider.dto';
 
 class LoginDto {
   @ApiProperty({ example: 'user@email.com' })
@@ -56,7 +59,54 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly activityMonitorService: ActivityMonitorService,
     private readonly betaHandoff: BetaHandoffService,
+    private readonly providerAuth: ProviderAuthService,
+    private readonly turnstile: TurnstileService,
   ) {}
+
+  /**
+   * "Continuar com Google" e "Continuar com Microsoft" (17/12/2026). Recebe o
+   * comprovante do provedor, que o servidor do front acabou de receber, e o
+   * confere por inteiro. Com conta, devolve a mesma resposta do login; sem
+   * conta, o vale para a etapa "Dados da sua empresa". As recusas levam os
+   * mesmos códigos do login com senha.
+   */
+  @Post('provider')
+  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Entra com o comprovante do Google ou da Microsoft',
+  })
+  async enterWithProvider(@Req() req, @Body() dto: ProviderEnterDto) {
+    const entry = await this.providerAuth.enter(
+      dto.provider,
+      dto.idToken,
+      browserMetaOf(req),
+    );
+    if (entry.entered === false) return entry;
+    // Sem o refresh token: o front não o usa
+    const { refresh_token: _refresh, ...response } = entry.login;
+    this.trackLogin(req, response);
+    return { entered: true, ...response };
+  }
+
+  /**
+   * O fim do cadastro pelo provedor: cria a conta com o vale e os dados da
+   * empresa. A resposta é a do cadastro por e-mail (`create-password`).
+   */
+  @Post('provider/signup')
+  @Throttle({ auth: { limit: 3, ttl: 60000 } })
+  @ApiOperation({ summary: 'Cria a conta a partir do Google ou da Microsoft' })
+  async signupWithProvider(@Req() req, @Body() dto: ProviderSignupDto) {
+    const meta = browserMetaOf(req);
+    // A verificação contra robôs, como no primeiro passo do cadastro
+    await this.turnstile.assertHuman(dto.turnstileToken, meta.ip);
+    const result = await this.providerAuth.signup(dto, meta);
+    return {
+      message: 'Conta criada com sucesso.',
+      eventId: result.eventId,
+      underReview: result.underReview === true,
+      beta: result.beta === true,
+    };
+  }
 
   @Post('login')
   @Throttle({ auth: { limit: 10, ttl: 60000 } })

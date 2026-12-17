@@ -16,7 +16,7 @@ import {
 import * as argon2 from 'argon2';
 import { CacheService } from 'src/svc/cache/cache.service';
 import { PlugService } from 'src/svc/plug/plug.service';
-import { randomInt, randomUUID } from 'crypto';
+import { randomBytes, randomInt, randomUUID } from 'crypto';
 import { MailerService } from '@nestjs-modules/mailer';
 import { CompanyService } from '../company/company.service';
 import { CreateCompanyDto } from '../company/dto/create-company.dto';
@@ -35,6 +35,13 @@ import {
   AccountReviewService,
   RequestMeta,
 } from '../signup-protection/account-review.service';
+
+/** A conta do provedor que abre o cadastro, já conferida. */
+export interface ProviderSignupIdentity {
+  provider: 'GOOGLE' | 'MICROSOFT';
+  subject: string;
+  email: string;
+}
 
 @Injectable()
 export class UserRegistrationService {
@@ -192,7 +199,38 @@ export class UserRegistrationService {
     return { message: 'Email verificado com sucesso.' };
   }
 
+  /** O fim do cadastro por e-mail: o código já foi conferido, e vem a senha. */
   async createPassword(createUserDto: CreateUserDto, meta: RequestMeta = {}) {
+    return this.openAccount(createUserDto, meta);
+  }
+
+  /**
+   * O cadastro pelo Google ou pela Microsoft (17/12/2026): a mesma conta do
+   * cadastro por e-mail, sem o código e sem a senha. O e-mail já foi conferido
+   * pelo provedor (quem chama conferiu o comprovante), e a conta nasce com
+   * uma senha aleatória que ninguém conhece, até a pessoa criar a dela pelo
+   * "Esqueci minha senha".
+   */
+  async createFromProvider(
+    data: Omit<CreateUserDto, 'password'> & { origin?: unknown },
+    identity: ProviderSignupIdentity,
+    meta: RequestMeta = {},
+  ) {
+    const { origin, ...account } = data;
+    return this.openAccount(
+      { ...account, email: identity.email, password: '' },
+      meta,
+      identity,
+      origin,
+    );
+  }
+
+  private async openAccount(
+    createUserDto: CreateUserDto,
+    meta: RequestMeta,
+    identity?: ProviderSignupIdentity,
+    providerOrigin?: unknown,
+  ) {
     // Normalizar email
     createUserDto.email = createUserDto.email.toLowerCase().trim();
     // Sem o aceite dos Termos de Uso do teste (a versão vigente) e sem o
@@ -206,10 +244,14 @@ export class UserRegistrationService {
       createUserDto.email,
       createUserDto.mobile,
     );
-    const isVerified = await this.prisma.mailVerification.findFirst({
-      where: { email: createUserDto.email, verified: true },
-    });
-    if (!isVerified) {
+    // Pelo provedor não há cadastro incompleto: o e-mail já vem conferido e a
+    // origem chega junto com os dados da empresa.
+    const isVerified = identity
+      ? null
+      : await this.prisma.mailVerification.findFirst({
+          where: { email: createUserDto.email, verified: true },
+        });
+    if (!identity && !isVerified) {
       throw new BadRequestException('Email não verificado.');
     }
 
@@ -223,7 +265,11 @@ export class UserRegistrationService {
     const signupEventId = randomUUID();
 
     try {
-      const hashedPassword = await argon2.hash(createUserDto.password);
+      const hashedPassword = await argon2.hash(
+        identity
+          ? randomBytes(32).toString('base64url')
+          : createUserDto.password,
+      );
 
       const { user, customer } = await this.prisma.$transaction(async (tx) => {
         const newUser = await tx.user.create({
@@ -236,6 +282,19 @@ export class UserRegistrationService {
             signupOppref: createUserDto.oppref ?? null,
             signupUtm: createUserDto.utm ?? Prisma.JsonNull,
             signupGclid: createUserDto.gclid ?? null,
+            ...(identity
+              ? {
+                  passwordSetAt: null,
+                  identities: {
+                    create: {
+                      provider: identity.provider,
+                      subject: identity.subject,
+                      email: identity.email,
+                      lastLoginAt: new Date(),
+                    },
+                  },
+                }
+              : {}),
           },
         });
 
@@ -333,6 +392,7 @@ export class UserRegistrationService {
         this.prisma,
         company.id,
         originOfVerification(isVerified) ??
+          sanitizeOriginPair(providerOrigin) ??
           originFromLegacyParams(createUserDto),
       ).catch((error) =>
         this.logger.warn(`Origem do cadastro não gravada: ${error}`),
@@ -388,6 +448,7 @@ export class UserRegistrationService {
 
       return {
         message: 'Usuário criado com sucesso com plano TRIAL.',
+        userId: user.id,
         eventId: signupEventId,
         underReview: review.underReview,
         beta,

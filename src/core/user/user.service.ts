@@ -11,7 +11,10 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UserCrudService } from './user-crud.service';
 import { UserPasswordService } from './user-password.service';
-import { UserRegistrationService } from './user-registration.service';
+import {
+  ProviderSignupIdentity,
+  UserRegistrationService,
+} from './user-registration.service';
 import { RequestMeta } from '../signup-protection/account-review.service';
 import { UserOnboardingService } from './user-onboarding.service';
 
@@ -52,6 +55,14 @@ export class UserService {
 
   createPassword(createUserDto: CreateUserDto, meta?: RequestMeta) {
     return this.registration.createPassword(createUserDto, meta);
+  }
+
+  createFromProvider(
+    data: Omit<CreateUserDto, 'password'> & { origin?: unknown },
+    identity: ProviderSignupIdentity,
+    meta?: RequestMeta,
+  ) {
+    return this.registration.createFromProvider(data, identity, meta);
   }
 
   create(createUserDto: CreateMailVerificationDto): Promise<any> {
