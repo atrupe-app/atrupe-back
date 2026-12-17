@@ -35,12 +35,14 @@ export class UserService {
     name?: string,
     companyName?: string,
     phone?: string,
+    origin?: unknown,
   ) {
     return this.registration.sendEmailValidation(
       email,
       name,
       companyName,
       phone,
+      origin,
     );
   }
 

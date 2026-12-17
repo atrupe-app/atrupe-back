@@ -23,6 +23,13 @@ import { CreateCompanyDto } from '../company/dto/create-company.dto';
 import { EmployeeHistoryService } from '../employee/history/history.service';
 import { isDeclaredTestEnv } from 'src/shared/utils/app-env';
 import { BetaChannelService } from '../auth/beta-channel.service';
+import {
+  mailOriginData,
+  originFromLegacyParams,
+  originOfVerification,
+  sanitizeOriginPair,
+  saveCompanyOrigin,
+} from './signup-origin';
 import { SignupProtectionService } from '../signup-protection/signup-protection.service';
 import {
   AccountReviewService,
@@ -50,9 +57,14 @@ export class UserRegistrationService {
     name?: string,
     companyName?: string,
     phone?: string,
+    origin?: unknown,
   ) {
     // Normalizar email para evitar problemas de case e espaços
     email = email.toLowerCase().trim();
+    // A origem do cadastro (cookies do site), já conferida. Sem origem
+    // aproveitável, nada é gravado e o que já estava guardado continua.
+    const originPair = sanitizeOriginPair(origin);
+    const originData = originPair ? mailOriginData(originPair) : {};
     // O teste gratuito pede o e-mail da empresa. Conferido aqui, e não só no
     // primeiro passo: o reenvio do código também abre a verificação.
     await this.protection.assertEmailAllowed(email);
@@ -66,6 +78,13 @@ export class UserRegistrationService {
       },
     });
     if (existToken) {
+      if (originPair) {
+        await this.prisma.mailVerification
+          .update({ where: { id: existToken.id }, data: originData })
+          .catch((error) =>
+            this.logger.warn(`Origem do cadastro não gravada: ${error}`),
+          );
+      }
       const now = new Date();
       const timeUntilExpiry = Math.ceil(
         (existToken.expiresAt.getTime() - now.getTime()) / 1000,
@@ -109,6 +128,7 @@ export class UserRegistrationService {
         name,
         companyName,
         phone,
+        ...originData,
       },
       update: {
         token,
@@ -117,6 +137,7 @@ export class UserRegistrationService {
         name,
         companyName,
         phone,
+        ...originData,
       },
     });
 
@@ -306,6 +327,17 @@ export class UserRegistrationService {
       createdCompanyId = company.id;
       this.logger.log('Company created successfully');
 
+      // A origem do cadastro passa do cadastro incompleto para a conta. Sem
+      // ela (tela antiga), valem os parâmetros do próprio link do cadastro.
+      await saveCompanyOrigin(
+        this.prisma,
+        company.id,
+        originOfVerification(isVerified) ??
+          originFromLegacyParams(createUserDto),
+      ).catch((error) =>
+        this.logger.warn(`Origem do cadastro não gravada: ${error}`),
+      );
+
       if (customer) {
         await this.prisma.customer.update({
           where: { id: customer.id },
@@ -443,6 +475,7 @@ export class UserRegistrationService {
         createUserDto.name,
         createUserDto.companyName,
         createUserDto.phone,
+        createUserDto.origin,
       );
     } catch (error) {
       console.error(error);

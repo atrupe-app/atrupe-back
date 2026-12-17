@@ -13,6 +13,7 @@ import * as argon2 from 'argon2';
 import { Prisma } from '@prisma/client';
 import { MailerService } from '@nestjs-modules/mailer';
 import { CompanyService } from '../company/company.service';
+import { originOfVerification, saveCompanyOrigin } from './signup-origin';
 import { CreateCompanyDto } from '../company/dto/create-company.dto';
 
 @Injectable()
@@ -127,6 +128,15 @@ export class UserOnboardingService {
       );
       createdCompanyId = company.id;
       this.logger.log('Company created successfully');
+
+      // A origem do cadastro incompleto acompanha a conta efetivada.
+      await saveCompanyOrigin(
+        this.prisma,
+        company.id,
+        originOfVerification(mailVerification),
+      ).catch((error) =>
+        this.logger.warn(`Origem do cadastro não gravada: ${error}`),
+      );
 
       // O usuário foi gravado com o e-mail normalizado, e o primeiro acesso o
       // procura pelo e-mail exato.

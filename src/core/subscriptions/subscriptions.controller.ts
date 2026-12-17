@@ -75,7 +75,18 @@ export class SubscriptionsController {
       query.limit,
       query.sort,
       query.search,
+      query.origin,
     );
+  }
+
+  @Get('signup-origins')
+  @UseGuards(JwtAuthGuard, SystemAdminGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'As origens de cadastro que existem, para o filtro das listas',
+  })
+  async listSignupOrigins() {
+    return await this.adminDashboardService.listSignupOrigins();
   }
 
   @Get('trial-companies/totals')
@@ -103,6 +114,7 @@ export class SubscriptionsController {
       query.status,
       query.sort,
       query.search,
+      query.origin,
     );
   }
 

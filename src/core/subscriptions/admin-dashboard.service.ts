@@ -13,6 +13,26 @@ import {
   currentAccountSubscription,
 } from './account-subscription';
 import { BillingMode, billingModeOf, billingModeWhere } from './billing-mode';
+import {
+  NO_ORIGIN_FILTER,
+  originFilter,
+  originForAdmin,
+} from '../user/signup-origin';
+
+/** A origem do cadastro de uma empresa, como as telas do Super Admin leem. */
+function companyOrigin(company: {
+  signupOriginSource: string | null;
+  signupOriginCampaign: string | null;
+  signupOriginFirst: unknown;
+  signupOriginLast: unknown;
+}) {
+  return originForAdmin({
+    source: company.signupOriginSource,
+    campaign: company.signupOriginCampaign,
+    first: company.signupOriginFirst,
+    last: company.signupOriginLast,
+  });
+}
 
 /**
  * Contratação à espera do pagamento (regra de 20/10): registrada, ainda
@@ -41,6 +61,8 @@ export interface AccountListQuery {
   billingMode?: BillingMode;
   /** UF do endereço principal. */
   state?: string;
+  /** A fonte da origem do cadastro, ou `sem-origem`. */
+  origin?: string;
   groupBy?: 'date' | 'none';
 }
 
@@ -137,6 +159,7 @@ export class AdminDashboardService {
     limit: number = 10,
     sort: 'name' | 'updated_at' | 'created_at' = 'created_at',
     search?: string,
+    origin?: string,
   ) {
     const skip = (page - 1) * limit;
 
@@ -176,6 +199,11 @@ export class AdminDashboardService {
           },
         },
       ];
+    }
+
+    const originSource = originFilter(origin);
+    if (originSource !== undefined) {
+      whereCondition.originSource = originSource;
     }
 
     // Buscar todos os registros de MailVerification
@@ -220,6 +248,12 @@ export class AdminDashboardService {
           emailVerified: verification.verified,
           token: verification.token,
           expiresAt: verification.expiresAt,
+          origin: originForAdmin({
+            source: verification.originSource,
+            campaign: verification.originCampaign,
+            first: verification.originFirst,
+            last: verification.originLast,
+          }),
         });
 
         return acc;
@@ -523,6 +557,34 @@ export class AdminDashboardService {
     return { data: await this.accountRows(companies) };
   }
 
+  /**
+   * As origens de cadastro que existem, nas contas e nos cadastros
+   * incompletos, para o filtro das três listas do Super Admin.
+   */
+  async listSignupOrigins() {
+    const [companies, verifications] = await Promise.all([
+      this.prisma.company.findMany({
+        where: { signupOriginSource: { not: null } },
+        select: { signupOriginSource: true },
+        distinct: ['signupOriginSource'],
+        take: 200,
+      }),
+      this.prisma.mailVerification.findMany({
+        where: { originSource: { not: null } },
+        select: { originSource: true },
+        distinct: ['originSource'],
+        take: 200,
+      }),
+    ]);
+    const sources = new Set<string>();
+    for (const row of companies) sources.add(row.signupOriginSource);
+    for (const row of verifications) sources.add(row.originSource);
+    return {
+      data: [...sources].filter(Boolean).sort((a, b) => a.localeCompare(b)),
+      noOrigin: NO_ORIGIN_FILTER,
+    };
+  }
+
   /** As opções dos filtros de Gerenciar contas: os módulos e as UFs que existem. */
   async getAccountFilterOptions() {
     const [modules, addresses] = await Promise.all([
@@ -792,6 +854,10 @@ export class AdminDashboardService {
         }),
       );
     }
+    const originSource = originFilter(query.origin);
+    if (originSource !== undefined) {
+      and.push({ signupOriginSource: originSource });
+    }
     if (query.plan) {
       and.push(this.onCurrentSubscription({ plan: { planType: query.plan } }));
     }
@@ -955,6 +1021,8 @@ export class AdminDashboardService {
           : { id: '', name: '' },
         // Titular (Usuário nº 1): quem responde pela conta perante a Atrupe.
         owner: ownersById.get(company.ownerUserId) ?? null,
+        // De qual anúncio ou canal o cadastro veio.
+        origin: companyOrigin(company),
         subscriptionId: subscription.id,
         cycle: subscription.cycle,
         billingMode,
@@ -1001,6 +1069,7 @@ export class AdminDashboardService {
     statusFilter?: string,
     sort: 'name' | 'updated_at' | 'created_at' = 'name',
     search?: string,
+    origin?: string,
   ) {
     const skip = (page - 1) * limit;
 
@@ -1079,6 +1148,11 @@ export class AdminDashboardService {
         },
         { Company: { OR: companyByPeopleEmail(search) } },
       ];
+    }
+
+    const originSource = originFilter(origin);
+    if (originSource !== undefined) {
+      whereCondition.Company = { signupOriginSource: originSource };
     }
 
     // Buscar todas as subscriptions TRIAL
@@ -1241,6 +1315,7 @@ export class AdminDashboardService {
             stateId: item.address?.state || null,
             cityId: item.address?.city || null,
             createdAt: item.subscription.createdAt,
+            origin: companyOrigin(company),
           });
 
           return acc;

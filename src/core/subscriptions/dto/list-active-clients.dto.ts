@@ -111,6 +111,16 @@ export class ListActiveClientsDto {
 
   @ApiPropertyOptional({
     description:
+      'Origem do cadastro (fonte da visita mais recente); `sem-origem` lista os que não têm',
+    example: 'google',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  origin?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Sem valor, a lista sai em grupos por data de contratação (formato da tela anterior); `none` devolve a lista sem grupos',
     enum: ['date', 'none'],
   })

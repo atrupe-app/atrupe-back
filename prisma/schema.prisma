@@ -38,6 +38,13 @@ model Company {
   // criou a conta e só muda por transferência de titularidade. Sem chave
   // estrangeira de propósito: excluir o usuário não pode travar a empresa.
   ownerUserId            String?
+  /// A origem do cadastro que criou a conta (Maicol, 17/12/2026): copiada do
+  /// cadastro incompleto quando a conta nasce. Conta anterior a isto fica
+  /// vazia. Ver src/core/user/signup-origin.ts
+  signupOriginFirst      Json?
+  signupOriginLast       Json?
+  signupOriginSource     String?
+  signupOriginCampaign   String?
   // Quando uma transferência de titularidade trocou o CNPJ: os emissores e as
   // notas de antes pertencem ao CNPJ anterior — ficam como histórico, sem
   // manipulação, e a configuração fiscal recomeça do zero.
@@ -166,6 +173,7 @@ model Company {
 
   rentalContractModels RentalContractModel[]
 
+  @@index([signupOriginSource])
   @@map("companies")
 }
 
@@ -728,7 +736,16 @@ model MailVerification {
   name        String?
   companyName String?
   phone       String?
+  /// A origem do cadastro (Maicol, 17/12/2026): a primeira visita e a mais
+  /// recente, como o site gravou nos cookies, já conferidas e cortadas. Ver
+  /// src/core/user/signup-origin.ts. A fonte e a campanha da visita mais
+  /// recente ficam também em texto, para o filtro do Super Admin.
+  originFirst    Json?
+  originLast     Json?
+  originSource   String?
+  originCampaign String?
 
+  @@index([originSource])
   @@map("mail_verifications")
 }
 

@@ -72,6 +72,7 @@ const mockPrisma = {
   },
   company: {
     delete: jest.fn(),
+    update: jest.fn().mockResolvedValue({}),
   },
   $transaction: jest.fn(),
 };
@@ -204,6 +205,56 @@ describe('UserRegistrationService', () => {
           template: 'email-validation',
         }),
       );
+      expect(result.message).toBe('Email de validação enviado com sucesso.');
+    });
+
+    it('guarda a origem do cadastro, conferida, já no primeiro passo', async () => {
+      mockPrisma.mailVerification.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+      mockPrisma.mailVerification.upsert.mockResolvedValueOnce({});
+
+      await service.sendEmailValidation(
+        'usuario@empresa.com',
+        'João',
+        'Empresa',
+        '11999',
+        {
+          first: { source: 'Google', campaign: 'marca' },
+          last: { source: 'whatsapp_leo', medium: 'atendimento' },
+        },
+      );
+
+      const { create, update } =
+        mockPrisma.mailVerification.upsert.mock.calls[0][0];
+      for (const data of [create, update]) {
+        expect(data).toMatchObject({
+          originSource: 'whatsapp_leo',
+          originCampaign: null,
+          originFirst: expect.objectContaining({ source: 'google' }),
+          originLast: expect.objectContaining({ medium: 'atendimento' }),
+        });
+      }
+    });
+
+    it('origem malformada não atrapalha o cadastro nem apaga a que já existia', async () => {
+      mockPrisma.mailVerification.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+      mockPrisma.mailVerification.upsert.mockResolvedValueOnce({});
+
+      const result = await service.sendEmailValidation(
+        'usuario@empresa.com',
+        'João',
+        'Empresa',
+        '11999',
+        '%7Bquebrado',
+      );
+
+      const { create, update } =
+        mockPrisma.mailVerification.upsert.mock.calls[0][0];
+      expect(create).not.toHaveProperty('originSource');
+      expect(update).not.toHaveProperty('originSource');
       expect(result.message).toBe('Email de validação enviado com sucesso.');
     });
 
@@ -348,7 +399,11 @@ describe('UserRegistrationService', () => {
     it('deve criar usuário, empresa e plano TRIAL quando tudo está correto', async () => {
       // Email verificado
       mockPrisma.mailVerification.findFirst.mockResolvedValueOnce(
-        makeVerification({ verified: true }),
+        makeVerification({
+          verified: true,
+          originFirst: { source: 'google', campaign: 'marca' },
+          originLast: { source: 'meta', campaign: 'dez' },
+        }),
       );
 
       const trialPlan = {
@@ -385,6 +440,15 @@ describe('UserRegistrationService', () => {
 
       expect(mockCompanyService.createMainCompany).toHaveBeenCalledTimes(1);
       expect(mockCompanyService.createFirstAccess).toHaveBeenCalledTimes(1);
+      // A origem do cadastro incompleto passa para a conta.
+      expect(mockPrisma.company.update).toHaveBeenCalledWith({
+        where: { id: 'company-1' },
+        data: expect.objectContaining({
+          signupOriginSource: 'meta',
+          signupOriginCampaign: 'dez',
+          signupOriginFirst: expect.objectContaining({ source: 'google' }),
+        }),
+      });
       expect(mockPrisma.mailVerification.deleteMany).toHaveBeenCalledWith({
         where: { email: 'usuario@empresa.com' },
       });

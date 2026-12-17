@@ -56,6 +56,16 @@ export class CreateMailVerificationDto {
     required: false,
   })
   automation?: boolean;
+
+  // A origem do cadastro, lida dos cookies do site: `{ first, last }`. Sem
+  // validação de formato de propósito — o que vier estranho é descartado em
+  // signup-origin.ts, e o cadastro nunca é recusado por causa disto.
+  @IsOptional()
+  @ApiProperty({
+    description: 'Origem do cadastro (primeira visita e visita mais recente)',
+    required: false,
+  })
+  origin?: unknown;
 }
 
 export class CreateUserDto {
