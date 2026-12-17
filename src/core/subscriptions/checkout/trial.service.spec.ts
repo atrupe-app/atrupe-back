@@ -20,6 +20,7 @@ function setup(
           trialPlanId: null,
           additionalUsers: 0,
           nextDueDate: NOW_PLUS(5),
+          status: 'ACTIVE',
           updatedAt: new Date('2026-12-10T10:00:00Z'),
         }
       : overrides.trial;
@@ -118,6 +119,7 @@ describe('TrialService', () => {
         trialPlanId: 'plan-LITE',
         additionalUsers: 1,
         nextDueDate: NOW_PLUS(3),
+        status: 'ACTIVE',
         updatedAt: null,
       },
     });
@@ -154,6 +156,7 @@ describe('TrialService', () => {
         trialPlanId: null,
         additionalUsers: 2,
         nextDueDate: NOW_PLUS(3),
+        status: 'ACTIVE',
         updatedAt: null,
       },
     });
@@ -167,6 +170,50 @@ describe('TrialService', () => {
     const { service, prisma } = setup();
     await service.change(admin, { planType: 'START', additionalUsers: 0 });
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('o teste que acabou ainda diz o plano e os usuários, para a contratação', async () => {
+    const { service } = setup({
+      trial: {
+        id: 'sub-trial',
+        planId: 'plan-TRIAL',
+        trialPlanId: 'plan-LITE',
+        additionalUsers: 2,
+        nextDueDate: NOW_PLUS(-1),
+        status: 'ACTIVE',
+        updatedAt: new Date('2026-12-10T10:00:00Z'),
+      },
+    });
+    await expect(service.view('company-1')).resolves.toMatchObject({
+      planType: 'LITE',
+      additionalUsers: 2,
+      ended: true,
+    });
+  });
+
+  it('o teste em curso não vem como encerrado', async () => {
+    const { service } = setup();
+    await expect(service.view('company-1')).resolves.toMatchObject({
+      ended: false,
+    });
+  });
+
+  it('o teste que acabou não pode mais ser alterado', async () => {
+    const { service, prisma } = setup({
+      trial: {
+        id: 'sub-trial',
+        planId: 'plan-TRIAL',
+        trialPlanId: null,
+        additionalUsers: 0,
+        nextDueDate: NOW_PLUS(-1),
+        status: 'ACTIVE',
+        updatedAt: new Date('2026-12-10T10:00:00Z'),
+      },
+    });
+    await expect(service.change(admin, { planType: 'LITE' })).rejects.toThrow(
+      ConflictException,
+    );
+    expect(prisma.subscription.update).not.toHaveBeenCalled();
   });
 
   it('fora do teste, recusa', async () => {
