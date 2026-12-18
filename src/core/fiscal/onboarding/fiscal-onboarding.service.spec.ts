@@ -130,7 +130,7 @@ describe('FiscalOnboardingService', () => {
       im: '123',
       cnae: '123',
       uf: 'SP',
-      codigoIbge: '123',
+      codigoIbge: '3550308',
       cep: '12345678',
       logradouro: 'Rua',
       numero: '123',
@@ -157,6 +157,61 @@ describe('FiscalOnboardingService', () => {
       await expect(service.submitOnboarding('company-1', dto)).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('recusa o CEP digitado no campo do código IBGE, sem chamar o provedor', async () => {
+      mockPrisma.fiscalOnboardingRequest.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.submitOnboarding('company-1', {
+          ...dto,
+          codigoIbge: dto.cep,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockInvoicyHttpService.registerCompany).not.toHaveBeenCalled();
+      expect(mockPrisma.fiscalOnboardingRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('deixa reenviar quando a tentativa anterior ficou presa em PROVISIONING', async () => {
+      mockPrisma.fiscalOnboardingRequest.findFirst.mockResolvedValue({
+        id: 'request-velho',
+        status: 'PROVISIONING',
+        createdAt: new Date(Date.now() - 60 * 60 * 1000),
+      });
+      mockPrisma.fiscalOnboardingRequest.create.mockResolvedValue({
+        id: 'request-1',
+        companyId: 'company-1',
+        cnpj: dto.cnpj,
+      });
+      mockInvoicyHttpService.registerCompany.mockResolvedValue({
+        accessKey: 'access-123',
+        cryptoKey: 'crypto-123',
+      });
+      mockPrisma.invoicyConfig.findFirst.mockResolvedValue(null);
+
+      const result = await service.submitOnboarding('company-1', dto);
+
+      expect(result.status).toBe('ACTIVE');
+    });
+
+    it('diz qual campo o provedor recusou, em vez de mandar aguardar a equipe', async () => {
+      mockPrisma.fiscalOnboardingRequest.findFirst.mockResolvedValue(null);
+      mockPrisma.fiscalOnboardingRequest.create.mockResolvedValue({
+        id: 'request-1',
+        companyId: 'company-1',
+      });
+      mockInvoicyHttpService.registerCompany.mockRejectedValue(
+        new Error(
+          'Invoicy rejeitou o cadastro. Codigo 101: O Valor {  31210440} do campo [CadastroEmpresa/MunCodigo] é inválido.',
+        ),
+      );
+
+      const result = await service.submitOnboarding('company-1', dto);
+
+      expect(result.status).toBe('PENDING_REVIEW');
+      expect(result.message).toContain('Cód. IBGE');
+      expect(result.corrigivelPeloCliente).toBe(true);
     });
 
     it('should try autoProvision and return ACTIVE on success', async () => {

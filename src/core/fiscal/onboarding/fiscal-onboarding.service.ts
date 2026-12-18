@@ -14,8 +14,20 @@ import { FiscalOnboardingDto } from './fiscal-onboarding.dto';
 import { validatePfxCertificateCnpj } from '../utils/certificate-parser';
 import { EncryptionService } from '../../../shared/services/encryption.service';
 import { FiscalRolloutPolicyService } from '../shared/fiscal-rollout-policy.service';
+import {
+  conferirDadosDoCadastro,
+  traduzirRecusaDoProvedor,
+} from './onboarding-dados.util';
 import { FiscalEnvironment } from '@prisma/client';
 import * as crypto from 'crypto';
+
+/**
+ * Uma configuração que ficou presa em PROVISIONING (processo derrubado no meio
+ * da chamada ao provedor) travava o cliente para sempre: o banner girava e o
+ * reenvio batia em "já está em andamento". Passado esse tempo, a tentativa
+ * anterior conta como perdida e o cliente pode reenviar.
+ */
+const PROVISIONAMENTO_EM_VOO_MS = 10 * 60 * 1000;
 
 @Injectable()
 export class FiscalOnboardingService {
@@ -30,6 +42,23 @@ export class FiscalOnboardingService {
   ) {}
 
   async submitOnboarding(companyId: string, dto: FiscalOnboardingDto) {
+    if (!companyId) {
+      throw new BadRequestException(
+        'Entre na conta da empresa para configurar o módulo fiscal.',
+      );
+    }
+
+    // Antes de gastar uma chamada ao provedor: o que o cliente consegue
+    // corrigir sozinho volta como erro do formulário, com o nome do campo.
+    const problemas = conferirDadosDoCadastro(dto);
+    if (problemas.length > 0) {
+      throw new BadRequestException(
+        problemas.length === 1
+          ? problemas[0]
+          : `Corrija estes campos antes de continuar: ${problemas.join(' ')}`,
+      );
+    }
+
     if (dto.certificate) {
       const validation = validatePfxCertificateCnpj(
         dto.certificate,
@@ -56,7 +85,25 @@ export class FiscalOnboardingService {
     }
 
     if (existing?.status === 'PROVISIONING') {
-      throw new BadRequestException('Configuração fiscal já está em andamento');
+      const criadoEm = existing.createdAt
+        ? new Date(existing.createdAt).getTime()
+        : NaN;
+      const emVoo =
+        !Number.isFinite(criadoEm) ||
+        Date.now() - criadoEm < PROVISIONAMENTO_EM_VOO_MS;
+
+      if (emVoo) {
+        throw new BadRequestException(
+          'Configuração fiscal já está em andamento',
+        );
+      }
+    }
+
+    if (existing?.status === 'PROVISIONING') {
+      await this.markForReview(
+        existing.id,
+        'A tentativa anterior não chegou ao fim e foi substituída por esta.',
+      );
     }
 
     // Create the onboarding request
@@ -101,6 +148,7 @@ export class FiscalOnboardingService {
       return {
         status: 'PENDING_REVIEW',
         message: reviewMessage,
+        corrigivelPeloCliente: this.ehCorrigivelPeloCliente(reviewMessage),
         onboardingId: request.id,
       };
     }
@@ -113,7 +161,21 @@ export class FiscalOnboardingService {
       return INVOICY_COMPANY_LINKED_TO_ANOTHER_PARTNER_MESSAGE;
     }
 
+    // Recusa de dado: o cliente corrige e reenvia. Esconder o motivo atrás de
+    // "aguarde" deixava a conta parada até alguém da equipe reparar na fila.
+    const recusa = traduzirRecusaDoProvedor(errorMessage);
+    if (recusa) return recusa;
+
     return 'Dados recebidos com sucesso. A configuracao sera concluida pela equipe Atrupe em breve.';
+  }
+
+  /** Diz se a pendência depende de um campo do formulário, e não da equipe. */
+  private ehCorrigivelPeloCliente(mensagem?: string | null): boolean {
+    if (!mensagem) return false;
+    if (mensagem.includes(INVOICY_COMPANY_LINKED_TO_ANOTHER_PARTNER_MESSAGE)) {
+      return false;
+    }
+    return mensagem.startsWith('O emissor de notas recusou o cadastro');
   }
 
   private async autoProvision(request: any, dto: FiscalOnboardingDto) {
@@ -590,6 +652,15 @@ export class FiscalOnboardingService {
       this.logger.warn(
         `Pending fiscal onboarding reconciliation failed for company ${request.companyId}: ${error.message}`,
       );
+
+      // Se o provedor recusou um campo, o cliente precisa saber qual: sem isto
+      // a pendência continuaria com a mensagem genérica da primeira tentativa.
+      const recusa = traduzirRecusaDoProvedor(error.message || '');
+      if (recusa && recusa !== request.errorMessage) {
+        await this.markForReview(request.id, recusa);
+        request.errorMessage = recusa;
+      }
+
       return false;
     }
   }
@@ -602,6 +673,10 @@ export class FiscalOnboardingService {
   private async sinceFiscalReset(
     companyId: string,
   ): Promise<{ createdAt?: { gt: Date } }> {
+    // Quem entra pelo Super Admin não tem empresa na sessão, e a consulta sem
+    // id derrubava a tela inteira com 500.
+    if (!companyId) return {};
+
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
       select: { fiscalResetAt: true },
@@ -612,13 +687,35 @@ export class FiscalOnboardingService {
   }
 
   async getStatus(companyId: string) {
+    if (!companyId) {
+      return { status: 'NOT_STARTED', hasConfig: false };
+    }
+
+    // Os dados do cadastro entram aqui porque tryActivatePendingReview reenvia
+    // o pedido ao provedor: com o select curto de antes ele recebia um objeto
+    // sem CNPJ e morria em "Cannot read properties of undefined", deixando o
+    // cliente preso no banner de "em configuração".
     const request = await this.prisma.fiscalOnboardingRequest.findFirst({
       where: { companyId, ...(await this.sinceFiscalReset(companyId)) },
       select: {
         id: true,
+        companyId: true,
         status: true,
         createdAt: true,
         errorMessage: true,
+        cnpj: true,
+        razaoSocial: true,
+        nomeFantasia: true,
+        ie: true,
+        im: true,
+        uf: true,
+        codigoIbge: true,
+        cep: true,
+        logradouro: true,
+        numero: true,
+        bairro: true,
+        cidade: true,
+        complemento: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -657,13 +754,18 @@ export class FiscalOnboardingService {
         };
       }
 
-      const activated = await this.tryActivatePendingReview(request);
-      if (activated) {
-        return {
-          status: 'ACTIVE',
-          hasConfig: true,
-          createdAt: request.createdAt,
-        };
+      // Reenviar um cadastro que o provedor recusou por causa de um campo só
+      // repetiria a recusa a cada consulta de status. Esse caso espera a
+      // correção do cliente.
+      if (!this.ehCorrigivelPeloCliente(request.errorMessage)) {
+        const activated = await this.tryActivatePendingReview(request);
+        if (activated) {
+          return {
+            status: 'ACTIVE',
+            hasConfig: true,
+            createdAt: request.createdAt,
+          };
+        }
       }
     }
 
@@ -673,6 +775,9 @@ export class FiscalOnboardingService {
       createdAt: request.createdAt,
       errorMessage:
         request.status === 'PENDING_REVIEW' ? request.errorMessage : undefined,
+      corrigivelPeloCliente:
+        request.status === 'PENDING_REVIEW' &&
+        this.ehCorrigivelPeloCliente(request.errorMessage),
     };
   }
 
@@ -808,7 +913,10 @@ export class FiscalOnboardingService {
 
       return { success: true, message: 'Auto-provisioning succeeded on retry' };
     } catch (error) {
-      await this.markForReview(requestId, error.message);
+      await this.markForReview(
+        requestId,
+        this.getPendingReviewMessage(error.message || ''),
+      );
       throw error;
     }
   }
