@@ -109,9 +109,7 @@ export class DigitalPrintService {
     });
     if (!product) throw new NotFoundException('Produto não encontrado');
     if (product.structure !== 'SHEET') {
-      throw new BadRequestException(
-        'O tamanho final é do Produto de gráfica',
-      );
+      throw new BadRequestException('O tamanho final é do Produto de gráfica');
     }
     const width = dto.width ?? null;
     const height = dto.height ?? null;
