@@ -9,6 +9,11 @@ import { PrismaService } from 'nestjs-prisma';
 import { SupplierFilterDTO } from './dto/filter.dto';
 import { ClientStatus, OwnerType, Prisma } from '@prisma/client';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
+import {
+  hasLetters,
+  likePattern,
+  plainColumn,
+} from 'src/shared/accent-insensitive';
 
 const EXPORT_LIMIT = '10000';
 
@@ -255,6 +260,29 @@ export class SupplierService {
     }
   }
 
+  /**
+   * Os fornecedores da empresa cujo nome, razão social ou apelido contém o
+   * texto, sem diferenciar acento. Sem empresa no filtro, não consulta.
+   */
+  private async idsByPlainName(
+    companyId: string | undefined,
+    search: string,
+  ): Promise<string[]> {
+    if (!companyId || !hasLetters(search)) return [];
+    const pattern = likePattern(search);
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id FROM suppliers
+      WHERE "companyId" = ${companyId}
+        AND (
+          ${plainColumn('name')} LIKE ${pattern}
+          OR ${plainColumn('corporateName')} LIKE ${pattern}
+          OR ${plainColumn('nickname')} LIKE ${pattern}
+        )
+      LIMIT 2000
+    `);
+    return rows.map((row) => row.id);
+  }
+
   async findAll(filter: SupplierFilterDTO) {
     try {
       let where = {};
@@ -264,10 +292,16 @@ export class SupplierService {
       if (filter.search) {
         // Normalizar busca para documentos (remover pontuação)
         const normalizedSearch = this.normalizeDocument(filter.search);
+        // Pelo nome, a busca não diferencia acento: "Ag" encontra "Água"
+        const byName = await this.idsByPlainName(
+          filter.companyId,
+          filter.search,
+        );
 
         where = {
           ...where,
           OR: [
+            ...(byName.length ? [{ id: { in: byName } }] : []),
             { name: { contains: filter.search, mode: 'insensitive' } },
             { corporateName: { contains: filter.search, mode: 'insensitive' } },
             { email: { contains: filter.search, mode: 'insensitive' } },
