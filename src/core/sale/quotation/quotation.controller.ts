@@ -125,12 +125,15 @@ const CREDIT_MONEY_FIELDS = [
   'amount',
 ];
 
-// O terceirizado avulso (LOOSE) existe já no START (T-5); processo e produto
-// do catálogo dentro do item pedem a composição
-const lineFeatures = (dto: ItemLineDto) =>
+// O terceirizado avulso (LOOSE) existe já no START (T-5). O produto do
+// catálogo dentro do item (PART) vale em todos os planos, o START inclusive
+// (Maicol, 21/12/2026). O processo dentro do item pede a composição
+const lineFeatures = (dto: ItemLineDto): string | string[] | null =>
   dto.kind === 'LOOSE'
     ? ['outsourced_item', 'product_composition']
-    : 'product_composition';
+    : dto.kind === 'PART'
+      ? null
+      : 'product_composition';
 
 @ApiTags('Orçamentos')
 @UseGuards(JwtAuthGuard, BlockLevelGuard, PermissionsGuard)
@@ -765,10 +768,10 @@ export class QuotationController {
     @Req() req,
   ) {
     await this.validateOwnership(id, req.user, 'edit');
-    await this.planControlService.enforceFeature(
-      req.user.companyId,
-      lineFeatures(dto),
-    );
+    const needed = lineFeatures(dto);
+    if (needed) {
+      await this.planControlService.enforceFeature(req.user.companyId, needed);
+    }
     return this.lines.preview(
       id,
       itemId,
@@ -787,10 +790,10 @@ export class QuotationController {
     @Req() req,
   ) {
     await this.validateItemEdit(id, req.user);
-    await this.planControlService.enforceFeature(
-      req.user.companyId,
-      lineFeatures(dto),
-    );
+    const needed = lineFeatures(dto);
+    if (needed) {
+      await this.planControlService.enforceFeature(req.user.companyId, needed);
+    }
     return this.lines.add(
       id,
       itemId,
