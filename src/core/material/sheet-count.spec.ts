@@ -1,7 +1,6 @@
 import {
   PAPER_WITHOUT_SHEET,
   PIECE_DOES_NOT_FIT,
-  PIECE_WITHOUT_MEASURE,
   itemSheetCount,
   sheetCountOf,
 } from './sheet-count';
@@ -87,12 +86,12 @@ describe('contagem de folhas', () => {
     });
   });
 
-  it('sem a medida da peça, ou sem a folha, não há contagem', () => {
+  it('sem a medida da peça, a peça é a folha inteira; sem a folha, não há contagem', () => {
     expect(sheetCountOf({ width: 90, height: null }, sra3, 10)).toEqual({
       paperName: 'Couché 300 g',
-      piecesPerSheet: null,
-      sheets: null,
-      warning: PIECE_WITHOUT_MEASURE,
+      piecesPerSheet: 1,
+      sheets: 10,
+      warning: null,
     });
     expect(
       sheetCountOf(

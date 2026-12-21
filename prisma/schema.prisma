@@ -821,6 +821,10 @@ model Asset {
   /// A máquina offset (OF-7): formato, pinça, torres, acerto, chapa; nulo
   /// no bem que não é máquina offset
   offset                     Json?
+  /// A impressora digital (gráfica rápida no PRO, 18/12/2026): qual
+  /// configuração é o print colorido, qual é o preto e os papéis que ela
+  /// usa; nulo no bem que não é impressora digital
+  digitalPrint               Json?
   /// Venda do bem (P-25): valor, resultado e a receita lançada
   soldAt                     DateTime?
   saleValue                  Int?
@@ -851,6 +855,10 @@ model AssetGroup {
   priceRule MaterialPriceRule @default(FIXED)
   salePrice Int?
   profit    Int?
+  /// O preço de cada modo de trabalho do grupo de máquinas com configuração
+  /// (18/12/2026): { "<modo>": { rule, price, profit } }, no mesmo formato
+  /// do preço do grupo. Nulo no grupo de bens sem configuração
+  modePrices Json?
   createdAt DateTime          @default(now())
   updatedAt DateTime          @updatedAt
   company   Company           @relation(fields: [companyId], references: [id])
@@ -2122,6 +2130,22 @@ model Product {
   /// Gráfica rápida (12/11/2026): sangria por lado em mm e folhas de acerto; nulo = a do setor
   bleedMm              Float?
   setupSheets          Int?
+  /// Gráfica rápida (20/12/2026): o tamanho da peça muda a cada pedido e o
+  /// vendedor informa a medida no orçamento. Falso: a peça é a folha
+  /// inteira, ou tem o tamanho fixo gravado na unidade de venda
+  freePieceSize        Boolean             @default(false)
+  /// Complemento (Maicol, 20/12/2026): o que se acrescenta a um item depois
+  /// de lançado (acabamento, pedágio, hospedagem). Tem o preço tabelado como
+  /// um produto, não aparece na lista de produtos nem na busca do orçamento:
+  /// entra pelo item do produto que o oferece
+  isComplement         Boolean             @default(false)
+  /// O complemento usa a medida e a quantidade do item em que entra; falso,
+  /// o vendedor informa no pedido
+  complementFollowsItem Boolean            @default(true)
+  /// Os complementos que este produto oferece, e os produtos que oferecem
+  /// este complemento
+  complements          ProductComplement[] @relation("ProductComplements")
+  complementOf         ProductComplement[] @relation("ComplementOf")
   /// Locação (área 14, 28/11/2026): os dias do período do produto sem
   /// variação; com variações, cada uma tem os seus
   rentalDays           Int?
@@ -2197,7 +2221,7 @@ model Material {
   productionMaterial Boolean              @default(true)
   priceRule          MaterialPriceRule    @default(FIXED)
   /// Nulos quando há variação: custo e preço vivem em cada marca × cor
-  cost               Int?
+  cost               Float?
   price              Int?
   /// Lucro informado no preço variável, em décimos de ponto (300 = 30,0 %)
   desiredMargin      Int?
@@ -2254,7 +2278,7 @@ model MaterialVariation {
   color          String
   /// marca|cor sem acento e sem caixa: a combinação é única no material
   matchKey       String
-  cost           Int?
+  cost           Float?
   price          Int?
   desiredMargin  Int?
   costUpdatedAt  DateTime?
@@ -2291,7 +2315,7 @@ model ProductVariation {
   productId      String
   name           String
   /// Centavos por unidade comercial; nulo vale o preço do produto
-  unitPrice      Int?
+  unitPrice      Float?
   position       Int                @default(0)
   /// O papel da variação (Papéis no LITE, PO 13/10/2026): um material da
   /// empresa com a forma SHEET. A contagem de folhas do item lê a folha e a
@@ -2316,6 +2340,22 @@ model ProductVariation {
   @@map("product_variations")
 }
 
+/// O complemento que o produto oferece (20/12/2026): o mesmo complemento
+/// serve a vários produtos, e o preço dele é um só.
+model ProductComplement {
+  id           String   @id @default(uuid())
+  productId    String
+  complementId String
+  position     Int      @default(0)
+  createdAt    DateTime @default(now())
+  product      Product  @relation("ProductComplements", fields: [productId], references: [id], onDelete: Cascade)
+  complement   Product  @relation("ComplementOf", fields: [complementId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, complementId])
+  @@index([complementId])
+  @@map("product_complements")
+}
+
 /// Preço por faixa de quantidade (FQ-1 a FQ-4): tabela de preço, não
 /// desconto. Sem variação, é a tabela do produto.
 model ProductPriceTier {
@@ -2325,7 +2365,7 @@ model ProductPriceTier {
   /// A faixa vale a partir desta quantidade
   from        Int
   /// Centavos por unidade comercial, sem arredondar para reais
-  unitPrice   Int
+  unitPrice   Float
   createdAt   DateTime          @default(now())
   product     Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
   variation   ProductVariation? @relation(fields: [variationId], references: [id], onDelete: Cascade)

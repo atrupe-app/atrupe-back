@@ -559,6 +559,24 @@ export class ProductionStageService {
                 select: { quantity: true, width: true, height: true },
                 orderBy: { createdAt: 'asc' },
               },
+              // Os complementos do item e a etapa de cada um (20/12/2026):
+              // o setor vê o que vai fazer naquele trabalho
+              lines: {
+                where: { product: { isComplement: true } },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                  name: true,
+                  product: {
+                    select: {
+                      items: {
+                        orderBy: { position: 'asc' },
+                        take: 1,
+                        select: { sectorId: true },
+                      },
+                    },
+                  },
+                },
+              },
               quotation: {
                 select: {
                   id: true,
@@ -636,6 +654,11 @@ export class ProductionStageService {
           client: quotation.client?.name ?? null,
           description: quotation.description,
           item: row.quotationProduct.description ?? '',
+          // O que este setor faz a mais neste item: os complementos da etapa
+          // dele. Dois do mesmo setor ficam no mesmo trabalho
+          complements: (row.quotationProduct.lines ?? [])
+            .filter((line) => line.product?.items[0]?.sectorId === row.stageId)
+            .map((line) => line.name),
           measure: workMeasure(
             row.quotationProduct.quantity,
             row.quotationProduct.items,

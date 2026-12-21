@@ -59,6 +59,76 @@ describe('ProductCatalogService', () => {
     );
   });
 
+  // 21/12/2026: a cópia do produto de gráfica nascia Padrão, com as
+  // combinações sem as cores e sem os complementos
+  it('duplicar o produto de gráfica mantém o tipo, as cores e os complementos', async () => {
+    const tx = {
+      product: { create: jest.fn().mockResolvedValue({ id: 'novo' }) },
+      productVariation: { create: jest.fn().mockResolvedValue({ id: 'v-2' }) },
+      productComplement: { createMany: jest.fn() },
+      productPriceTier: { createMany: jest.fn() },
+    };
+    const prisma = {
+      product: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'pr-1',
+          code: 'FOLD',
+          structure: 'SHEET',
+          bleedMm: 3,
+          setupSheets: 2,
+          freePieceSize: true,
+          minQuantity: 10,
+          isComplement: false,
+          items: [],
+          fiscalData: null,
+          stRules: [],
+          priceTiers: [],
+          variations: [
+            {
+              id: 'v-1',
+              name: 'Couché · 4x0',
+              unitPrice: 150,
+              position: 0,
+              paperId: 'p-1',
+              colors: '4x0',
+            },
+          ],
+          complements: [{ complementId: 'comp-1', position: 0 }],
+        }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      $transaction: jest.fn((run: (client: typeof tx) => unknown) => run(tx)),
+    };
+    const service = new ProductCatalogService(
+      prisma as any,
+      {} as any,
+      { findOne: jest.fn().mockResolvedValue({ id: 'novo' }) } as any,
+      { hasFeature: jest.fn().mockResolvedValue(false) } as any,
+    );
+
+    await service.duplicate('c-1', 'pr-1', 'Folder (cópia)');
+
+    expect(tx.product.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          structure: 'SHEET',
+          bleedMm: 3,
+          setupSheets: 2,
+          freePieceSize: true,
+          minQuantity: 10,
+        }),
+      }),
+    );
+    expect(tx.productVariation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ paperId: 'p-1', colors: '4x0' }),
+      }),
+    );
+    expect(tx.productComplement.createMany).toHaveBeenCalledWith({
+      data: [{ productId: 'novo', complementId: 'comp-1', position: 0 }],
+    });
+  });
+
   // A trava do tipo (25/11/2026): a tela e o PATCH contam igual
   it('onde é usado conta os itens vendidos pelo mesmo filtro da trava', async () => {
     const prisma = {

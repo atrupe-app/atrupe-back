@@ -31,10 +31,17 @@ describe('buildProductListWhere: composição', () => {
     expect(where.AND).toHaveLength(2);
   });
 
-  it('sem os filtros novos, nada muda', () => {
+  it('sem os filtros novos, a lista traz os produtos e não os complementos', () => {
     expect(buildProductListWhere({ companyId: 'c-1' })).toEqual({
       companyId: 'c-1',
       isActive: true,
+      isComplement: false,
     });
+  });
+
+  it('com o filtro, traz só os complementos', () => {
+    expect(
+      buildProductListWhere({ companyId: 'c-1', complement: true }),
+    ).toMatchObject({ isComplement: true });
   });
 });

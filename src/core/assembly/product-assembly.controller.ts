@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Logger,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -28,6 +29,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt.guard';
 import { RequiresFeature } from '../plan/decorators/requires-feature.decorator';
 import { FeatureGuard } from '../plan/guards/feature.guard';
 import { PlanControlService } from '../plan/plan-control.service';
+import { DigitalPrintService } from '../print/digital.service';
 import {
   FIELD_NOT_FOUND,
   FORMULA_NOT_FOUND,
@@ -36,6 +38,7 @@ import {
 } from './composition-lines';
 import {
   AssemblyQueryDto,
+  PriceGridQueryDto,
   CreateAssemblyVariationDto,
   CreateBlockDto,
   NextStepQueryDto,
@@ -51,7 +54,9 @@ import {
   UpdateBlockDto,
   VariationRefDto,
   AdoptSuggestedPriceDto,
+  StartPrintDto,
 } from './dto/assembly.dto';
+import { PrintStartService } from './print-start.service';
 import {
   BLOCK_NOT_FOUND,
   PRODUCT_NOT_FOUND,
@@ -88,11 +93,35 @@ const FormulaId = uuid(FORMULA_NOT_FOUND);
 @RequiresFeature('cost_base')
 @Controller('product')
 export class ProductAssemblyController {
+  private readonly logger = new Logger(ProductAssemblyController.name);
+
   constructor(
     private readonly service: ProductAssemblyService,
     private readonly abacService: AbacService,
     private readonly planControl: PlanControlService,
+    private readonly printStart: PrintStartService,
+    private readonly digitalPrint: DigitalPrintService,
   ) {}
+
+  /**
+   * Depois de mexer nas linhas da composição padrão, a tabela de papel e
+   * cores do produto do tipo Gráfica acompanha (Maicol, 20/12/2026). A
+   * falha aqui não desfaz o que a pessoa acabou de gravar.
+   */
+  private async tabled<T>(
+    ctx: { companyId: string; productId: string; variationId?: string | null },
+    result: T,
+  ): Promise<T> {
+    if (ctx.variationId) return result;
+    try {
+      await this.digitalPrint.syncTable(ctx.companyId, ctx.productId);
+    } catch (error) {
+      this.logger.warn(
+        `Tabela de papel e cores não acompanhou o produto ${ctx.productId}: ${(error as Error).message}`,
+      );
+    }
+    return result;
+  }
 
   private async ctx(
     req: any,
@@ -121,6 +150,28 @@ export class ProductAssemblyController {
       query,
       { values: await canViewValues(req, this.abacService) },
     );
+  }
+
+  @Get(':id/assembly/price-grid')
+  @HasPermission('view', COMPOSITION_KEY)
+  @ApiOperation({
+    summary:
+      'Custo e preço sugerido por variação e por quantidade, para a tabela de preço',
+  })
+  async priceGrid(
+    @Req() req,
+    @Param('id', ProductId) id: string,
+    @Query() query: PriceGridQueryDto,
+  ) {
+    // Custo é valor: sem a permissão, a tabela segue sem a referência
+    if (!(await canViewValues(req, this.abacService))) {
+      return { available: false, measure: null, rows: [] };
+    }
+    const quantities = (query.quantities ?? '')
+      .split(',')
+      .map((value) => Number(value))
+      .filter((value) => value > 0);
+    return this.service.priceGrid(await this.ctx(req, id), quantities);
   }
 
   @Get(':id/assembly/next-step')
@@ -185,6 +236,32 @@ export class ProductAssemblyController {
     );
   }
 
+  /* ---------------------------------------------------------- impressão */
+
+  @Get(':id/assembly/printer')
+  @HasPermission('view', COMPOSITION_KEY)
+  @ApiOperation({
+    summary: 'As impressoras que o produto do tipo Gráfica pode usar',
+  })
+  async printers(@Req() req, @Param('id', ProductId) id: string) {
+    const ctx = await this.ctx(req, id, null);
+    return this.printStart.printers(ctx.companyId);
+  }
+
+  @Post(':id/assembly/print')
+  @HasPermission('edit', COMPOSITION_KEY)
+  @ApiOperation({
+    summary: 'Acrescenta a etapa de impressão: papel e prints da impressora',
+  })
+  async startPrint(
+    @Req() req,
+    @Param('id', ProductId) id: string,
+    @Body() dto: StartPrintDto,
+  ) {
+    const ctx = await this.ctx(req, id, null);
+    return this.tabled(ctx, await this.printStart.start(ctx, dto.resourceId));
+  }
+
   /* ------------------------------------------------------------- etapas */
 
   @Post(':id/assembly/block')
@@ -233,10 +310,9 @@ export class ProductAssemblyController {
     @Param('blockId', BlockId) blockId: string,
     @Query() query: VariationRefDto,
   ) {
-    await this.service.removeBlock(
-      await this.ctx(req, id, query.variationId),
-      blockId,
-    );
+    const ctx = await this.ctx(req, id, query.variationId);
+    await this.service.removeBlock(ctx, blockId);
+    await this.tabled(ctx, null);
   }
 
   @Post(':id/assembly/block/:blockId/restore-process-lines')
@@ -248,9 +324,10 @@ export class ProductAssemblyController {
     @Param('blockId', BlockId) blockId: string,
     @Body() dto: VariationRefDto,
   ) {
-    return this.service.restoreProcessLines(
-      await this.ctx(req, id, dto.variationId),
-      blockId,
+    const ctx = await this.ctx(req, id, dto.variationId);
+    return this.tabled(
+      ctx,
+      await this.service.restoreProcessLines(ctx, blockId),
     );
   }
 
@@ -265,11 +342,8 @@ export class ProductAssemblyController {
     @Param('blockId', BlockId) blockId: string,
     @Body() dto: ProductCreateLineDto,
   ) {
-    return this.service.addLine(
-      await this.ctx(req, id, dto.variationId),
-      blockId,
-      dto,
-    );
+    const ctx = await this.ctx(req, id, dto.variationId);
+    return this.tabled(ctx, await this.service.addLine(ctx, blockId, dto));
   }
 
   @Patch(':id/assembly/block/:blockId/line/:lineId')
@@ -282,11 +356,10 @@ export class ProductAssemblyController {
     @Param('lineId', LineId) lineId: string,
     @Body() dto: ProductUpdateLineDto,
   ) {
-    return this.service.updateLine(
-      await this.ctx(req, id, dto.variationId),
-      blockId,
-      lineId,
-      dto,
+    const ctx = await this.ctx(req, id, dto.variationId);
+    return this.tabled(
+      ctx,
+      await this.service.updateLine(ctx, blockId, lineId, dto),
     );
   }
 
@@ -300,11 +373,8 @@ export class ProductAssemblyController {
     @Param('lineId', LineId) lineId: string,
     @Body() dto: VariationRefDto,
   ) {
-    return this.service.resetLine(
-      await this.ctx(req, id, dto.variationId),
-      blockId,
-      lineId,
-    );
+    const ctx = await this.ctx(req, id, dto.variationId);
+    return this.tabled(ctx, await this.service.resetLine(ctx, blockId, lineId));
   }
 
   @Delete(':id/assembly/block/:blockId/line/:lineId')
@@ -318,11 +388,9 @@ export class ProductAssemblyController {
     @Param('lineId', LineId) lineId: string,
     @Query() query: VariationRefDto,
   ) {
-    await this.service.removeLine(
-      await this.ctx(req, id, query.variationId),
-      blockId,
-      lineId,
-    );
+    const ctx = await this.ctx(req, id, query.variationId);
+    await this.service.removeLine(ctx, blockId, lineId);
+    await this.tabled(ctx, null);
   }
 
   @Post(':id/assembly/block/:blockId/line/:lineId/option')
@@ -335,11 +403,10 @@ export class ProductAssemblyController {
     @Param('lineId', LineId) lineId: string,
     @Body() dto: ProductCreateOptionDto,
   ) {
-    return this.service.addOption(
-      await this.ctx(req, id, dto.variationId),
-      blockId,
-      lineId,
-      dto,
+    const ctx = await this.ctx(req, id, dto.variationId);
+    return this.tabled(
+      ctx,
+      await this.service.addOption(ctx, blockId, lineId, dto),
     );
   }
 
@@ -355,12 +422,9 @@ export class ProductAssemblyController {
     @Param('optionId', OptionId) optionId: string,
     @Query() query: VariationRefDto,
   ) {
-    await this.service.removeOption(
-      await this.ctx(req, id, query.variationId),
-      blockId,
-      lineId,
-      optionId,
-    );
+    const ctx = await this.ctx(req, id, query.variationId);
+    await this.service.removeOption(ctx, blockId, lineId, optionId);
+    await this.tabled(ctx, null);
   }
 
   /* --------------------------------------------- campos do orçamento */

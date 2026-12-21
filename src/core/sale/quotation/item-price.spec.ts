@@ -39,6 +39,33 @@ describe('priceSimpleItem: a conta do formulário do item no servidor', () => {
     expect(price.rules).toEqual(['quantidade mínima de 0,5 m²']);
   });
 
+  it('preço com fração de centavo: o total do pedido é que se arredonda', () => {
+    // 1.000 cartões a R$ 0,105 (10,5 centavos): R$ 105,00, e não R$ 100 nem R$ 110
+    const tiered = priceSimpleItem({
+      unitKind: 'UNITY',
+      catalogUnitCost: 20,
+      measure: {},
+      quantity: 1000,
+      tiers: [
+        { from: 100, unitPrice: 12.3 },
+        { from: 1000, unitPrice: 10.5 },
+      ],
+    });
+    expect(tiered.total).toBe(10_500);
+    // Na tela o unitário aparece com duas casas
+    expect(tiered.unitPrice).toBe(11);
+
+    // 333 unidades a R$ 0,0644: R$ 21,4452 vira R$ 21,45
+    const variation = priceSimpleItem({
+      unitKind: 'UNITY',
+      catalogUnitCost: 20,
+      measure: {},
+      quantity: 333,
+      variation: { name: 'Couché 300 g · 4x4', unitPrice: 6.44 },
+    });
+    expect(variation.total).toBe(2_145);
+  });
+
   it('abaixo da tiragem mínima, vale o preço da faixa do mínimo', () => {
     // Pediu 200 com tiragem mínima de 500: paga os 500 da faixa de 500
     const price = priceSimpleItem({

@@ -2,6 +2,7 @@ import {
   ArrayNotEmpty,
   IsArray,
   IsInt,
+  IsNumber,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -16,6 +17,9 @@ const trimAll = ({ value }: { value: unknown }) =>
     : value;
 
 const CENTS = 'O valor vai em centavos, sem casas decimais.';
+/** O custo aceita fração de centavo (18/12/2026): a folha de R$ 0,045. */
+const COST_CENTS =
+  'O custo vai em centavos, com até duas casas de fração de centavo.';
 
 /** Cria em lote as combinações marca × cor, todas com o mesmo custo (MT-3). */
 export class CreateMaterialVariationsDto {
@@ -36,7 +40,7 @@ export class CreateMaterialVariationsDto {
   colors: string[];
 
   @IsOptional()
-  @IsInt({ message: CENTS })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: COST_CENTS })
   @Min(0)
   @ApiProperty({ required: false, nullable: true, example: 1250 })
   cost?: number | null;
@@ -51,7 +55,7 @@ export class CreateMaterialVariationsDto {
 /** Custo e preço de uma combinação (MT-4): nulo = sem definição. */
 export class UpdateMaterialVariationDto {
   @IsOptional()
-  @IsInt({ message: CENTS })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: COST_CENTS })
   @Min(0)
   @ApiProperty({ required: false, nullable: true, example: 1420 })
   cost?: number | null;

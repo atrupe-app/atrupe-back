@@ -1,10 +1,21 @@
 import { Injectable } from '@nestjs/common';
-import { CostCriterion, Prisma } from '@prisma/client';
+import {
+  AssetUnit,
+  CostCriterion,
+  MaterialPriceRule,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { ASSET_INCLUDE, computeAsset } from '../asset/asset.service';
 import { chargesTotalOf } from '../pricing/pricing-math';
 import { PricingParametersService } from '../pricing/pricing-parameters.service';
 import { activityHoursOf } from '../asset/asset-math';
+import {
+  GroupMember,
+  groupModeRef,
+  groupModes,
+  groupUnitCost,
+} from '../asset/group-cost';
 import {
   employeeTotalsOf,
   PayrollLine,
@@ -90,6 +101,44 @@ export const manualSharesOf = (value: unknown) =>
  * entre equipamentos e a mão de obra. Todas as rotas leem daqui, para cada
  * número ter uma fonte só (SEG-1).
  */
+/** A máquina como a precificação e a composição leem. */
+export type MachineLine = {
+  /** `setup:<id>`, `group:<id>` ou `groupmode:<grupo>~<modo>` */
+  id: string;
+  kind: 'setup' | 'group' | 'groupmode';
+  refId: string;
+  name: string;
+  code: string | null;
+  sector: string | null;
+  unit: AssetUnit;
+  cost: number | null;
+  rule: MaterialPriceRule;
+  price: number | null;
+  profit: number | null;
+};
+
+export type ModePrice = {
+  rule: MaterialPriceRule;
+  price: number | null;
+  profit: number | null;
+};
+
+/** O preço gravado de cada modo do grupo; o que não for preço é descartado. */
+export const modePricesOf = (raw: unknown): Record<string, ModePrice> => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, ModePrice> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const item = value as Record<string, unknown>;
+    out[key] = {
+      rule: item.rule === 'VARIABLE' ? 'VARIABLE' : 'FIXED',
+      price: typeof item.price === 'number' ? item.price : null,
+      profit: typeof item.profit === 'number' ? item.profit : null,
+    };
+  }
+  return out;
+};
+
 @Injectable()
 export class CostBaseSnapshotService {
   constructor(
@@ -382,24 +431,45 @@ export class CostBaseSnapshotService {
         priceRule: true,
         salePrice: true,
         profit: true,
+        modePrices: true,
         sector: { select: { name: true } },
       },
     });
-    const byGroup = new Map<string, number[]>();
-    const lines = [];
+    const byGroup = new Map<string, GroupMember[]>();
+    const lines: MachineLine[] = [];
+    // Grupo de uma máquina só não é grupo (18/12/2026): a máquina aparece
+    // com o nome dela, e o grupo passa a valer com a segunda
+    const machinesIn = new Map<string, number>();
+    for (const { row } of snapshot.assets) {
+      if (row.groupId && row.detailed && row.setups.length) {
+        machinesIn.set(row.groupId, (machinesIn.get(row.groupId) ?? 0) + 1);
+      }
+    }
+    const alone = (groupId: string | null) =>
+      !!groupId && machinesIn.get(groupId) === 1;
     for (const { row } of snapshot.assets) {
       const computed = computeAsset(
         row,
         snapshot.today,
         poolShare.get(row.id) ?? 0,
       );
-      if (row.groupId) {
-        if (computed.unitCost !== null) {
-          byGroup.set(row.groupId, [
-            ...(byGroup.get(row.groupId) ?? []),
-            computed.unitCost,
-          ]);
-        }
+      if (row.groupId && !(alone(row.groupId) && row.setups.length)) {
+        byGroup.set(row.groupId, [
+          ...(byGroup.get(row.groupId) ?? []),
+          {
+            unitCost: computed.unitCost,
+            productivity: computed.productivity,
+            // Só o bem detalhado trabalha por configuração
+            setups: row.detailed
+              ? row.setups.map((setup) => ({
+                  name: setup.name,
+                  unit: setup.unit,
+                  unitCost: computed.setupUnitCosts.get(setup.id) ?? null,
+                  productivity: setup.monthlyProductivity,
+                }))
+              : [],
+          },
+        ]);
         continue;
       }
       if (!row.detailed) continue;
@@ -419,25 +489,47 @@ export class CostBaseSnapshotService {
         });
       }
     }
-    const groupLines = groups.map((group) => {
-      const costs = byGroup.get(group.id) ?? [];
-      return {
-        id: `group:${group.id}`,
-        kind: 'group' as const,
-        refId: group.id,
-        name: group.name,
-        code: null as string | null,
-        sector: group.sector?.name ?? null,
-        unit: group.unit,
-        cost: costs.length
-          ? Math.round(
-              costs.reduce((sum, value) => sum + value, 0) / costs.length,
-            )
-          : null,
-        rule: group.priceRule,
-        price: group.salePrice ?? null,
-        profit: group.profit ?? null,
-      };
+    // O grupo: o custo somado dividido pelo volume somado (18/12/2026). O
+    // grupo de máquinas com configuração responde por modo de trabalho; o
+    // de bens sem configuração (veículos), com uma linha só
+    const groupLines = groups.flatMap((group): MachineLine[] => {
+      const members = byGroup.get(group.id) ?? [];
+      const modes = groupModes(members);
+      if (modes.length) {
+        const prices = modePricesOf(group.modePrices);
+        return modes.map((mode) => {
+          const ref = groupModeRef(group.id, mode.key);
+          const saved = prices[mode.key];
+          return {
+            id: `groupmode:${ref}`,
+            kind: 'groupmode' as const,
+            refId: ref,
+            name: `${group.name} · ${mode.name}`,
+            code: null,
+            sector: group.sector?.name ?? null,
+            unit: mode.unit as AssetUnit,
+            cost: mode.cost,
+            rule: saved?.rule ?? 'FIXED',
+            price: saved?.price ?? null,
+            profit: saved?.profit ?? null,
+          };
+        });
+      }
+      return [
+        {
+          id: `group:${group.id}`,
+          kind: 'group' as const,
+          refId: group.id,
+          name: group.name,
+          code: null,
+          sector: group.sector?.name ?? null,
+          unit: group.unit,
+          cost: groupUnitCost(members),
+          rule: group.priceRule,
+          price: group.salePrice ?? null,
+          profit: group.profit ?? null,
+        },
+      ];
     });
     return [...lines, ...groupLines];
   }

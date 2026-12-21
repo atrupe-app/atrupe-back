@@ -201,6 +201,8 @@ export const LINE_VIEW_SELECT = {
   measure: true,
   processId: true,
   productId: true,
+  // A linha que é um complemento do produto do item (20/12/2026)
+  product: { select: { isComplement: true } },
 } as const;
 
 export const QUOTATION_PRODUCT_SELECT = {

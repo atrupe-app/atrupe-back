@@ -75,7 +75,11 @@ describe('AiService access control', () => {
     };
     const service = new AiService(
       prisma as any,
-      { get: jest.fn() } as any,
+      {
+        get: jest.fn((key: string) =>
+          key === 'ai.apiKey' ? 'chave-de-teste' : undefined,
+        ),
+      } as any,
       new AiSafetyService(),
       tools as any,
       settings as any,
@@ -237,6 +241,25 @@ describe('AiService access control', () => {
       );
       expect(status.quota).toEqual(
         expect.objectContaining({ used: 300, limit: 300 }),
+      );
+    });
+
+    it('provedor fora do ar: PROVIDER_OFF depois da falha, e volta com a resposta boa', async () => {
+      const { service, provider } = makeService(true, { used: 12 });
+      provider.complete.mockRejectedValueOnce(
+        new ServiceUnavailableException('indisponível'),
+      );
+
+      await expect(
+        service.chat({ message: 'Oi' } as any, user),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(service.accessStatus(user)).resolves.toEqual(
+        expect.objectContaining({ enabled: false, reason: 'PROVIDER_OFF' }),
+      );
+
+      await service.chat({ message: 'Oi' } as any, user);
+      await expect(service.accessStatus(user)).resolves.toEqual(
+        expect.objectContaining({ enabled: true }),
       );
     });
 

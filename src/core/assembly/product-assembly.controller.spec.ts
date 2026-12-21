@@ -36,12 +36,14 @@ describe('ProductAssemblyController', () => {
         ),
       } as any,
       planControl as any,
+      service as any,
+      { syncTable: jest.fn().mockResolvedValue(undefined) } as any,
     );
   });
 
   const handlers = () =>
     Object.getOwnPropertyNames(ProductAssemblyController.prototype)
-      .filter((name) => name !== 'constructor' && name !== 'ctx')
+      .filter((name) => !['constructor', 'ctx', 'tabled'].includes(name))
       .map(
         (name) =>
           [name, (ProductAssemblyController.prototype as any)[name]] as const,

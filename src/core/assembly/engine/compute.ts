@@ -15,6 +15,7 @@ import {
   QuoteField,
   ResourceSummary,
   SheetYield,
+  VariationPrint,
 } from './types';
 
 /**
@@ -126,7 +127,12 @@ export const sheetYieldOf = (
   pieceW: number,
   pieceH: number,
   pieces: number,
-  settings: { marginMm?: number; gapMm?: number; wholeSheets?: boolean } = {},
+  settings: {
+    marginMm?: number;
+    gapMm?: number;
+    wholeSheets?: boolean;
+    print?: EngineAssembly['print'];
+  } = {},
 ): SheetYield | null => {
   if (!option.sheet) return null;
   const { width, height } = option.sheet;
@@ -134,24 +140,115 @@ export const sheetYieldOf = (
   const gapMm = settings.gapMm || 0;
   const margin = marginMm / 1000;
   const gap = gapMm / 1000;
-  const firstFit = fitCount(width, height, pieceW, pieceH, margin, gap);
-  const secondFit = fitCount(width, height, pieceH, pieceW, margin, gap);
+  const { print } = settings;
+  const fit = (w: number, h: number) => ({
+    first: fitCount(width, height, w, h, margin, gap),
+    second: fitCount(width, height, h, w, margin, gap),
+  });
+  // O impresso (19/12/2026): a peça entra na folha com a sangria de cada
+  // lado. A peça do tamanho da folha (a impressão A4 no papel A4) não tem
+  // sangria: vale uma por folha
+  const bleed = (print?.bleedMm || 0) / 1000;
+  const grown = bleed > 0 ? fit(pieceW + 2 * bleed, pieceH + 2 * bleed) : null;
+  const bleedFits = !!grown && Math.max(grown.first, grown.second) > 0;
+  const plain = print?.pieceIsSheet
+    ? { first: 1, second: 1 }
+    : fit(pieceW, pieceH);
+  const { first: firstFit, second: secondFit } =
+    bleedFits && !print?.pieceIsSheet ? grown! : plain;
   const perSheet = Math.max(firstFit, secondFit);
-  const sheets = perSheet ? ceilCount(pieces / perSheet) : 0;
+  const run = perSheet ? ceilCount(pieces / perSheet) : 0;
+  // As folhas de acerto entram no trabalho que roda alguma folha
+  const setupSheets = run > 0 ? print?.setupSheets || 0 : 0;
+  const sheets = run + setupSheets;
   return {
     sheetName: option.name,
     firstFit,
     secondFit,
     perSheet,
     sheets,
-    leftover: sheets * perSheet - pieces,
+    leftover: run * perSheet - pieces,
     // Padrão: cobra a folha inteira, porque a sobra raramente se aproveita
     charged:
       settings.wholeSheets === false && perSheet
-        ? round(pieces / perSheet, 3)
+        ? round(pieces / perSheet + setupSheets, 3)
         : sheets,
     marginMm,
     gapMm,
+    ...(print
+      ? {
+          bleedMm: bleedFits && !print.pieceIsSheet ? print.bleedMm : 0,
+          setupSheets,
+        }
+      : {}),
+  };
+};
+
+/* --------------------------------------------------------------------------
+ * Gráfica rápida no PRO (18/12/2026): o print
+ * ------------------------------------------------------------------------ */
+
+/** As fórmulas que contam pela folha escolhida na etapa. */
+const SHEET_FORMULAS = ['SHEET_YIELD', 'PRINT_COLOR', 'PRINT_BLACK'];
+const PRINT_FORMULAS = ['PRINT_COLOR', 'PRINT_BLACK'];
+
+/** A área da folha A4 com folga, em m²: até aqui a folha vale um print. */
+const ONE_PRINT_AREA = 0.07;
+
+/**
+ * Prints por lado da folha: a A4 (ou menor) vale um print; a A3, a Super A3
+ * e a A3+ valem dois.
+ */
+export const printsPerSide = (sheet: { width: number; height: number }) =>
+  sheet.width * sheet.height <= ONE_PRINT_AREA ? 1 : 2;
+
+/**
+ * Quantos lados saem em cor e quantos em preto. Uma cor só é preto; mais de
+ * uma é colorido. Sem as cores da variação vale 4x0: um lado em cor.
+ */
+export const printSides = (print: VariationPrint | null | undefined) => {
+  const sides = print ? [print.frontColors, print.backColors] : [4, 0];
+  return {
+    color: sides.filter((colors) => colors > 1).length,
+    black: sides.filter((colors) => colors === 1).length,
+  };
+};
+
+/**
+ * O papel da variação entra na linha de material que escolhe a folha: é ele
+ * que a etapa usa, esteja ou não entre as opções gravadas.
+ */
+const withVariationPaper = (
+  assembly: EngineAssembly,
+  variation: EngineVariation | null,
+): EngineAssembly => {
+  const paper = variation?.print?.paper;
+  if (!paper?.sheet) return assembly;
+  return {
+    ...assembly,
+    blocks: assembly.blocks.map((block) => ({
+      ...block,
+      lines: block.lines.map((line) => {
+        if (
+          line.kind !== 'MATERIAL' ||
+          line.formula !== 'SHEET_YIELD' ||
+          line.mode === 'LIST' ||
+          !line.options.some((option) => option.sheet)
+        ) {
+          return line;
+        }
+        // A opção gravada do mesmo papel guarda o consumo próprio dela
+        const saved = line.options.find(
+          (option) => option.resourceId === paper.resourceId,
+        );
+        const option = saved ?? paper;
+        return {
+          ...line,
+          options: saved ? line.options : [paper, ...line.options],
+          selectedId: option.id,
+        };
+      }),
+    })),
   };
 };
 
@@ -290,7 +387,7 @@ export const flowOf = (
 export type LaborRef = { id: string; name: string };
 
 export const computeAssembly = (
-  assembly: EngineAssembly,
+  source: EngineAssembly,
   deps: EngineDeps,
   variation: EngineVariation | null = null,
   // Parte dentro de parte tem limite: evita laço se alguém se incluir
@@ -302,6 +399,9 @@ export const computeAssembly = (
 ): ComputedAssembly => {
   const unitSaleOf = (option: EngineOption) =>
     option.unitSale ?? option.unitCost * deps.referenceMarkup;
+  // O papel da variação na linha da folha (gráfica rápida no PRO)
+  const assembly = withVariationPaper(source, variation);
+  const sides = printSides(variation?.print);
   const fields = fieldsWithImplied(assembly);
 
   // Sem preço próprio, a variação vale o preço do produto (PV-4); com tabela
@@ -371,22 +471,21 @@ export const computeAssembly = (
 
       // Aproveitamento de folha (AP-1): as peças são a quantidade da etapa,
       // do tamanho da etapa; a folha vem da opção escolhida
-      const referenceSheet =
-        line.formula === 'SHEET_YIELD'
-          ? selected?.sheet
-            ? selected
-            : block.lines
-                .flatMap((item) => item.options)
-                .find(
-                  (option) =>
-                    option.sheet &&
-                    block.lines.some(
-                      (item) =>
-                        item.formula === 'SHEET_YIELD' &&
-                        item.selectedId === option.id,
-                    ),
-                ) || null
-          : null;
+      const referenceSheet = SHEET_FORMULAS.includes(line.formula)
+        ? selected?.sheet
+          ? selected
+          : block.lines
+              .flatMap((item) => item.options)
+              .find(
+                (option) =>
+                  option.sheet &&
+                  block.lines.some(
+                    (item) =>
+                      item.formula === 'SHEET_YIELD' &&
+                      item.selectedId === option.id,
+                  ),
+              ) || null
+        : null;
       // As regras da folha ficam na linha que escolhe a folha (AP-3, AP-4)
       const sheetLine = referenceSheet
         ? block.lines.find(
@@ -408,6 +507,7 @@ export const computeAssembly = (
               wholeSheets:
                 sheetLine?.chargeWholeSheets ??
                 referenceSheet.sheet?.wholeSheets,
+              print: assembly.print,
             },
           )
         : null;
@@ -458,7 +558,18 @@ export const computeAssembly = (
               ? sheetYield
                 ? sheetYield.charged * calcLine.perUnit
                 : null
-              : lineQuantity(calcLine, blockMeasure, lineExtra, time);
+              : PRINT_FORMULAS.includes(line.formula)
+                ? // O print roda a folha inteira: conta as folhas, não a
+                  // fração cobrada do material
+                  sheetYield && referenceSheet?.sheet
+                  ? sheetYield.sheets *
+                    printsPerSide(referenceSheet.sheet) *
+                    (line.formula === 'PRINT_COLOR'
+                      ? sides.color
+                      : sides.black) *
+                    calcLine.perUnit
+                  : null
+                : lineQuantity(calcLine, blockMeasure, lineExtra, time);
 
       // Pessoas na mão de obra (IP-13): duas pessoas por 30 minutos são 60
       // minutos de mão de obra
