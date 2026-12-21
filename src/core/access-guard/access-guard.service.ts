@@ -8,6 +8,7 @@ import {
   Signal,
   Trail,
   configOf,
+  numbersOutOfRange,
   emptyTrail,
 } from './access-signals';
 
@@ -77,6 +78,12 @@ export class AccessGuardService {
   }
 
   async saveConfig(raw: unknown): Promise<GuardConfig> {
+    const wrong = numbersOutOfRange(raw);
+    if (wrong.length) {
+      throw new BadRequestException(
+        `Não salvou: ${wrong.length === 1 ? 'este número está fora do limite' : 'estes números estão fora do limite'}. ${wrong.join('; ')}.`,
+      );
+    }
     const value = configOf(raw);
     const json = value as unknown as object;
     await this.prisma.systemSetting.upsert({
