@@ -17,6 +17,11 @@ import {
 } from '../sales-settings/sales-settings.service';
 import { ItemLineDto } from './dto/item-line.dto';
 import {
+  VARIATION_WITHOUT_PRICE,
+  isPrintStructure,
+  variationForSale,
+} from '../../product-variation/product-variation.service';
+import {
   AddOutsourcedItemDto,
   PreviewOutsourcedItemDto,
 } from './dto/outsourced-item.dto';
@@ -734,6 +739,7 @@ export class QuotationLinesService {
         companyId: true,
         isActive: true,
         minQuantity: true,
+        structure: true,
         sector: { select: { name: true } },
         items: {
           select: { unitKind: true, unitCost: true },
@@ -763,6 +769,7 @@ export class QuotationLinesService {
       id: product.id,
       companyId: product.companyId,
       isActive: product.isActive,
+      print: isPrintStructure(product.structure),
       sector: product.sector.name,
       // O produto é sempre vendável (IP-14 revisto em 29/10/2026): a
       // composição em montagem não entra no custo; só a aprovada
@@ -791,6 +798,23 @@ export class QuotationLinesService {
     if (!product) throw new NotFoundException('Produto não encontrado');
     if (!product.isActive) bad('Produto inativo não entra no orçamento');
     const { unitKind } = product;
+
+    // A variação de gráfica sem preço não fica à venda, como na inclusão do
+    // item (15/12/2026): dentro do item vale a mesma regra (21/12/2026)
+    const chosen = dto.variationId
+      ? product.variations.find((row) => row.id === dto.variationId)
+      : null;
+    if (
+      chosen &&
+      !variationForSale({
+        print: product.print,
+        productUnitPrice: product.rawUnitCost,
+        unitPrice: chosen.unitPrice,
+        tiers: chosen.tiers.length,
+      })
+    ) {
+      bad(VARIATION_WITHOUT_PRICE);
+    }
 
     // Por área ou por metro, a parte tem medida; por unidade, só quantidade.
     // Acompanhando o item, a medida (ou a quantidade) é a dele: o acabamento

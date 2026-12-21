@@ -13,6 +13,7 @@ import { PrismaService } from 'nestjs-prisma';
 import { Prisma } from '@prisma/client';
 import { ProductSaleService } from '../../assembly/product-sale.service';
 import {
+  VARIATION_WITHOUT_PRICE,
   isPrintStructure,
   variationForSale,
 } from '../../product-variation/product-variation.service';
@@ -83,8 +84,7 @@ export function compositionMeasure(
   };
 }
 
-export const VARIATION_WITHOUT_PRICE =
-  'Esta variação está sem preço e não fica à venda';
+export { VARIATION_WITHOUT_PRICE };
 
 // O item sem produto (material, montado na hora; Fase 4.4 e 4.5)
 /** O que não muda no item da O.S. aprovada (GP-51, 23/11/2026). */
