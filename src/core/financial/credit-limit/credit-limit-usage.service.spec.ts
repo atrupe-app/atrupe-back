@@ -7,12 +7,18 @@ describe('CreditLimitUsageService (usar o limite de crédito, 22/12/2026)', () =
     const planControl = {
       getCompanyPlanInfo: jest.fn().mockResolvedValue(info),
     };
-    const service = new CreditLimitUsageService(prisma as any, planControl as any);
+    const service = new CreditLimitUsageService(
+      prisma as any,
+      planControl as any,
+    );
     return { service, prisma };
   };
 
   it('o plano tem e a empresa não ligou: disponível e desligado', async () => {
-    const { service } = build({ features: {}, turnedOff: ['credit_limit_enforcement'] });
+    const { service } = build({
+      features: {},
+      turnedOff: ['credit_limit_enforcement'],
+    });
     await expect(service.get('c1')).resolves.toEqual({
       available: true,
       enabled: false,
