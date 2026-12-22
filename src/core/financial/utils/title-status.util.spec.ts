@@ -1,5 +1,9 @@
 import { PaymentStatus } from '@prisma/client';
-import { resolveTitleStatus, parcelasComPagamento } from './title-status.util';
+import {
+  parcelasComPagamento,
+  resolveStatusAfterUndo,
+  resolveTitleStatus,
+} from './title-status.util';
 
 describe('resolveTitleStatus', () => {
   const { PENDING, PAID, CANCELED, PROVISIONED } = PaymentStatus;
@@ -56,5 +60,63 @@ describe('resolveTitleStatus', () => {
     expect(resolveTitleStatus([PAID, PROVISIONED])).toBeNull();
     expect(resolveTitleStatus([])).toBeNull();
     expect(resolveTitleStatus(undefined as any)).toBeNull();
+  });
+});
+
+describe('resolveStatusAfterUndo', () => {
+  const { PENDING, CANCELED } = PaymentStatus;
+  const motivo =
+    'Cancelado automaticamente pelo cancelamento da ordem de serviço';
+
+  it('cancela a parcela do título que caiu junto com a O.S.', () => {
+    // Caso de 22/12/2026: O.S. cancelada com as duas parcelas pagas, e
+    // elas voltaram a ficar em aberto quando o pagamento foi desfeito
+    expect(
+      resolveStatusAfterUndo({
+        cancelReason: motivo,
+        quotation: { order: { status: 'CANCELED' } },
+      }),
+    ).toBe(CANCELED);
+  });
+
+  it('reabre a parcela do título reativado depois do cancelamento', () => {
+    // "Desfazer cancelamento" apaga o motivo: a pessoa quer receber
+    expect(
+      resolveStatusAfterUndo({
+        cancelReason: null,
+        quotation: { order: { status: 'CANCELED' } },
+      }),
+    ).toBe(PENDING);
+  });
+
+  it('reabre a parcela da venda que segue de pé', () => {
+    expect(
+      resolveStatusAfterUndo({
+        cancelReason: null,
+        quotation: { order: { status: 'FINISHED' } },
+      }),
+    ).toBe(PENDING);
+  });
+
+  it('reabre a da O.S. que voltou a valer, mesmo com o motivo antigo', () => {
+    expect(
+      resolveStatusAfterUndo({
+        cancelReason: motivo,
+        quotation: { order: { status: 'IN_PRODUCTION' } },
+      }),
+    ).toBe(PENDING);
+  });
+
+  it('reabre a parcela do lançamento que não veio de uma O.S.', () => {
+    expect(
+      resolveStatusAfterUndo({ cancelReason: null, quotation: null }),
+    ).toBe(PENDING);
+    expect(
+      resolveStatusAfterUndo({
+        cancelReason: null,
+        quotation: { order: null },
+      }),
+    ).toBe(PENDING);
+    expect(resolveStatusAfterUndo(null)).toBe(PENDING);
   });
 });

@@ -46,6 +46,7 @@ import {
   reverseTransaction,
 } from '../cash-control/cash-ledger';
 import {
+  resolveStatusAfterUndo,
   resolveTitleStatus,
   parcelasComPagamento,
 } from '../utils/title-status.util';
@@ -1426,11 +1427,16 @@ export class PayableService {
       const previousPaidDate = installmentData.paidDate;
       const previousPaidAmount = installmentData.paidAmount;
 
-      await this.prisma.$transaction(async (tx) => {
+      const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
         // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalPayable = await tx.payable.findUnique({
           where: { id: installmentData.payableId },
-          select: { description: true, companyId: true },
+          select: {
+            description: true,
+            companyId: true,
+            cancelReason: true,
+            quotation: { select: { order: { select: { status: true } } } },
+          },
         });
 
         const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalPayable?.description || 'Sem descrição'}`;
@@ -1458,12 +1464,14 @@ export class PayableService {
           data: { status: 'CANCELED' },
         });
 
+        const nextStatus = resolveStatusAfterUndo(originalPayable);
+
         // Reverte o status da parcela e remove os dados de pagamento/provisionamento
         // MANTÉM paymentConditionId e bankAccountId para facilitar novo pagamento
         await tx.payableInstallment.update({
           where: { id: installmentId },
           data: {
-            status: 'PENDING',
+            status: nextStatus,
             paidAmount: null,
             paidDate: null,
             provisionDate: null,
@@ -1505,6 +1513,8 @@ export class PayableService {
             );
           }
         }
+
+        return nextStatus;
       });
 
       await this.updatePayableStatus(installmentData.payableId);
@@ -1524,7 +1534,7 @@ export class PayableService {
               paidDate: previousPaidDate,
             },
             after: {
-              status: 'PENDING',
+              status: statusAfterUndo,
               paidAmount: null,
               paidDate: null,
             },
