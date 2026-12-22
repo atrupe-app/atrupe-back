@@ -63,6 +63,7 @@ export type BusinessLines = {
   worksWithOffset?: boolean | null;
   worksWithRental?: boolean | null;
   usesCashFront?: boolean | null;
+  usesCreditLimit?: boolean | null;
 };
 
 export const BUSINESS_LINE_FEATURES: Record<
@@ -78,6 +79,10 @@ export const BUSINESS_LINE_FEATURES: Record<
   // A frente de caixa: a empresa liga em Configurações › Financeiro › Frente
   // de caixa (Maicol, 11/12/2026); desligada, some do menu e do sistema
   pdv_screen: (lines) => !!lines.usesCashFront,
+  // O limite de crédito: a empresa liga em Configurações › Financeiro › Limite
+  // de crédito (Maicol, 22/12/2026); desligado, nenhuma venda é barrada nem
+  // segurada pelo limite. A tela de configurar continua aberta
+  credit_limit_enforcement: (lines) => !!lines.usesCreditLimit,
 };
 
 export const applyBusinessLines = (
@@ -135,6 +140,7 @@ export class PlanControlService {
         worksWithOffset: true,
         worksWithRental: true,
         usesCashFront: true,
+        usesCreditLimit: true,
         flowsConvertedAt: true,
         Subscription: {
           where: {

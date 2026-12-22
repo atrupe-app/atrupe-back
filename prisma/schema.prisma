@@ -64,6 +64,11 @@ model Company {
   /// Financeiro › Frente de caixa (Maicol, 11/12/2026): desligada, ela não
   /// aparece no menu nem no resto do sistema, mesmo com o plano incluindo
   usesCashFront          Boolean                        @default(false)
+  /// O limite de crédito ligado pela empresa em Configurações › Financeiro ›
+  /// Limite de crédito (Maicol, 22/12/2026): nasce desligado para não travar
+  /// venda no começo; desligado, nenhuma venda é barrada nem segurada pelo
+  /// limite. As empresas de antes ficaram ligadas
+  usesCreditLimit        Boolean                        @default(false)
   /// O padrão da gráfica na empresa (27/11/2026; antes era do setor): a
   /// sangria por lado, em mm (nulo = 2 mm), e as folhas de acerto por
   /// trabalho (nulo = nenhuma). O produto pode ter os dele
