@@ -23,6 +23,17 @@ export type RoleActor = {
 
 const ROLE_NOT_FOUND = 'Cargo não encontrado.';
 
+/**
+ * O que o cargo de administrador pode receber (Maicol, 22/12/2026). Ele passa
+ * em toda permissão pelo `'*'`; estas servem só para mostrar no menu dele os
+ * itens que pedem a permissão própria (`onlyWithPermission` no menu do
+ * front), como A receber e A pagar. Caso novo entra nesta lista.
+ */
+export const ADMIN_ROLE_OPTIONAL_PERMISSIONS = [
+  'financial:receivable:view',
+  'financial:payable:view',
+];
+
 @Injectable()
 export class RoleService {
   private readonly logger = new Logger(RoleService.name);
@@ -180,6 +191,7 @@ export class RoleService {
 
   async update(id: string, updateRoleDto: UpdateRoleDto, actor: RoleActor) {
     const role = await this.findOne(id, actor.companyId);
+    if (role.isAdmin) return this.updateAdminRole(role, updateRoleDto);
     this.assertNotAdminRole(role);
     await this.assertWildcardAllowed(updateRoleDto.permissions, actor);
     await this.assertSectorOfCompany(updateRoleDto.sectorId, actor.companyId);
@@ -191,6 +203,35 @@ export class RoleService {
         data: {
           ...updateRoleDto,
         },
+      });
+    } catch (error) {
+      console.log(error);
+      throw new BadRequestException('Não foi possível atualizar o cargo.');
+    }
+  }
+
+  /**
+   * O cargo de administrador só troca as permissões opcionais
+   * (ADMIN_ROLE_OPTIONAL_PERMISSIONS); o `'*'` fica sempre. Nome, setor e
+   * qualquer outra permissão continuam recusados.
+   */
+  private async updateAdminRole(role: Role, updateRoleDto: UpdateRoleDto) {
+    const { permissions, ...rest } = updateRoleDto;
+    const otherFields = Object.values(rest).some(
+      (value) => value !== undefined,
+    );
+    if (
+      otherFields ||
+      !Array.isArray(permissions) ||
+      permissions.some((p) => !ADMIN_ROLE_OPTIONAL_PERMISSIONS.includes(p))
+    ) {
+      this.assertNotAdminRole(role);
+    }
+
+    try {
+      return await this.prisma.role.update({
+        where: { id: role.id },
+        data: { permissions: ['*', ...new Set(permissions)] },
       });
     } catch (error) {
       console.log(error);
