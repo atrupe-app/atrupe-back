@@ -57,6 +57,7 @@ import {
   releaseHeldSales,
 } from 'src/core/sale/quotation/payment-hold';
 import {
+  resolveStatusAfterUndo,
   resolveTitleStatus,
   parcelasComPagamento,
 } from '../utils/title-status.util';
@@ -1642,11 +1643,16 @@ export class ReceivableService {
       const previousPaidDate = installmentData.paidDate;
       const previousPaidAmount = installmentData.paidAmount;
 
-      await this.prisma.$transaction(async (tx) => {
+      const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
         // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalReceivable = await tx.receivable.findUnique({
           where: { id: installmentData.receivableId },
-          select: { description: true, companyId: true },
+          select: {
+            description: true,
+            companyId: true,
+            cancelReason: true,
+            quotation: { select: { order: { select: { status: true } } } },
+          },
         });
 
         const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalReceivable?.description || 'Sem descrição'}`;
@@ -1674,12 +1680,14 @@ export class ReceivableService {
           data: { status: 'CANCELED' },
         });
 
+        const nextStatus = resolveStatusAfterUndo(originalReceivable);
+
         // Reverte o status da parcela e remove os dados de pagamento/provisionamento
         // MANTÉM paymentConditionId e bankAccountId para facilitar novo pagamento
         await tx.receivableInstallment.update({
           where: { id: installmentId },
           data: {
-            status: 'PENDING',
+            status: nextStatus,
             paidAmount: null,
             paidDate: null,
             provisionDate: null,
@@ -1721,6 +1729,8 @@ export class ReceivableService {
             );
           }
         }
+
+        return nextStatus;
       });
 
       await this.updateReceivableStatus(installmentData.receivableId);
@@ -1740,7 +1750,7 @@ export class ReceivableService {
               paidDate: previousPaidDate,
             },
             after: {
-              status: 'PENDING',
+              status: statusAfterUndo,
               paidAmount: null,
               paidDate: null,
             },
