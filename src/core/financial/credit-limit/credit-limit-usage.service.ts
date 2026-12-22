@@ -14,8 +14,9 @@ export type CreditLimitUsage = {
  * nova, para não travar venda no começo, e a empresa liga em Configurações ›
  * Financeiro › Limite de crédito. Desligado, a API tira o recurso
  * `credit_limit_enforcement` da sessão (plan-control, BUSINESS_LINE_FEATURES):
- * nenhuma venda é barrada nem segurada pelo limite. Cliente bloqueado e
- * pagamento antecipado, marcados no cliente, continuam valendo.
+ * nenhuma venda é barrada nem segurada pelo limite, pelas formas de pagamento
+ * do cliente nem pelo pagamento antecipado (a mesma conferência, como no
+ * START). O cliente bloqueado continua barrando sempre.
  */
 @Injectable()
 export class CreditLimitUsageService {
