@@ -35,7 +35,14 @@ import { PlanControlService } from '../plan/plan-control.service';
 const DRAFT_TOOL = 'propose_quotation_draft';
 
 /** Por que o assistente está desligado para a empresa (access-status). */
-export type AiAccessReason = 'SYSTEM_OFF' | 'NOT_IN_PLAN' | 'QUOTA_EXCEEDED';
+export type AiAccessReason =
+  | 'SYSTEM_OFF'
+  | 'NOT_IN_PLAN'
+  | 'PROVIDER_OFF'
+  | 'QUOTA_EXCEEDED';
+
+/** Depois de uma falha do provedor, por quanto tempo a tela trava o botão. */
+const PROVIDER_DOWN_MS = 5 * 60 * 1000;
 
 /** O plano da empresa, lido uma vez por requisição. */
 interface AiAccess {
@@ -80,10 +87,41 @@ export class AiService {
       ? 'SYSTEM_OFF'
       : !plan?.features?.[AI_FEATURE]
         ? 'NOT_IN_PLAN'
-        : quota && this.usage.isExceeded(quota)
-          ? 'QUOTA_EXCEEDED'
-          : undefined;
+        : this.providerOff()
+          ? 'PROVIDER_OFF'
+          : quota && this.usage.isExceeded(quota)
+            ? 'QUOTA_EXCEEDED'
+            : undefined;
     return { enabled: !reason, ...(reason ? { reason } : {}), quota };
+  }
+
+  /**
+   * O provedor fora do ar (Maicol, 21/12/2026: o botão fica apagado até
+   * funcionar): sem a chave configurada, ou com uma falha nos últimos
+   * minutos. A próxima resposta boa libera de novo.
+   */
+  private providerDownUntil = 0;
+
+  private providerOff(): boolean {
+    return (
+      !this.config.get<string>('ai.apiKey') ||
+      Date.now() < this.providerDownUntil
+    );
+  }
+
+  private async askProvider(
+    params: Parameters<AiProvider['complete']>[0],
+  ): Promise<AiProviderResponse> {
+    try {
+      const response = await this.provider.complete(params);
+      this.providerDownUntil = 0;
+      return response;
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) {
+        this.providerDownUntil = Date.now() + PROVIDER_DOWN_MS;
+      }
+      throw error;
+    }
   }
 
   async chat(dto: AiChatRequestDto, user: AiRequestUser) {
@@ -273,7 +311,7 @@ export class AiService {
       .find((definition) => definition.function.name === DRAFT_TOOL);
     let response: AiProviderResponse;
     try {
-      response = await this.provider.complete({
+      response = await this.askProvider({
         conversationId: `quotation-draft:${randomUUID()}`,
         messages: [
           { role: 'system', content: this.safety.buildDraftPrompt() },
@@ -395,7 +433,7 @@ export class AiService {
     tools: AiToolDefinition[],
     user: AiRequestUser,
   ) {
-    const response = await this.provider.complete({
+    const response = await this.askProvider({
       conversationId,
       messages,
       tools,

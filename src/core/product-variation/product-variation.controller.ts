@@ -12,6 +12,7 @@ import {
   Query,
   Req,
   UseGuards,
+  Logger,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt.guard';
@@ -36,6 +37,7 @@ import {
 import { PriceTierQueryDto, SavePriceTiersDto } from './dto/price-tier.dto';
 import { SavePriceTableDto } from './dto/price-table.dto';
 import { ProductVariationService } from './product-variation.service';
+import { PrintStartService } from '../assembly/print-start.service';
 
 const PRODUCTS = 'product_settings:products';
 
@@ -69,9 +71,12 @@ const READERS = [
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('product')
 export class ProductVariationController {
+  private readonly logger = new Logger(ProductVariationController.name);
+
   constructor(
     private readonly service: ProductVariationService,
     private readonly abacService: AbacService,
+    private readonly printStart: PrintStartService,
   ) {}
 
   @Get(':id/variation')
@@ -95,12 +100,29 @@ export class ProductVariationController {
     @Param('id', ProductId) id: string,
     @Body() dto: SaveProductVariationsDto,
   ) {
-    return this.service.replace(
+    const result = await this.service.replace(
       req.user.companyId,
       id,
       dto.variations,
       await canViewValues(req, this.abacService),
     );
+    await this.linePapers(req.user.companyId, id);
+    return result;
+  }
+
+  /**
+   * No PRO, a linha de papel da composição acompanha a tabela de papel e
+   * cores (20/12/2026). A falha aqui não desfaz a tabela que acabou de ser
+   * gravada.
+   */
+  private async linePapers(companyId: string, productId: string) {
+    try {
+      await this.printStart.syncLine({ companyId, productId });
+    } catch (error) {
+      this.logger.warn(
+        `A linha de papel não acompanhou a tabela do produto ${productId}: ${(error as Error).message}`,
+      );
+    }
   }
 
   @Patch(':id/variation/:variationId')
@@ -137,6 +159,7 @@ export class ProductVariationController {
     @Param('variationId', VariationId) variationId: string,
   ) {
     await this.service.remove(req.user.companyId, id, variationId);
+    await this.linePapers(req.user.companyId, id);
   }
 
   @Get(':id/price-tier')

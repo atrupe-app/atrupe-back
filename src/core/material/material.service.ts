@@ -704,7 +704,8 @@ export class MaterialService {
   /**
    * Os produtos e processos cuja composição usa o material (qualquer
    * variação), com a etapa. O produto cuja etapa acompanha um processo que
-   * usa o material também entra (CP-21).
+   * usa o material também entra (CP-21). `alone` marca onde ele é a única
+   * opção da linha: ao inativar, essa etapa fica sem o material (18/12/2026).
    */
   async usage(companyId: string, id: string) {
     await this.find(companyId, id);
@@ -722,8 +723,19 @@ export class MaterialService {
           select: { id: true, name: true, sector: { select: { name: true } } },
         },
         block: { select: USAGE_BLOCK },
+        options: { select: { resourceId: true } },
       },
     });
+    const isMaterial = (resourceId: string) =>
+      resourceId === `material:${id}` ||
+      resourceId.startsWith(`material:${id}:`);
+    const aloneIn = (line: (typeof lines)[number]) =>
+      line.options.every((option) => isMaterial(option.resourceId));
+    const aloneProcesses = new Set(
+      lines.flatMap((line) =>
+        line.process && aloneIn(line) ? [line.process.id] : [],
+      ),
+    );
     const processIds = [
       ...new Set(
         lines.flatMap((line) => (line.process ? [line.process.id] : [])),
@@ -735,26 +747,38 @@ export class MaterialService {
             processId: { in: processIds },
             assembly: { companyId, productId: { not: null } },
           },
-          select: USAGE_BLOCK,
+          select: { ...USAGE_BLOCK, processId: true },
         })
       : [];
 
     const data = new Map<
       string,
-      { kind: 'PRODUCT' | 'PROCESS'; id: string; name: string; stage: string }
+      {
+        kind: 'PRODUCT' | 'PROCESS';
+        id: string;
+        name: string;
+        stage: string;
+        alone: boolean;
+      }
     >();
     const add = (entry: {
       kind: 'PRODUCT' | 'PROCESS';
       id: string;
       name: string;
       stage: string;
-    }) => data.set(`${entry.kind}:${entry.id}:${entry.stage}`, entry);
-    const addBlock = (block: UsageBlock) =>
+      alone: boolean;
+    }) => {
+      const key = `${entry.kind}:${entry.id}:${entry.stage}`;
+      const alone = entry.alone || !!data.get(key)?.alone;
+      data.set(key, { ...entry, alone });
+    };
+    const addBlock = (block: UsageBlock, alone: boolean) =>
       add({
         kind: 'PRODUCT',
         id: block.assembly.product.id,
         name: block.assembly.product.name,
         stage: block.localName || block.process?.name || block.name,
+        alone,
       });
     for (const line of lines) {
       if (line.process) {
@@ -763,11 +787,14 @@ export class MaterialService {
           id: line.process.id,
           name: line.process.name,
           stage: line.process.sector.name,
+          alone: aloneIn(line),
         });
       }
-      if (line.block) addBlock(line.block);
+      if (line.block) addBlock(line.block, aloneIn(line));
     }
-    linked.forEach(addBlock);
+    linked.forEach((block) =>
+      addBlock(block, !!block.processId && aloneProcesses.has(block.processId)),
+    );
     return { data: [...data.values()] };
   }
 

@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsNumber,
   IsOptional,
   IsUUID,
   Min,
@@ -20,11 +21,18 @@ export class PriceTierDto {
   @ApiProperty({ example: 101 })
   from: number;
 
-  @IsInt({ message: 'O preço vai em centavos, sem casas decimais.' })
+  @IsNumber(
+    { maxDecimalPlaces: 2 },
+    {
+      message:
+        'O preço vai em centavos, com até duas casas de fração de centavo.',
+    },
+  )
   @Min(0)
   @ApiProperty({
-    description: 'Centavos por unidade comercial, sem arredondar para reais',
-    example: 28,
+    description:
+      'Centavos por unidade comercial. Aceita fração de centavo (10.5 = R$ 0,105): o total do pedido é que se arredonda',
+    example: 10.5,
   })
   unitPrice: number;
 }

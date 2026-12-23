@@ -8,8 +8,6 @@ import { PaperRow } from './paper';
  */
 
 export const PIECE_DOES_NOT_FIT = 'A peça não cabe na área útil do papel';
-export const PIECE_WITHOUT_MEASURE =
-  'Sem a medida da peça, não dá para contar as folhas';
 export const PAPER_WITHOUT_SHEET = 'O papel não tem a medida da folha';
 
 export type SheetCount = {
@@ -33,6 +31,8 @@ const positive = (value: number | null | undefined): value is number =>
  * Peças por folha e folhas do pedido. A peça entra em pé ou deitada (vale a
  * orientação que cabe mais, todas as peças na mesma), na área útil do papel;
  * área útil vazia é a folha inteira. Sem sangria configurável por enquanto.
+ * Sem a medida da peça, a peça é a folha inteira (Maicol, 20/12/2026): a
+ * impressão A4 ou A3 gasta uma folha por peça, sem ninguém digitar a medida.
  */
 export function sheetCountOf(
   piece: { width?: number | null; height?: number | null },
@@ -53,7 +53,12 @@ export function sheetCountOf(
   });
   if (!area) return empty(PAPER_WITHOUT_SHEET);
   if (!positive(piece.width) || !positive(piece.height)) {
-    return empty(PIECE_WITHOUT_MEASURE);
+    return {
+      paperName: paper.name,
+      piecesPerSheet: 1,
+      sheets: quantity > 0 ? ceilCount(quantity) : 0,
+      warning: null,
+    };
   }
 
   const piecesPerSheet = Math.max(

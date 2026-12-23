@@ -4,6 +4,8 @@ import { PrismaService } from 'nestjs-prisma';
 import { CostBaseSnapshotService } from '../cost-base/cost-base-snapshot.service';
 import { normalizeText, UNIT_SYMBOL } from '../material/material-text';
 import { EngineOption, ResourceKind } from './engine/types';
+import { parseDigitalPrinter, printPairOf } from '../print/digital';
+import { groupModeRef, modeSlug, parseGroupRef } from '../asset/group-cost';
 
 /** Teto de itens por página das listagens novas (SEG-2). */
 export const RESOURCE_PAGE_LIMIT = 100;
@@ -23,7 +25,24 @@ export type AssemblyResource = {
   sheet?: { width: number; height: number; wholeSheets: boolean };
   profile?: { x: number; y: number; barLength: number | null };
   weight?: number;
+  /** O tipo do material, como na lista de Materiais: o filtro da composição. */
+  materialType?: MaterialType;
 };
+
+export type MaterialType = 'papel' | 'chapa' | 'perfil' | 'outros';
+
+/** O papel é a folha com formato (A4, SRA3…); a chapa, a folha sem ele. */
+export const materialTypeOf = (material: {
+  shape: string | null;
+  sheetFormat: string | null;
+}): MaterialType =>
+  material.sheetFormat
+    ? 'papel'
+    : material.shape === 'SHEET'
+      ? 'chapa'
+      : material.shape === 'PROFILE'
+        ? 'perfil'
+        : 'outros';
 
 /**
  * Os recursos resolvidos para o motor, com o custo-hora de cada setor que a
@@ -60,6 +79,7 @@ const MATERIAL_SELECT = {
   cost: true,
   price: true,
   shape: true,
+  sheetFormat: true,
   profileX: true,
   profileY: true,
   barLength: true,
@@ -101,6 +121,7 @@ const materialResources = (material: MaterialRow): AssemblyResource[] => {
         }
       : {}),
     ...(material.weight ? { weight: material.weight } : {}),
+    materialType: materialTypeOf(material),
   };
   const unit = UNIT_SYMBOL[material.unit];
   if (material.variations.length) {
@@ -163,6 +184,7 @@ const NO_RATES: Rates = { hourCosts: new Map(), machines: [] };
 const machineResource = (
   line: Rates['machines'][number],
 ): AssemblyResource => ({
+  // O modo do grupo vai como `machine-group:<grupo>~<modo>` (18/12/2026)
   resourceId:
     line.kind === 'setup'
       ? `machine:${line.refId}`
@@ -273,6 +295,73 @@ export class AssemblyResourceService {
       page,
       lastPage: Math.max(1, Math.ceil(all.length / limit)),
       total: all.length,
+    };
+  }
+
+  /**
+   * Uma linha só de impressão (18/12/2026): pela configuração escolhida da
+   * impressora digital (ou pelo modo do grupo dela), a fórmula certa e a
+   * outra configuração, com o recurso pronto para a linha irmã. Nulo quando
+   * o recurso não é o print colorido nem o preto de uma impressora.
+   */
+  async printPair(companyId: string, resourceId: string) {
+    const machine = 'machine:';
+    const group = 'machine-group:';
+    if (resourceId.startsWith(machine)) {
+      const setupId = resourceId.slice(machine.length);
+      const asset = await this.prisma.asset.findFirst({
+        where: { companyId, setups: { some: { id: setupId } } },
+        select: { digitalPrint: true },
+      });
+      const printer = parseDigitalPrinter(asset?.digitalPrint);
+      if (!printer) return null;
+      const pair = printPairOf(
+        { color: printer.colorSetupId, black: printer.blackSetupId },
+        setupId,
+      );
+      return pair && this.pairWith(pair, (ref) => `${machine}${ref}`);
+    }
+    if (!resourceId.startsWith(group)) return null;
+    const { groupId, mode } = parseGroupRef(resourceId.slice(group.length));
+    if (!mode) return null;
+    const members = await this.prisma.asset.findMany({
+      where: { companyId, groupId, active: true },
+      select: {
+        digitalPrint: true,
+        setups: { select: { id: true, name: true } },
+      },
+    });
+    // O modo do grupo leva o nome da configuração das máquinas dele
+    const modeOf = (key: 'colorSetupId' | 'blackSetupId') => {
+      for (const member of members) {
+        const id = parseDigitalPrinter(member.digitalPrint)?.[key];
+        const setup = id && member.setups.find((item) => item.id === id);
+        if (setup) return modeSlug(setup.name);
+      }
+      return null;
+    };
+    const pair = printPairOf(
+      { color: modeOf('colorSetupId'), black: modeOf('blackSetupId') },
+      mode,
+    );
+    return (
+      pair &&
+      this.pairWith(pair, (ref) => `${group}${groupModeRef(groupId, ref)}`)
+    );
+  }
+
+  private pairWith(
+    pair: NonNullable<ReturnType<typeof printPairOf>>,
+    toResource: (ref: string) => string,
+  ) {
+    return {
+      formula: pair.formula,
+      sibling: pair.sibling
+        ? {
+            formula: pair.sibling.formula,
+            resourceId: toResource(pair.sibling.ref),
+          }
+        : null,
     };
   }
 

@@ -31,6 +31,8 @@ import {
   integerCheck,
   lineUpdateData,
   newLineData,
+  isPrintLine,
+  printLineDtos,
   newOptionData,
   removeOptionData,
   resourceIdsOf,
@@ -649,19 +651,35 @@ export class ProcessService {
 
   /* ----------------------------------------------------------------- linhas */
 
-  async addLine(companyId: string, id: string, dto: CreateLineDto) {
+  async addLine(companyId: string, id: string, input: CreateLineDto) {
     const process = await this.processForWrite(companyId, id);
-    const { line, options } = newLineData(dto, {
-      resources: await this.resources.resolve(companyId, dto.resourceIds),
+    // A impressão entra uma vez: a cor e o preto da impressora vêm juntos
+    const pair = isPrintLine(input)
+      ? await this.resources.printPair(companyId, input.resourceIds[0])
+      : null;
+    const taken = pair?.sibling
+      ? await this.prisma.assemblyLine.count({
+          where: { processId: id, formula: pair.sibling.formula },
+        })
+      : 0;
+    const { main: dto, sibling } = printLineDtos(input, pair, () => taken > 0);
+    const ctx = {
+      resources: await this.resources.resolve(companyId, [
+        ...dto.resourceIds,
+        ...(sibling?.resourceIds ?? []),
+      ]),
       sectorSaleUnit: process.sector.saleUnit,
       formulaIds: new Set(process.formulas.map((formula) => formula.id)),
-    });
+    };
+    const { line, options } = newLineData(dto, ctx);
+    const extra = sibling ? newLineData(sibling, ctx) : null;
 
     await this.prisma.$transaction(async (tx) => {
       const last = await tx.assemblyLine.aggregate({
         where: { processId: id },
         _max: { position: true },
       });
+      const position = (last._max.position ?? -1) + 1;
       const fieldName = line.fieldName
         ? await this.ensureField(tx, process, line.fieldName, dto.fieldDefault)
         : null;
@@ -670,10 +688,21 @@ export class ProcessService {
           ...line,
           fieldName,
           processId: id,
-          position: (last._max.position ?? -1) + 1,
+          position,
           options: { create: options },
         },
       });
+      if (extra) {
+        await tx.assemblyLine.create({
+          data: {
+            ...extra.line,
+            fieldName: null,
+            processId: id,
+            position: position + 1,
+            options: { create: extra.options },
+          },
+        });
+      }
     });
     return {
       id: line.id,

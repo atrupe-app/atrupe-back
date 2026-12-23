@@ -14,6 +14,9 @@ import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
 const PROFILE_NOT_FOUND = 'Perfil de vendedor não encontrado.';
 const EMPLOYEE_NOT_FOUND = 'Colaborador não encontrado.';
 
+/** Desconto máximo (%) de um perfil de vendedor novo. */
+export const DEFAULT_MAX_DISCOUNT = 30;
+
 @Injectable()
 export class ProfileService {
   constructor(private readonly prisma: PrismaService) {}
@@ -22,8 +25,11 @@ export class ProfileService {
     console.log(createProfileDto);
     try {
       return await this.prisma.sellerProfile.create({
+        // O perfil novo nasce com até 30% de desconto: sem trava que pare a
+        // venda logo no começo e sem desconto livre (Maicol, 22/12/2026)
         data: {
           ...createProfileDto,
+          maxDiscount: DEFAULT_MAX_DISCOUNT,
         },
       });
     } catch (error) {

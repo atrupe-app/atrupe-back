@@ -4,12 +4,14 @@ import { AuthModule } from '../auth/auth.module';
 import { CostBaseModule } from '../cost-base/cost-base.module';
 import { PricingModule } from '../pricing/pricing.module';
 import { ProductModule } from '../product/product.module';
+import { PrintModule } from '../print/print.module';
 import { AssemblyResourceController } from './assembly-resource.controller';
 import { AssemblyResourceService } from './assembly-resource.service';
 import { ProcessController } from './process.controller';
 import { ProcessService } from './process.service';
 import { ProductAssemblyController } from './product-assembly.controller';
 import { ProductAssemblyService } from './product-assembly.service';
+import { PrintStartService } from './print-start.service';
 import { ProductCatalogController } from './product-catalog.controller';
 import { ProductCatalogService } from './product-catalog.service';
 import { ProductSaleController } from './product-sale.controller';
@@ -28,6 +30,8 @@ import { ProductSaleService } from './product-sale.service';
     PricingModule,
     ProductModule,
     CostBaseModule,
+    // A tabela de papel e cores do produto do tipo Gráfica (20/12/2026)
+    PrintModule,
   ],
   controllers: [
     AssemblyResourceController,
@@ -40,6 +44,7 @@ import { ProductSaleService } from './product-sale.service';
     AssemblyResourceService,
     ProcessService,
     ProductAssemblyService,
+    PrintStartService,
     ProductSaleService,
     ProductCatalogService,
   ],
@@ -49,6 +54,8 @@ import { ProductSaleService } from './product-sale.service';
     ProductAssemblyService,
     // O item do orçamento guarda a composição escolhida e o retrato (ORC-10)
     ProductSaleService,
+    // A tabela de papel e cores mexe na linha de papel (20/12/2026)
+    PrintStartService,
   ],
 })
 export class AssemblyModule {}

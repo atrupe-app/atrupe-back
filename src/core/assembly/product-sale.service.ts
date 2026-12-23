@@ -279,6 +279,16 @@ export class ProductSaleService {
       lists: [] as unknown[],
       instructions: [] as { blockId: string; stage: string; text: string }[],
       requiresMeasure: this.requiresMeasure(product),
+      // A medida é a do cadastro (18/12/2026): nenhuma etapa deixa a largura
+      // e a altura livres, então a venda não pede a medida. É o caso do
+      // impresso de tamanho fixo, como o cartão de visita
+      // A etapa vazia, sem recurso nenhum, não conta
+      fixedSize: blocks
+        .filter((block) => block.lines.length > 0)
+        .every((block) => {
+          const { dimension } = rulesOf(block);
+          return dimension !== 'FREE_SIZE' && dimension !== 'FREE_AREA';
+        }),
       // A variação com papel: peças por folha na medida padrão, uma peça
       // (o relatório conta as folhas da quantidade vendida)
       sheetCount: this.sheetCount(product, variation, null, 1),
@@ -331,7 +341,13 @@ export class ProductSaleService {
             defaultIncluded: !!line.optionalDefault,
           });
         }
-        if (line.mode === 'CHOOSE') {
+        // O papel da variação já escolhe a folha (18/12/2026): a linha da
+        // folha não pergunta de novo no orçamento
+        const paperFromVariation =
+          line.kind === 'MATERIAL' &&
+          line.formula === 'SHEET_YIELD' &&
+          product.variations.some((item) => item.paper);
+        if (line.mode === 'CHOOSE' && !paperFromVariation) {
           form.choices.push({
             ...ref,
             defaultId: line.selectedId || line.options[0].id,

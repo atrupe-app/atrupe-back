@@ -43,6 +43,14 @@ describe('ProfileService', () => {
     expect(service).toBeDefined();
   });
 
+  it('o perfil novo nasce com 30% de desconto máximo', async () => {
+    prisma.sellerProfile.create.mockResolvedValue({ id: 'p-1' });
+    await service.create({ name: 'Balcão', companyId: 'c-1' });
+    expect(prisma.sellerProfile.create).toHaveBeenCalledWith({
+      data: { name: 'Balcão', companyId: 'c-1', maxDiscount: 30 },
+    });
+  });
+
   describe('isolamento por empresa', () => {
     // O findFirst com { id, companyId } não acha o perfil de outra empresa
     const outraEmpresa = () =>

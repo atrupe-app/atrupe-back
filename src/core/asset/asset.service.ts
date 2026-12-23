@@ -1,3 +1,6 @@
+import { planGroupChange } from './group-change';
+import { groupModeRef, modeSlug } from './group-cost';
+import { AffinityMember, groupAffinityProblem } from './group-affinity';
 import {
   BadRequestException,
   ConflictException,
@@ -75,6 +78,66 @@ const backwardsMessage = (row: ReadingRow, unit: string | null) => {
 
 /** O recurso de máquina da composição: a configuração ou o grupo (P-28). */
 export const machineResourceId = (setupId: string) => `machine:${setupId}`;
+
+/** O modo do grupo como recurso da composição: `machine-group:<grupo>~<modo>`. */
+export const groupResourceId = (groupId: string, setupName: string) =>
+  `machine-group:${groupModeRef(groupId, modeSlug(setupName))}`;
+
+export const GROUP_TAKES_OVER =
+  'Com esta máquina o grupo passa a valer: estes produtos e processos, que hoje usam as máquinas dele, passam a usar o grupo. Salve de novo para confirmar, ou cancele para deixar como estava.';
+
+/**
+ * Troca o recurso nas linhas das composições (a máquina que entrou no grupo
+ * vira o modo do grupo) e desfaz a repetição que sobra quando a mesma linha
+ * já oferecia duas máquinas que agora são o mesmo grupo.
+ */
+export const moveResourceRefs = async (
+  tx: Prisma.TransactionClient,
+  moves: { from: string; to: string }[],
+) => {
+  for (const move of moves) {
+    if (move.from === move.to) continue;
+    await tx.assemblyLineOption.updateMany({
+      where: { resourceId: move.from },
+      data: { resourceId: move.to },
+    });
+  }
+  const targets = [...new Set(moves.map((move) => move.to))];
+  if (!targets.length) return;
+  const options = await tx.assemblyLineOption.findMany({
+    where: { resourceId: { in: targets } },
+    orderBy: [{ position: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      lineId: true,
+      resourceId: true,
+      line: { select: { selectedOptionId: true } },
+    },
+  });
+  const kept = new Map<string, string>();
+  for (const option of options) {
+    const key = `${option.lineId}|${option.resourceId}`;
+    const first = kept.get(key);
+    if (!first) {
+      // Entre as repetidas, fica a que estava escolhida na linha
+      const chosen = options.find(
+        (item) =>
+          item.lineId === option.lineId &&
+          item.resourceId === option.resourceId &&
+          item.id === option.line.selectedOptionId,
+      );
+      kept.set(key, (chosen ?? option).id);
+    }
+  }
+  const extra = options.filter(
+    (option) => kept.get(`${option.lineId}|${option.resourceId}`) !== option.id,
+  );
+  if (extra.length) {
+    await tx.assemblyLineOption.deleteMany({
+      where: { id: { in: extra.map((option) => option.id) } },
+    });
+  }
+};
 
 export const ASSET_INCLUDE = {
   sector: {
@@ -460,7 +523,26 @@ export class AssetService {
       const sameSector = !group.sectorId || group.sectorId === sectorId;
       if (dto.groupId === undefined && !sameSector) groupId = null;
       else await this.assertGroup(companyId, groupId, unit, sectorId);
+      // Entrando num grupo, os modos de trabalho precisam combinar
+      if (groupId && groupId !== row.groupId) {
+        await this.assertGroupAffinity(companyId, groupId, {
+          id: row.id,
+          name: dto.name ?? row.name,
+          setups: row.setups,
+        });
+      }
     }
+
+    // Entrar ou sair do grupo mexe nas composições (18/12/2026): com a
+    // segunda máquina o grupo passa a valer e as composições vão para ele,
+    // com o ok de quem grava; sobrando uma só, voltam para a máquina
+    const regroup =
+      detailed && groupId !== row.groupId
+        ? await this.groupChange(companyId, row, {
+            toGroupId: groupId,
+            confirmed: dto.confirmed === true,
+          })
+        : [];
 
     // A vida útil revista depois do fim: o bem fica depreciado (P-26). Só
     // conta como revisão mudar a vida útil ou o residual: o formulário manda
@@ -476,6 +558,7 @@ export class AssetService {
       if (row.detailed && !detailed) {
         await tx.assetSetup.deleteMany({ where: { assetId: id } });
       }
+      await moveResourceRefs(tx, regroup);
       return tx.asset.update({
         where: { id },
         data: {
@@ -530,25 +613,32 @@ export class AssetService {
     const row = await this.findRow(companyId, id);
     if (dto.active && row.soldAt) bad('Patrimônio vendido não é reativado');
     const warnings: { message: string; compositions: unknown[] }[] = [];
-    if (!dto.active && row.setups.length) {
-      const usage = await this.setupUsage(row.setups.map((setup) => setup.id));
-      if (usage.length) {
-        warnings.push({
-          message: 'As configurações deste bem são usadas em composições',
-          compositions: usage,
-        });
-      }
-    }
-    const updated = await this.prisma.asset.update({
-      where: { id },
-      data: dto.active
-        ? { active: true, inactivatedAt: null, inactiveReason: null }
-        : {
-            active: false,
-            inactivatedAt: new Date(),
-            inactiveReason: dto.reason || null,
-          },
-      include: ASSET_INCLUDE,
+    // Inativar a máquina que está em composições é recusado: primeiro ela
+    // sai das composições (Maicol, 18/12/2026). No grupo com outras máquinas
+    // ela pode sair, e o grupo segue
+    const regroup =
+      !dto.active && row.active
+        ? await this.groupChange(companyId, row, {
+            toGroupId: null,
+            leaves: true,
+            confirmed: true,
+          })
+        : [];
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await moveResourceRefs(tx, regroup);
+      return tx.asset.update({
+        where: { id },
+        data: dto.active
+          ? { active: true, inactivatedAt: null, inactiveReason: null }
+          : {
+              active: false,
+              // Inativo não fica em grupo: se voltar, volta como máquina
+              groupId: null,
+              inactivatedAt: new Date(),
+              inactiveReason: dto.reason || null,
+            },
+        include: ASSET_INCLUDE,
+      });
     });
     if (row.detailed && row.active !== updated.active) {
       await this.markAllocationOutdated(row.sectorId);
@@ -594,6 +684,13 @@ export class AssetService {
       if (!bank) throw new NotFoundException('Conta bancária não encontrada');
     }
 
+    // Vender é sair de vez: a mesma conferência do inativar
+    const regroup = await this.groupChange(companyId, row, {
+      toGroupId: null,
+      leaves: true,
+      confirmed: true,
+    });
+
     const date = toDate(dto.date)!;
     const depreciation = depreciationOf(assetInputOf(row), date);
     const remaining =
@@ -630,10 +727,12 @@ export class AssetService {
         });
         entryId = receivable.id;
       }
+      await moveResourceRefs(tx, regroup);
       await tx.asset.update({
         where: { id },
         data: {
           active: false,
+          groupId: null,
           inactivatedAt: date,
           inactiveReason: 'Venda',
           soldAt: date,
@@ -790,6 +889,13 @@ export class AssetService {
   ) {
     const row = await this.activeRow(companyId, id);
     this.assertSetup(row, dto, null);
+    if (row.groupId) {
+      await this.assertGroupAffinity(companyId, row.groupId, {
+        id: row.id,
+        name: row.name,
+        setups: [...row.setups, { name: dto.name, unit: dto.unit }],
+      });
+    }
     const setup = await this.prisma.$transaction(async (tx) => {
       const created = await tx.assetSetup.create({
         data: {
@@ -834,7 +940,39 @@ export class AssetService {
         dto.monthlyProductivity ?? current.monthlyProductivity,
     };
     this.assertSetup(row, merged, setupId);
+    if (row.groupId) {
+      await this.assertGroupAffinity(companyId, row.groupId, {
+        id: row.id,
+        name: row.name,
+        setups: row.setups.map((setup) =>
+          setup.id === setupId
+            ? { name: merged.name, unit: merged.unit }
+            : setup,
+        ),
+      });
+    }
+    // O bem agrupado aparece nas composições como o modo do grupo: se o nome
+    // do modo muda e nenhuma outra máquina do grupo o tem, as linhas seguem
+    const renamed: { from: string; to: string }[] = [];
+    if (row.groupId && modeSlug(merged.name) !== modeSlug(current.name)) {
+      const others = await this.prisma.assetSetup.findMany({
+        where: {
+          asset: { groupId: row.groupId, active: true, id: { not: row.id } },
+        },
+        select: { name: true },
+      });
+      const stillThere = others.some(
+        (setup) => modeSlug(setup.name) === modeSlug(current.name),
+      );
+      if (!stillThere) {
+        renamed.push({
+          from: groupResourceId(row.groupId, current.name),
+          to: groupResourceId(row.groupId, merged.name),
+        });
+      }
+    }
     const updated = await this.prisma.$transaction(async (tx) => {
+      await moveResourceRefs(tx, renamed);
       const saved = await tx.assetSetup.update({
         where: { id: setupId },
         data: merged,
@@ -863,7 +1001,41 @@ export class AssetService {
     const row = await this.activeRow(companyId, id);
     const current = row.setups.find((setup) => setup.id === setupId);
     if (!current) throw new NotFoundException(SETUP_NOT_FOUND);
-    const usage = await this.setupUsage([setupId]);
+    if (row.groupId) {
+      await this.assertGroupAffinity(companyId, row.groupId, {
+        id: row.id,
+        name: row.name,
+        setups: row.setups.filter((setup) => setup.id !== setupId),
+      });
+    }
+    // No grupo que vale (com outra máquina), as composições usam o modo do
+    // grupo: a configuração só faz falta se nenhuma outra máquina tem o modo
+    const groupMates = row.groupId
+      ? await this.prisma.asset.findMany({
+          where: {
+            companyId,
+            groupId: row.groupId,
+            active: true,
+            detailed: true,
+            id: { not: row.id },
+            setups: { some: {} },
+          },
+          select: { setups: { select: { name: true } } },
+        })
+      : [];
+    const inGroup = !!row.groupId && groupMates.length > 0;
+    const modeKept = groupMates.some((mate) =>
+      mate.setups.some(
+        (setup) => modeSlug(setup.name) === modeSlug(current.name),
+      ),
+    );
+    const usage = inGroup
+      ? modeKept
+        ? []
+        : await this.resourceUsage([
+            groupResourceId(row.groupId!, current.name),
+          ])
+      : await this.setupUsage([setupId]);
     if (usage.length) {
       throw new ConflictException({
         statusCode: 409,
@@ -1079,13 +1251,26 @@ export class AssetService {
     const view = this.view(row, new Date(), true, pool) as ReturnType<
       AssetService['view']
     > & { setups: unknown[] };
+    // Onde o bem é usado: pelas configurações dele e, no grupo, pelos modos
+    // do grupo que ele faz (18/12/2026)
     const usage = row.setups.length
-      ? await this.setupUsage(row.setups.map((setup) => setup.id))
+      ? await this.resourceUsage([
+          ...row.setups.map((setup) => machineResourceId(setup.id)),
+          ...(row.groupId
+            ? row.setups.map((setup) =>
+                groupResourceId(row.groupId!, setup.name),
+              )
+            : []),
+        ])
       : [];
     return {
       ...view,
       processes: usage
         .filter((item) => item.kind === 'PROCESS')
+        .map(({ id, name }) => ({ id, name })),
+      // Os produtos cuja composição usa o bem direto, sem passar por processo
+      products: usage
+        .filter((item) => item.kind === 'PRODUCT')
         .map(({ id, name }) => ({ id, name })),
     };
   }
@@ -1118,6 +1303,108 @@ export class AssetService {
     if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
       bad('Envie a foto pelo upload de arquivos');
     }
+  }
+
+  /**
+   * O que a mudança de grupo (ou a saída de vez) faz nas composições:
+   * devolve as trocas de recurso a gravar. Recusa quando alguma composição
+   * ficaria sem máquina, dizendo quais; e pede o ok quando a entrada no
+   * grupo leva as composições para ele.
+   */
+  private async groupChange(
+    companyId: string,
+    row: {
+      id: string;
+      name: string;
+      groupId: string | null;
+      setups: { id: string; name: string }[];
+    },
+    options: { toGroupId: string | null; leaves?: boolean; confirmed: boolean },
+  ) {
+    const othersOf = async (groupId: string | null) =>
+      groupId
+        ? {
+            id: groupId,
+            others: await this.prisma.asset.findMany({
+              where: {
+                companyId,
+                groupId,
+                active: true,
+                detailed: true,
+                id: { not: row.id },
+              },
+              select: {
+                id: true,
+                setups: { select: { id: true, name: true } },
+              },
+            }),
+          }
+        : null;
+    const plan = planGroupChange({
+      asset: { id: row.id, setups: row.setups },
+      fromGroup: await othersOf(row.groupId),
+      toGroup:
+        options.toGroupId && options.toGroupId !== row.groupId
+          ? await othersOf(options.toGroupId)
+          : null,
+      leaves: options.leaves,
+    });
+
+    // O que ficaria sem máquina: recusa e diz onde
+    const stranded = await this.resourceUsage(plan.lost);
+    if (stranded.length) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'ASSET_IN_USE',
+        // Os nomes vão no próprio texto: o aviso aparece inteiro em qualquer
+        // tela, mesmo na que só mostra a mensagem
+        message: `Não é possível: ${row.name} está em composições que ficariam sem máquina (${stranded
+          .slice(0, 8)
+          .map((item) => item.name)
+          .join(
+            ', ',
+          )}${stranded.length > 8 ? ` e mais ${stranded.length - 8}` : ''}). Tire-a dessas composições antes.`,
+        compositions: stranded,
+        blocked: true,
+      });
+    }
+    // Entrar no grupo leva as composições para ele: pede o ok
+    const joining = plan.moves.filter((move) =>
+      move.from.startsWith('machine:'),
+    );
+    if (joining.length && !options.confirmed) {
+      const usage = await this.resourceUsage(joining.map((move) => move.from));
+      if (usage.length) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: GROUP_TAKES_OVER,
+          compositions: usage,
+        });
+      }
+    }
+    return plan.moves;
+  }
+
+  /**
+   * Só se agrupa o que faz o mesmo trabalho que é vendido (18/12/2026): os
+   * modos de trabalho do bem, que são as configurações produtivas dele,
+   * precisam combinar com os dos outros bens do grupo.
+   */
+  private async assertGroupAffinity(
+    companyId: string,
+    groupId: string,
+    entering: AffinityMember,
+  ) {
+    const others = await this.prisma.asset.findMany({
+      where: { companyId, groupId, active: true, id: { not: entering.id } },
+      select: {
+        id: true,
+        name: true,
+        setups: { select: { name: true, unit: true } },
+      },
+    });
+    const problem = groupAffinityProblem(entering, others);
+    if (problem) bad(problem);
   }
 
   /** O grupo tem a mesma unidade e o mesmo setor do bem (P-5.2). */
@@ -1227,9 +1514,14 @@ export class AssetService {
    * bem como recurso de máquina (P-16, P-18).
    */
   async setupUsage(setupIds: string[]) {
-    if (!setupIds.length) return [];
+    return this.resourceUsage(setupIds.map(machineResourceId));
+  }
+
+  /** Os produtos e os processos cujas linhas usam estes recursos. */
+  async resourceUsage(resourceIds: string[]) {
+    if (!resourceIds.length) return [];
     const options = await this.prisma.assemblyLineOption.findMany({
-      where: { resourceId: { in: setupIds.map(machineResourceId) } },
+      where: { resourceId: { in: resourceIds } },
       select: {
         line: {
           select: {

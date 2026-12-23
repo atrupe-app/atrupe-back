@@ -204,6 +204,7 @@ describe('UserPasswordService', () => {
         where: { id: 'user-1' },
         data: {
           password: 'hashed-temp-password',
+          passwordSetAt: expect.any(Date),
           resetPasswordToken: null,
           resetPasswordExpires: null,
         },
@@ -268,6 +269,7 @@ describe('UserPasswordService', () => {
         where: { id: 'u-1' },
         data: {
           password: mockHashedPassword,
+          passwordSetAt: expect.any(Date),
           resetPasswordToken: null,
           resetPasswordExpires: null,
         },

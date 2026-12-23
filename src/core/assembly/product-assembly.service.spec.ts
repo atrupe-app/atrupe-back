@@ -383,7 +383,7 @@ describe('ProductAssemblyService', () => {
         processBlock({ id: 'b-2', dependsOn: ['b-1'], baseBlockId: 'b-1' }),
       ]),
     );
-    prisma.process.findFirst.mockResolvedValue({ id: 'p-1' });
+    prisma.process.findFirst.mockResolvedValue({ id: 'p-1', lines: [] });
 
     const { id } = await service.addBlock(ctx, {
       type: 'PROCESS',

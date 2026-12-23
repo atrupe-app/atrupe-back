@@ -1609,7 +1609,19 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
             lines: {
               orderBy: { createdAt: 'asc' },
               select: {
-                product: { select: { sectorId: true } },
+                // O complemento diz a etapa de produção dele na unidade de
+                // venda; vazia, não passa pela produção (20/12/2026)
+                product: {
+                  select: {
+                    sectorId: true,
+                    isComplement: true,
+                    items: {
+                      orderBy: { position: 'asc' },
+                      take: 1,
+                      select: { sectorId: true },
+                    },
+                  },
+                },
                 process: { select: { sectorId: true } },
               },
             },
@@ -1775,7 +1787,12 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         [
           ...new Set(
             (item.lines ?? [])
-              .map((line) => line.product?.sectorId ?? line.process?.sectorId)
+              .map((line) =>
+                line.product?.isComplement
+                  ? // O complemento sem etapa (um pedágio) não vai à produção
+                    (line.product.items[0]?.sectorId ?? null)
+                  : (line.product?.sectorId ?? line.process?.sectorId),
+              )
               .filter((id): id is string => !!id && activeSectors.has(id)),
           ),
         ],

@@ -1,3 +1,4 @@
+import { GroupMember, groupModes, groupUnitCost } from './group-cost';
 import {
   BadRequestException,
   Injectable,
@@ -60,10 +61,23 @@ export class AssetGroupService {
     return {
       data: groups.map((group) => {
         const members = group.assets.map((asset) => computeAsset(asset, today));
-        // O custo médio é o do custo unitário dos bens (P-28)
-        const unitCosts = members
-          .map((member) => member.unitCost)
-          .filter((cost): cost is number => cost !== null);
+        // O custo do grupo: o custo somado ÷ o volume somado, e por modo de
+        // trabalho quando as máquinas têm configuração (18/12/2026)
+        const costMembers: GroupMember[] = group.assets.map((asset, index) => ({
+          unitCost: members[index].unitCost,
+          productivity: members[index].productivity,
+          setups: asset.detailed
+            ? asset.setups.map((setup) => ({
+                name: setup.name,
+                unit: setup.unit,
+                unitCost: members[index].setupUnitCosts.get(setup.id) ?? null,
+                productivity: setup.monthlyProductivity,
+              }))
+            : [],
+        }));
+        // Com uma máquina só o grupo ainda não vale: não tem modos
+        const machines = costMembers.filter((member) => member.setups.length);
+        const modes = machines.length >= 2 ? groupModes(costMembers) : [];
         return {
           id: group.id,
           name: group.name,
@@ -72,13 +86,30 @@ export class AssetGroupService {
           sectorId: group.sectorId,
           assetCount: members.length,
           ...(values && {
-            averageCost: unitCosts.length
-              ? Math.round(
-                  unitCosts.reduce((sum, cost) => sum + cost, 0) /
-                    unitCosts.length,
-                )
-              : null,
+            averageCost:
+              modes.length || machines.length
+                ? null
+                : groupUnitCost(costMembers),
           }),
+          // Os modos de trabalho do grupo; o custo só para quem vê valores
+          modes: modes.map((mode) => ({
+            key: mode.key,
+            name: mode.name,
+            unit: mode.unit,
+            ...(values && { cost: mode.cost }),
+          })),
+          // Quem já está no grupo e como trabalha: a tela só oferece o grupo
+          // ao bem que tem afinidade com ele
+          members: group.assets.map((asset) => ({
+            id: asset.id,
+            name: asset.name,
+            setups: asset.detailed
+              ? asset.setups.map((setup) => ({
+                  name: setup.name,
+                  unit: setup.unit,
+                }))
+              : [],
+          })),
           totalProductivity: members.reduce(
             (sum, member) => sum + member.productivity,
             0,
@@ -153,7 +184,8 @@ export class AssetGroupService {
       );
     }
     const usage = await this.prisma.assemblyLineOption.count({
-      where: { resourceId: `machine-group:${id}` },
+      // O grupo inteiro ou um modo dele (`machine-group:<id>~<modo>`)
+      where: { resourceId: { startsWith: `machine-group:${id}` } },
     });
     if (usage) bad('Este grupo é usado em composições: ele não é excluído');
     await this.prisma.assetGroup.delete({ where: { id } });

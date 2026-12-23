@@ -149,6 +149,8 @@ export class UserPasswordService {
       where: { id: targetUser.id },
       data: {
         password: hashedPassword,
+        // A conta criada pelo Google ou pela Microsoft passa a ter senha
+        passwordSetAt: new Date(),
         resetPasswordToken: null,
         resetPasswordExpires: null,
       },
@@ -181,6 +183,8 @@ export class UserPasswordService {
       where: { id: user.id },
       data: {
         password: hashedPassword,
+        // A conta criada pelo Google ou pela Microsoft passa a ter senha
+        passwordSetAt: new Date(),
         resetPasswordToken: null,
         resetPasswordExpires: null,
       },

@@ -116,7 +116,13 @@ export class CreateMaterialDto {
   unit?: MaterialUnit;
 
   @IsOptional()
-  @IsInt({ message: 'O custo vai em centavos, sem casas decimais.' })
+  @IsNumber(
+    { maxDecimalPlaces: 2 },
+    {
+      message:
+        'O custo vai em centavos, com até duas casas de fração de centavo.',
+    },
+  )
   @Min(0)
   @ApiProperty({
     description:

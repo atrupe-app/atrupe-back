@@ -31,6 +31,9 @@ export const isPrintStructure = (structure: string | null | undefined) =>
  * sem preço próprio, sem preço no produto e sem faixa de quantidade. Com
  * preço no produto, a variação em branco continua valendo o do produto.
  */
+export const VARIATION_WITHOUT_PRICE =
+  'Esta variação está sem preço e não fica à venda';
+
 export const variationForSale = (input: {
   print: boolean;
   productUnitPrice: number | null;

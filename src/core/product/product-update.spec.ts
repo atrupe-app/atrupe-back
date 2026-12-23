@@ -100,6 +100,7 @@ describe('ProductService.update: a estrutura do produto', () => {
       product: {
         findUnique: jest.fn().mockResolvedValue(stored()),
         update: jest.fn().mockResolvedValue({ id: 'pr-1' }),
+        count: jest.fn().mockResolvedValue(0),
       },
       productItem: { deleteMany: jest.fn() },
       quotationProductItem: { deleteMany: jest.fn() },

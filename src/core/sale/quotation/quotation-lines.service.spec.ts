@@ -286,6 +286,40 @@ describe('QuotationLinesService', () => {
     expect(preview.price).toBe(0);
   });
 
+  it('a variação de gráfica sem preço não entra dentro do item', async () => {
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({
+        structure: 'SHEET',
+        items: [{ unitKind: 'UNITY', unitCost: 0 }],
+        variations: [
+          { id: 'v-1', name: 'Couché 115 g', unitPrice: null, priceTiers: [] },
+          { id: 'v-2', name: 'Couché 150 g', unitPrice: 120, priceTiers: [] },
+        ],
+      }),
+    );
+    const line = (variationId: string) =>
+      ({
+        kind: 'PART',
+        productId: 'pr-2',
+        variationId,
+        followsBase: true,
+      }) as any;
+    await expect(
+      service.preview(quotationId, itemId, line('v-1'), true),
+    ).rejects.toThrow(
+      new BadRequestException(
+        'Esta variação está sem preço e não fica à venda',
+      ),
+    );
+    const priced = await service.preview(
+      quotationId,
+      itemId,
+      line('v-2'),
+      true,
+    );
+    expect(priced.detail).toMatchObject({ unitPrice: 120 });
+  });
+
   it('a quantidade nova do item refaz o acabamento pela faixa', async () => {
     prisma.quotationProduct.findUnique = jest.fn().mockResolvedValue({
       quantity: 500,

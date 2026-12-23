@@ -5,13 +5,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { MaterialPriceRule } from '@prisma/client';
+import { MaterialPriceRule, Prisma } from '@prisma/client';
+import { parseGroupRef } from '../asset/group-cost';
 import { PrismaService } from 'nestjs-prisma';
 import { ProductAssemblyService } from '../assembly/product-assembly.service';
 import { CostAuditService } from '../cost-base/cost-audit.service';
 import {
   CostBaseSnapshot,
   CostBaseSnapshotService,
+  modePricesOf,
 } from '../cost-base/cost-base-snapshot.service';
 import { shiftMonth, monthStart } from '../cost-base/engine/months';
 import {
@@ -215,17 +217,7 @@ export class PricingCenterService {
         priceRule: data.rule,
         profit: data.profit,
       };
-      if (kind === 'setup') {
-        await this.prisma.assetSetup.update({
-          where: { id: refId },
-          data: fields,
-        });
-      } else {
-        await this.prisma.assetGroup.update({
-          where: { id: refId },
-          data: fields,
-        });
-      }
+      await this.saveMachinePrice(kind, refId, fields);
     }
     const after = (
       await this.itemsOf(
@@ -329,6 +321,57 @@ export class PricingCenterService {
         price: sector.hourSale ?? null,
         profit: sector.hourSaleProfit ?? null,
       };
+    });
+  }
+
+  /**
+   * Grava o preço de uma linha de máquina: a configuração, o grupo ou o
+   * modo de trabalho do grupo (este fica no próprio grupo, por modo).
+   */
+  private async saveMachinePrice(
+    kind: string,
+    refId: string,
+    fields: {
+      salePrice?: number | null;
+      priceRule?: MaterialPriceRule;
+      profit?: number | null;
+    },
+  ) {
+    if (kind === 'setup') {
+      await this.prisma.assetSetup.update({
+        where: { id: refId },
+        data: fields,
+      });
+      return;
+    }
+    if (kind !== 'groupmode') {
+      await this.prisma.assetGroup.update({
+        where: { id: refId },
+        data: fields,
+      });
+      return;
+    }
+    const { groupId, mode } = parseGroupRef(refId);
+    if (!mode) return;
+    const group = await this.prisma.assetGroup.findUnique({
+      where: { id: groupId },
+      select: { modePrices: true },
+    });
+    if (!group) return;
+    const prices = modePricesOf(group.modePrices);
+    const current = prices[mode] ?? {
+      rule: 'FIXED',
+      price: null,
+      profit: null,
+    };
+    prices[mode] = {
+      rule: fields.priceRule ?? current.rule,
+      price: fields.salePrice !== undefined ? fields.salePrice : current.price,
+      profit: fields.profit !== undefined ? fields.profit : current.profit,
+    };
+    await this.prisma.assetGroup.update({
+      where: { id: groupId },
+      data: { modePrices: prices as unknown as Prisma.InputJsonValue },
     });
   }
 
@@ -604,11 +647,7 @@ export class PricingCenterService {
           priceRule: 'VARIABLE' as const,
           profit: params.desiredMargin,
         };
-        if (kind === 'setup') {
-          await this.prisma.assetSetup.update({ where: { id: refId }, data });
-        } else {
-          await this.prisma.assetGroup.update({ where: { id: refId }, data });
-        }
+        await this.saveMachinePrice(kind, refId, data);
       }
       await this.audit.record({
         companyId,
@@ -681,6 +720,7 @@ export class PricingCenterService {
       },
     });
     const updates = [];
+    const modeUpdates: { refId: string; price: number }[] = [];
     const reprice = (cost: number | null, profit: number | null) =>
       cost !== null && profit !== null
         ? variablePriceOf(cost, profit, charges)
@@ -725,6 +765,11 @@ export class PricingCenterService {
         item.rule === 'VARIABLE' ? reprice(item.cost, item.profit) : null;
       if (price === null) continue;
       const [kind, refId] = item.id.split(':');
+      // O modo do grupo grava no próprio grupo, um de cada vez
+      if (kind === 'groupmode') {
+        modeUpdates.push({ refId, price });
+        continue;
+      }
       updates.push(
         kind === 'setup'
           ? this.prisma.assetSetup.update({
@@ -738,5 +783,10 @@ export class PricingCenterService {
       );
     }
     if (updates.length) await this.prisma.$transaction(updates);
+    for (const item of modeUpdates) {
+      await this.saveMachinePrice('groupmode', item.refId, {
+        salePrice: item.price,
+      });
+    }
   }
 }

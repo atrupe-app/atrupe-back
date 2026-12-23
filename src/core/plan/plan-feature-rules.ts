@@ -309,7 +309,7 @@ export const FEATURE_ENFORCEMENT: Record<
   outsourced_item: {
     level: 'api',
     detail:
-      'Terceirizado avulso: a linha avulsa (LOOSE) dentro do item (POST :id/item/:itemId/line e a prévia), o serviço terceirizado como item (POST :id/add-outsourced e a prévia) e o acréscimo sobre o custo (PUT /sale/settings). A composição (product_composition) também libera os três.',
+      'Terceirizado avulso: a linha avulsa (LOOSE) dentro do item (POST :id/item/:itemId/line e a prévia), o serviço terceirizado como item (POST :id/add-outsourced e a prévia) e o acréscimo sobre o custo (PUT /sale/settings). A composição (product_composition) também libera os três. O produto do catálogo dentro do item (linha PART) não pede recurso: vale em todos os planos desde 21/12/2026.',
   },
   ai_assistant: {
     level: 'api',

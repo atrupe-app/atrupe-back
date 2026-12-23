@@ -54,6 +54,10 @@ const itemsOf = (
     description: string | null;
     quantity: number;
     items: { quantity: number; width: number | null; height: number | null }[];
+    lines?: {
+      name: string;
+      product: { items: { sectorId: string | null }[] } | null;
+    }[];
   }[],
   tasks: {
     id: string;
@@ -82,6 +86,15 @@ const itemsOf = (
         status: task.status,
         notes: task.notes ?? null,
         prevStatus: task.prevStatus ?? null,
+        // O que este setor faz a mais neste item: os complementos da etapa
+        // dele (20/12/2026). Dois do mesmo setor ficam no mesmo ícone
+        complements: (product.lines ?? [])
+          .filter(
+            (line) =>
+              !!task.sectorId &&
+              line.product?.items[0]?.sectorId === task.sectorId,
+          )
+          .map((line) => line.name),
         // A etapa do item que se troca na agenda (LITE): a rota é
         // sale/production-stage/item/:id
         editable,
@@ -234,6 +247,23 @@ export class DeliveryScheduleService {
                         items: {
                           orderBy: {
                             createdAt: 'asc',
+                          },
+                        },
+                        // Os complementos do item e a etapa de cada um
+                        lines: {
+                          where: { product: { isComplement: true } },
+                          orderBy: { createdAt: 'asc' },
+                          select: {
+                            name: true,
+                            product: {
+                              select: {
+                                items: {
+                                  orderBy: { position: 'asc' },
+                                  take: 1,
+                                  select: { sectorId: true },
+                                },
+                              },
+                            },
                           },
                         },
                       },

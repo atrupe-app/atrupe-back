@@ -80,6 +80,21 @@ export class AssemblyQueryDto extends VariationRefDto {
   charges?: string;
 }
 
+export class PriceGridQueryDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9.,]*$/, {
+    message: 'As quantidades vão separadas por vírgula, só com números',
+  })
+  @MaxLength(200)
+  @ApiProperty({
+    required: false,
+    description:
+      'As quantidades da tabela, separadas por vírgula: 100,500,1000',
+  })
+  quantities?: string;
+}
+
 export class UpdateAssemblyDto extends VariationRefDto {
   @IsOptional()
   @IsEnum(AssemblyStatus)
@@ -184,6 +199,15 @@ export class AdoptSuggestedPriceDto extends VariationRefDto {
   @IsUUID('all', { message: 'Cobrança não encontrada' })
   @ApiProperty({ required: false, nullable: true })
   chargeItemId?: string | null;
+}
+
+/** A impressora do produto do tipo Gráfica (19/12/2026). */
+export class StartPrintDto {
+  @IsString({ message: 'Escolha a impressora' })
+  @MaxLength(200)
+  @Matches(/^machine(-group)?:[\w~.-]+$/, { message: 'Escolha a impressora' })
+  @ApiProperty({ example: 'machine:<configuração>' })
+  resourceId: string;
 }
 
 export class NextStepQueryDto extends VariationRefDto {

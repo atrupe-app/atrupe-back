@@ -804,20 +804,55 @@ describe('MaterialService', () => {
             sector: { name: 'Gráfica' },
           },
           block: null,
+          options: [{ resourceId: 'material:m-1' }],
+        },
+        // Em outro produto o material divide a linha com outro: não fica sem
+        {
+          process: null,
+          block: {
+            name: 'Acabamento',
+            localName: null,
+            process: null,
+            assembly: { product: { id: 'pr-2', name: 'Placa' } },
+          },
+          options: [
+            { resourceId: 'material:m-1:v-1' },
+            { resourceId: 'material:m-2' },
+          ],
         },
       ]);
       prisma.assemblyBlock.findMany.mockResolvedValue([
         {
           name: '',
           localName: null,
+          processId: 'p-1',
           process: { name: 'Impressão' },
           assembly: { product: { id: 'pr-1', name: 'Banner' } },
         },
       ]);
       expect(await service.usage('c-1', 'm-1')).toEqual({
         data: [
-          { kind: 'PROCESS', id: 'p-1', name: 'Impressão', stage: 'Gráfica' },
-          { kind: 'PRODUCT', id: 'pr-1', name: 'Banner', stage: 'Impressão' },
+          {
+            kind: 'PROCESS',
+            id: 'p-1',
+            name: 'Impressão',
+            stage: 'Gráfica',
+            alone: true,
+          },
+          {
+            kind: 'PRODUCT',
+            id: 'pr-2',
+            name: 'Placa',
+            stage: 'Acabamento',
+            alone: false,
+          },
+          {
+            kind: 'PRODUCT',
+            id: 'pr-1',
+            name: 'Banner',
+            stage: 'Impressão',
+            alone: true,
+          },
         ],
       });
     });

@@ -155,6 +155,56 @@ describe('RoleService', () => {
       expect(error.getResponse().code).toBe('ADMIN_ROLE');
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
+
+    // Maicol, 22/12/2026: o administrador escolhe se A receber e A pagar
+    // aparecem no menu dele
+    it('grava só as permissões opcionais, sempre com o acesso total', async () => {
+      prisma.role.findFirst.mockResolvedValue(adminRole);
+      await service.update(
+        'r-1',
+        { permissions: ['financial:receivable:view'] },
+        { ...seller, isAdmin: true },
+      );
+      expect(prisma.role.update).toHaveBeenCalledWith({
+        where: { id: 'r-1' },
+        data: { permissions: ['*', 'financial:receivable:view'] },
+      });
+    });
+
+    it('desmarcar tudo deixa só o acesso total', async () => {
+      prisma.role.findFirst.mockResolvedValue(adminRole);
+      await service.update('r-1', { permissions: [] }, seller);
+      expect(prisma.role.update).toHaveBeenCalledWith({
+        where: { id: 'r-1' },
+        data: { permissions: ['*'] },
+      });
+    });
+
+    it('recusa outra permissão no cargo de administrador', async () => {
+      prisma.role.findFirst.mockResolvedValue(adminRole);
+      const error = await rejection(
+        service.update(
+          'r-1',
+          { permissions: ['financial:receivable:view', 'client:delete'] },
+          seller,
+        ),
+      );
+      expect(error.getResponse().code).toBe('ADMIN_ROLE');
+      expect(prisma.role.update).not.toHaveBeenCalled();
+    });
+
+    it('recusa mudar o nome junto com as permissões opcionais', async () => {
+      prisma.role.findFirst.mockResolvedValue(adminRole);
+      const error = await rejection(
+        service.update(
+          'r-1',
+          { name: 'Outro', permissions: ['financial:payable:view'] },
+          seller,
+        ),
+      );
+      expect(error.getResponse().code).toBe('ADMIN_ROLE');
+      expect(prisma.role.update).not.toHaveBeenCalled();
+    });
   });
 
   describe("acesso total ('*')", () => {

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PAPER_SELECT } from '../material/paper';
+import { bleedOf, setupSheetsOf } from '../material/print-count';
 import { AssemblyResource, hourCostOf } from './assembly-resource.service';
 import {
   LINE_INCLUDE,
@@ -17,6 +18,7 @@ import {
   QuoteField,
   SaleRules,
   UnitKind,
+  VariationPrint,
 } from './engine/types';
 import { rulesByPosition, rulesOf } from './sale-rules';
 
@@ -116,8 +118,12 @@ export const PRODUCT_SELECT = {
         select: { from: true, unitPrice: true },
       },
       assemblies: { select: { id: true } },
-      // O papel da variação: a venda conta as folhas (Papéis no LITE)
-      paper: { select: PAPER_SELECT },
+      // O papel da variação: a venda conta as folhas (Papéis no LITE); no
+      // PRO, ele entra na composição com o custo e a venda (18/12/2026)
+      paper: {
+        select: { ...PAPER_SELECT, cost: true, price: true, wholeSheets: true },
+      },
+      colors: true,
     },
   },
 } satisfies Prisma.ProductSelect;
@@ -490,9 +496,70 @@ export class EngineBuilder {
       fields: assemblyFields(assembly),
       formulas: assemblyFormulas(assembly),
       ...(product.isActive ? {} : { inactive: true }),
+      // O impresso conta as folhas com o padrão da gráfica (19/12/2026)
+      ...(product.structure === 'SHEET'
+        ? {
+            print: {
+              bleedMm: bleedOf(null, product).mm,
+              setupSheets: setupSheetsOf(product),
+              // A peça é a folha quando ninguém disse a medida dela: nem
+              // o cadastro (tamanho fixo) nem o vendedor no orçamento
+              // (20/12/2026: a medida digitada no item era ignorada)
+              pieceIsSheet:
+                !(product.items[0]?.width && product.items[0]?.height) &&
+                measureMm.width === productPricing(product).measure.width &&
+                measureMm.height === productPricing(product).measure.height,
+            },
+          }
+        : {}),
     };
   }
 }
+
+/** "4x4", "4x0", "1x1": as cores da frente e do verso. */
+export const parseColors = (colors: string | null | undefined) => {
+  const match = /^\s*(\d+)\s*[xX×]\s*(\d+)\s*$/.exec(colors ?? '');
+  return match
+    ? { frontColors: Number(match[1]), backColors: Number(match[2]) }
+    : null;
+};
+
+/**
+ * O impresso da variação para o motor (gráfica rápida no PRO, 18/12/2026):
+ * o papel como opção de linha, com o custo e a venda do cadastro, e as
+ * cores. Sem papel com folha e sem cores, a variação não muda a composição.
+ */
+export const variationPrint = (
+  variation: ProductRow['variations'][number],
+): VariationPrint | null => {
+  const { paper } = variation;
+  const colors = parseColors(variation.colors);
+  const sheet =
+    paper?.sheetWidth && paper.sheetHeight
+      ? {
+          width: paper.sheetWidth / 1000,
+          height: paper.sheetHeight / 1000,
+          wholeSheets: paper.wholeSheets,
+        }
+      : null;
+  if (!sheet && !colors) return null;
+  return {
+    paper:
+      paper && sheet
+        ? {
+            id: `variation-paper:${paper.id}`,
+            resourceId: `material:${paper.id}`,
+            name: paper.name,
+            unit: 'un',
+            unitCost: paper.cost ?? 0,
+            unitSale: paper.price ?? null,
+            sheet,
+          }
+        : null,
+    frontColors: colors?.frontColors ?? 4,
+    backColors: colors?.backColors ?? 0,
+  };
+};
 
 /** A variação para o motor: o preço dela e a tabela própria, se houver. */
 export const engineVariation = (
@@ -504,6 +571,7 @@ export const engineVariation = (
         name: variation.name,
         unitPrice: variation.unitPrice,
         priceTiers: variation.priceTiers.length ? variation.priceTiers : null,
+        print: variationPrint(variation),
       }
     : null;
 

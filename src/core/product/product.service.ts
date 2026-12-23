@@ -12,6 +12,24 @@ import { Prisma, ProductStructure } from '@prisma/client';
 
 export const STRUCTURE_MISMATCH =
   'A estrutura e o terceirizado não combinam: o produto terceirizado tem a estrutura Terceirizado';
+export const PRINT_STRUCTURE_LOCKED =
+  'Este produto tem a impressão na composição. Tire a impressão na aba Composição antes de trocar o tipo.';
+const PRINT_LINE = { formula: { in: ['PRINT_COLOR', 'PRINT_BLACK'] } };
+/** O produto com linha de impressão na composição (dele ou de um processo). */
+const WITH_PRINT_LINE = {
+  assemblies: {
+    some: {
+      blocks: {
+        some: {
+          OR: [
+            { lines: { some: PRINT_LINE } },
+            { process: { lines: { some: PRINT_LINE } } },
+          ],
+        },
+      },
+    },
+  },
+} satisfies Prisma.ProductWhereInput;
 export const OUTSOURCED_BLOCK_REQUIRED =
   'Informe o fornecedor e o custo do terceirizado';
 export const UNIT_SECTOR_NOT_FOUND =
@@ -282,6 +300,9 @@ export class ProductService {
           allowEditDescription: createProductDto.allowEditDescription,
           allowEditValues: createProductDto.allowEditValues,
           minQuantity: createProductDto.minQuantity ?? null,
+          freePieceSize: createProductDto.freePieceSize ?? false,
+          isComplement: createProductDto.isComplement ?? false,
+          complementFollowsItem: createProductDto.complementFollowsItem ?? true,
           ...outsourced,
           imageUrl: createProductDto.imageUrl || undefined,
           imageSize: createProductDto.imageSize || undefined,
@@ -318,10 +339,10 @@ export class ProductService {
   async findAllQuantity(companyId: string) {
     const [activeCount, inactiveCount] = await Promise.all([
       this.prisma.product.count({
-        where: { companyId, isActive: true },
+        where: { companyId, isActive: true, isComplement: false },
       }),
       this.prisma.product.count({
-        where: { companyId, isActive: false },
+        where: { companyId, isActive: false, isComplement: false },
       }),
     ]);
 
@@ -652,6 +673,8 @@ export class ProductService {
         id: { in: dto.productIds },
         companyId,
         structure: { in: ['STANDARD', 'SHEET'], not: dto.structure },
+        // O impresso com a impressão na composição continua Gráfica
+        ...(dto.structure === 'STANDARD' ? { NOT: WITH_PRINT_LINE } : {}),
       },
       data: { structure: dto.structure },
     });
@@ -761,6 +784,18 @@ export class ProductService {
         })) > 0
       ) {
         throw new BadRequestException(RENTAL_STRUCTURE_LOCKED);
+      }
+      // Só o tipo Gráfica tem impressão (19/12/2026): com a impressão na
+      // composição, o tipo só troca depois de ela sair
+      if (
+        product.structure === 'SHEET' &&
+        nextStructure &&
+        nextStructure !== 'SHEET' &&
+        (await this.prisma.product.count({
+          where: { id, ...WITH_PRINT_LINE },
+        })) > 0
+      ) {
+        throw new BadRequestException(PRINT_STRUCTURE_LOCKED);
       }
       const items = updateProductDto.items?.map((item, index) => ({
         id: item.id,
@@ -891,6 +926,12 @@ export class ProductService {
           ...outsourced,
           ...(updateProductDto.minQuantity !== undefined && {
             minQuantity: updateProductDto.minQuantity,
+          }),
+          ...(updateProductDto.freePieceSize !== undefined && {
+            freePieceSize: updateProductDto.freePieceSize,
+          }),
+          ...(updateProductDto.complementFollowsItem !== undefined && {
+            complementFollowsItem: updateProductDto.complementFollowsItem,
           }),
           // Corpo sem `items` não mexe nos itens
           ...(items && {

@@ -238,7 +238,11 @@ export class UserCrudService {
 
         if (password) {
           const hashedPassword = await argon2.hash(password);
-          updatedData = { ...updatedData, password: hashedPassword };
+          updatedData = {
+            ...updatedData,
+            password: hashedPassword,
+            passwordSetAt: new Date(),
+          };
         }
 
         const userUpdate = await tx.user.update({
