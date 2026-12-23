@@ -44,6 +44,7 @@ describe('ProductVariationService', () => {
         delete: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
+      productFormatPrice: { deleteMany: jest.fn() },
       productPriceTier: {
         findMany: jest.fn().mockResolvedValue([]),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -596,6 +597,10 @@ describe('ProductVariationService', () => {
       });
       expect(prisma.productPriceTier.deleteMany).toHaveBeenCalledWith({
         where: { productId: P, variationId: V2 },
+      });
+      // É uma tabela ou a outra: com faixa, o preço por tamanho sai
+      expect(prisma.productFormatPrice.deleteMany).toHaveBeenCalledWith({
+        where: { productId: P },
       });
       // Zero tira a quantidade mínima
       expect(prisma.product.update).toHaveBeenCalledWith({

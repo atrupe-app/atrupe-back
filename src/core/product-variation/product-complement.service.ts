@@ -7,12 +7,23 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { COMMERCIAL_FACTOR } from '../assembly/assembly-graph';
 import { UnitKind } from '../assembly/engine/types';
+import { sheetFormatKey, sheetFormatKeyLabel } from '../material/paper';
+import { FormatPriceDto } from './dto/product-complement.dto';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
 export const COMPLEMENT_OF_COMPLEMENT =
   'Um complemento não recebe outros complementos';
 export const NOT_A_COMPLEMENT =
   'Um dos itens escolhidos não é um complemento desta empresa';
+export const COMPLEMENT_NOT_FOUND = 'Complemento não encontrado';
+export const FORMAT_REPEATED = 'O mesmo tamanho de folha veio duas vezes';
+
+// A ordem da tabela: os padrões, do menor para o maior, e depois as medidas
+const FORMAT_ORDER = ['A4', 'A3', 'SRA3', 'A3_PLUS'];
+const formatRank = (format: string) => {
+  const index = FORMAT_ORDER.indexOf(format);
+  return index >= 0 ? index : FORMAT_ORDER.length;
+};
 
 const COMPLEMENT_SELECT = {
   id: true,
@@ -32,7 +43,9 @@ const COMPLEMENT_SELECT = {
       sector: { select: { name: true } },
     },
   },
-  _count: { select: { priceTiers: true, complementOf: true } },
+  _count: {
+    select: { priceTiers: true, formatPrices: true, complementOf: true },
+  },
 } satisfies Prisma.ProductSelect;
 
 type ComplementRow = Prisma.ProductGetPayload<{
@@ -58,6 +71,8 @@ const toComplement = (row: ComplementRow) => {
     stage: row.items[0]?.sector?.name ?? null,
     followsItem: row.complementFollowsItem,
     hasTiers: row._count.priceTiers > 0,
+    /** Tem preço por tamanho da folha (23/12/2026) */
+    hasFormatPrices: row._count.formatPrices > 0,
     /** Em quantos produtos este complemento é oferecido */
     usedIn: row._count.complementOf,
   };
@@ -123,6 +138,100 @@ export class ProductComplementService {
       }
     });
     return this.list(companyId, productId);
+  }
+
+  /**
+   * A tabela por tamanho da folha (Maicol, 23/12/2026): os tamanhos dos
+   * papéis da empresa, cada um com o preço do complemento, ou nulo. O tamanho
+   * com preço cujo papel saiu do cadastro continua na lista.
+   */
+  async formatPrices(companyId: string, complementId: string) {
+    const complement = await this.complement(companyId, complementId);
+    const [papers, prices] = await Promise.all([
+      this.prisma.material.findMany({
+        where: { companyId, active: true, shape: 'SHEET' },
+        select: { sheetFormat: true, sheetWidth: true, sheetHeight: true },
+      }),
+      this.prisma.productFormatPrice.findMany({
+        where: { productId: complementId },
+        select: { format: true, unitPrice: true },
+      }),
+    ]);
+    const priceOf = new Map(prices.map((row) => [row.format, row.unitPrice]));
+    const formats = new Set<string>(priceOf.keys());
+    for (const paper of papers) {
+      const key = sheetFormatKey(paper);
+      if (key) formats.add(key);
+    }
+    const rows = [...formats]
+      .sort(
+        (a, b) =>
+          formatRank(a) - formatRank(b) ||
+          a.localeCompare(b, 'pt-BR', { numeric: true }),
+      )
+      .map((format) => ({
+        format,
+        label: sheetFormatKeyLabel(format),
+        unitPrice: priceOf.get(format) ?? null,
+      }));
+    return {
+      data: {
+        id: complement.id,
+        name: complement.name,
+        hasTiers: complement._count.priceTiers > 0,
+        rows,
+      },
+    };
+  }
+
+  /**
+   * Grava a tabela inteira: o tamanho sem preço sai. É uma tabela ou a
+   * outra: com preço por tamanho, a faixa de quantidade do complemento sai.
+   */
+  async saveFormatPrices(
+    companyId: string,
+    complementId: string,
+    rows: FormatPriceDto[],
+  ) {
+    await this.complement(companyId, complementId);
+    const formats = rows.map((row) => row.format);
+    if (new Set(formats).size !== formats.length) {
+      throw new BadRequestException(FORMAT_REPEATED);
+    }
+    const priced = rows.filter(
+      (row): row is FormatPriceDto & { unitPrice: number } =>
+        typeof row.unitPrice === 'number',
+    );
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productFormatPrice.deleteMany({
+        where: { productId: complementId },
+      });
+      if (!priced.length) return;
+      await tx.productFormatPrice.createMany({
+        data: priced.map((row) => ({
+          productId: complementId,
+          format: row.format,
+          unitPrice: row.unitPrice,
+        })),
+      });
+      await tx.productPriceTier.deleteMany({
+        where: { productId: complementId },
+      });
+    });
+    return this.formatPrices(companyId, complementId);
+  }
+
+  private async complement(companyId: string, complementId: string) {
+    const complement = await this.prisma.product.findFirst({
+      where: { id: complementId, companyId, isComplement: true },
+      select: {
+        id: true,
+        name: true,
+        _count: { select: { priceTiers: true } },
+      },
+    });
+    if (!complement) throw new NotFoundException(COMPLEMENT_NOT_FOUND);
+    return complement;
   }
 
   private async product(companyId: string, productId: string) {

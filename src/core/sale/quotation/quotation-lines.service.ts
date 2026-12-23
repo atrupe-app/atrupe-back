@@ -9,6 +9,7 @@ import { PrismaService } from 'nestjs-prisma';
 import { UnitKind } from '../../assembly/engine/types';
 import { ProcessService } from '../../assembly/process.service';
 import { ProductSaleService } from '../../assembly/product-sale.service';
+import { sheetFormatKey } from '../../material/paper';
 import { PlanControlService } from '../../plan/plan-control.service';
 import { ProductionProjectService } from '../../production/production-project.service';
 import {
@@ -95,7 +96,18 @@ type ItemContext = {
   id: string;
   companies: string[];
   measure: Measure;
+  /** O tamanho da folha do papel do item; nulo no item sem papel */
+  format: string | null;
 };
+
+// O papel da variação do item, para o preço do complemento por tamanho
+const ITEM_PAPER = {
+  select: {
+    paper: {
+      select: { sheetFormat: true, sheetWidth: true, sheetHeight: true },
+    },
+  },
+} satisfies Prisma.ProductVariationDefaultArgs;
 
 const bad = (message: string): never => {
   throw new BadRequestException(message);
@@ -501,6 +513,7 @@ export class QuotationLinesService {
           select: { width: true, height: true, quantity: true },
           orderBy: { createdAt: 'asc' },
         },
+        variation: ITEM_PAPER,
         quotation: { select: { companyId: true, subCompanyId: true } },
         lines: {
           where: { followsBase: true },
@@ -573,7 +586,12 @@ export class QuotationLinesService {
         let price = Math.round((line.price / before) * after);
         if (product) {
           try {
-            price = pricePart(product, line.variationId, next).price;
+            price = pricePart(
+              product,
+              line.variationId,
+              next,
+              sheetFormatKey(row.variation?.paper),
+            ).price;
           } catch (error) {
             this.logger.warn(
               `Linha ${line.id} refeita pela proporção: ${error.message}`,
@@ -611,6 +629,7 @@ export class QuotationLinesService {
           select: { width: true, height: true, quantity: true },
           orderBy: { createdAt: 'asc' },
         },
+        variation: ITEM_PAPER,
         quotation: {
           select: { status: true, companyId: true, subCompanyId: true },
         },
@@ -630,6 +649,7 @@ export class QuotationLinesService {
         (id): id is string => !!id,
       ),
       measure: this.itemMeasure(row),
+      format: sheetFormatKey(row.variation?.paper),
     } satisfies ItemContext;
   }
 
@@ -757,6 +777,7 @@ export class QuotationLinesService {
           where: { variationId: null },
           select: { from: true, unitPrice: true },
         },
+        formatPrices: { select: { format: true, unitPrice: true } },
         assemblies: {
           where: { variationKey: '' },
           select: { status: true, _count: { select: { blocks: true } } },
@@ -786,6 +807,7 @@ export class QuotationLinesService {
         tiers: variation.priceTiers,
       })),
       tiers: product.priceTiers,
+      formatPrices: product.formatPrices,
     } satisfies PartProduct & Record<string, unknown>;
   }
 
@@ -833,7 +855,7 @@ export class QuotationLinesService {
         : { quantity: dto.measure?.quantity ?? 1, width: 0, height: 0 };
 
     // A tabela de preço completa do produto: variação, faixa e mínimo
-    const priced = pricePart(product, dto.variationId, measure);
+    const priced = pricePart(product, dto.variationId, measure, item.format);
 
     // O custo pela composição do produto, quando ele tem (corrige o custo
     // zero do exemplo); sem composição, o custo fica zero

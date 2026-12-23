@@ -2172,6 +2172,7 @@ model Product {
   stRules              ProductStRule[]
   variations           ProductVariation[]
   priceTiers           ProductPriceTier[]
+  formatPrices         ProductFormatPrice[]
   assemblies           ProductAssembly[]
   partOfBlocks         AssemblyBlock[]     @relation("AssemblyPart")
   quotationLines       QuotationItemLine[]
@@ -2362,6 +2363,23 @@ model ProductComplement {
   @@unique([productId, complementId])
   @@index([complementId])
   @@map("product_complements")
+}
+
+/// Preço do complemento por tamanho da folha (Maicol, 23/12/2026): a
+/// plastificação custa um valor no A4 e outro no A3. O tamanho vem do papel
+/// do item; sem preço para ele, vale o preço do cadastro.
+model ProductFormatPrice {
+  id        String   @id @default(uuid())
+  productId String
+  /// "A4", "A3", "SRA3", "A3_PLUS" ou a medida em mm ("330x480")
+  format    String
+  /// Centavos por unidade comercial
+  unitPrice Float
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, format])
+  @@map("product_format_prices")
 }
 
 /// Preço por faixa de quantidade (FQ-1 a FQ-4): tabela de preço, não

@@ -1,6 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
+  COMPLEMENT_NOT_FOUND,
   COMPLEMENT_OF_COMPLEMENT,
+  FORMAT_REPEATED,
   NOT_A_COMPLEMENT,
   ProductComplementService,
 } from './product-complement.service';
@@ -24,7 +26,7 @@ describe('ProductComplementService (complementos do produto)', () => {
         sector: { name: 'Acabamento' },
       },
     ],
-    _count: { priceTiers: 0, complementOf: 2 },
+    _count: { priceTiers: 0, formatPrices: 0, complementOf: 2 },
     ...extra,
   });
 
@@ -106,5 +108,96 @@ describe('ProductComplementService (complementos do produto)', () => {
   it('produto de outra empresa responde como o que não existe', async () => {
     prisma.product.findFirst.mockResolvedValue(null);
     await expect(service.list('c-2', 'p-1')).rejects.toThrow(NotFoundException);
+  });
+
+  // Preço do complemento por tamanho da folha (Maicol, 23/12/2026)
+  describe('preço por tamanho da folha', () => {
+    beforeEach(() => {
+      prisma.product.findFirst.mockResolvedValue({
+        id: 'a',
+        name: 'Plastificação fina',
+        _count: { priceTiers: 1 },
+      });
+      prisma.material = {
+        findMany: jest.fn().mockResolvedValue([
+          { sheetFormat: 'CUSTOM', sheetWidth: 480, sheetHeight: 330 },
+          { sheetFormat: 'A3', sheetWidth: 297, sheetHeight: 420 },
+          { sheetFormat: 'A4', sheetWidth: 210, sheetHeight: 297 },
+          { sheetFormat: 'A4', sheetWidth: 210, sheetHeight: 297 },
+          { sheetFormat: null, sheetWidth: null, sheetHeight: null },
+        ]),
+      };
+      prisma.productFormatPrice = {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ format: 'A4', unitPrice: 1000 }]),
+        deleteMany: jest.fn().mockResolvedValue({}),
+        createMany: jest.fn().mockResolvedValue({}),
+      };
+      prisma.productPriceTier = { deleteMany: jest.fn().mockResolvedValue({}) };
+    });
+
+    it('lista os tamanhos dos papéis da empresa, um de cada, com o preço', async () => {
+      const { data } = await service.formatPrices('c-1', 'a');
+      expect(data.rows).toEqual([
+        { format: 'A4', label: 'A4', unitPrice: 1000 },
+        { format: 'A3', label: 'A3', unitPrice: null },
+        { format: '330x480', label: '33 × 48 cm', unitPrice: null },
+      ]);
+      expect(data.hasTiers).toBe(true);
+      expect(prisma.product.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'a', companyId: 'c-1', isComplement: true },
+        }),
+      );
+    });
+
+    it('o tamanho com preço continua na lista sem o papel no cadastro', async () => {
+      prisma.material.findMany.mockResolvedValue([]);
+      const { data } = await service.formatPrices('c-1', 'a');
+      expect(data.rows.map((item) => item.format)).toEqual(['A4']);
+    });
+
+    it('grava só os tamanhos com preço e tira a faixa de quantidade', async () => {
+      await service.saveFormatPrices('c-1', 'a', [
+        { format: 'A4', unitPrice: 1000 },
+        { format: 'A3', unitPrice: 1500 },
+        { format: '330x480', unitPrice: null },
+      ]);
+      expect(prisma.productFormatPrice.deleteMany).toHaveBeenCalledWith({
+        where: { productId: 'a' },
+      });
+      expect(prisma.productFormatPrice.createMany).toHaveBeenCalledWith({
+        data: [
+          { productId: 'a', format: 'A4', unitPrice: 1000 },
+          { productId: 'a', format: 'A3', unitPrice: 1500 },
+        ],
+      });
+      expect(prisma.productPriceTier.deleteMany).toHaveBeenCalledWith({
+        where: { productId: 'a' },
+      });
+    });
+
+    it('tabela vazia apaga os preços e deixa a faixa de quantidade', async () => {
+      await service.saveFormatPrices('c-1', 'a', [
+        { format: 'A4', unitPrice: null },
+      ]);
+      expect(prisma.productFormatPrice.deleteMany).toHaveBeenCalled();
+      expect(prisma.productFormatPrice.createMany).not.toHaveBeenCalled();
+      expect(prisma.productPriceTier.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('recusa o tamanho repetido e o que não é complemento', async () => {
+      await expect(
+        service.saveFormatPrices('c-1', 'a', [
+          { format: 'A4', unitPrice: 1 },
+          { format: 'A4', unitPrice: 2 },
+        ]),
+      ).rejects.toThrow(new BadRequestException(FORMAT_REPEATED));
+      prisma.product.findFirst.mockResolvedValue(null);
+      await expect(service.formatPrices('c-1', 'x')).rejects.toThrow(
+        new NotFoundException(COMPLEMENT_NOT_FOUND),
+      );
+    });
   });
 });

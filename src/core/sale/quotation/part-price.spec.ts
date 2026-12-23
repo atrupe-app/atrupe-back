@@ -31,6 +31,7 @@ describe('pricePart', () => {
       price: 10000,
       tierFrom: null,
       minimum: null,
+      format: null,
     });
   });
 
@@ -112,6 +113,7 @@ describe('pricePart', () => {
       price: 20000,
       tierFrom: 500,
       minimum: 500,
+      format: null,
     });
   });
 
@@ -158,6 +160,50 @@ describe('pricePart', () => {
       price: 500,
       tierFrom: null,
       minimum: null,
+      format: null,
+    });
+  });
+  // Preço do complemento por tamanho da folha (Maicol, 23/12/2026)
+  describe('por tamanho da folha', () => {
+    const plastificacao = product({
+      name: 'Plastificação fina',
+      rawUnitCost: 1200,
+      formatPrices: [
+        { format: 'A4', unitPrice: 1000 },
+        { format: 'A3', unitPrice: 1500 },
+      ],
+    });
+
+    it('5 folhas A4 a R$ 10,00 dão R$ 50,00', () => {
+      const priced = pricePart(plastificacao, null, units(5), 'A4');
+      expect(priced.price).toBe(5000);
+      expect(priced.format).toBe('A4');
+    });
+
+    it('5 folhas A3 a R$ 15,00 dão R$ 75,00', () => {
+      expect(pricePart(plastificacao, null, units(5), 'A3').price).toBe(7500);
+    });
+
+    it('tamanho sem preço na tabela usa o preço do cadastro', () => {
+      const priced = pricePart(plastificacao, null, units(5), '330x480');
+      expect(priced.price).toBe(6000);
+      expect(priced.format).toBeNull();
+    });
+
+    it('item sem papel usa o preço do cadastro', () => {
+      expect(pricePart(plastificacao, null, units(5), null).price).toBe(6000);
+      expect(pricePart(plastificacao, null, units(5)).price).toBe(6000);
+    });
+
+    it('com preço do tamanho, a faixa de quantidade não entra', () => {
+      const both = product({
+        formatPrices: [{ format: 'A4', unitPrice: 1000 }],
+        tiers: [{ from: 1, unitPrice: 10 }],
+      });
+      const sized = pricePart(both, null, units(5), 'A4');
+      expect(sized.price).toBe(5000);
+      expect(sized.tierFrom).toBeNull();
+      expect(pricePart(both, null, units(5), 'A3').price).toBe(50);
     });
   });
 });

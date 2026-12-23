@@ -439,6 +439,11 @@ export class ProductVariationService {
           });
         }
       }
+      // É uma tabela ou a outra (Maicol, 23/12/2026): com faixa de
+      // quantidade, o preço por tamanho da folha do complemento sai
+      if (rows.some((row) => row.tiers.length)) {
+        await tx.productFormatPrice.deleteMany({ where: { productId } });
+      }
       if (dto.minQuantity !== undefined) {
         await tx.product.update({
           where: { id: productId },
