@@ -262,6 +262,7 @@ export class CompanyService {
             logoUrl: personalization?.logoUrl,
             favIconUrl: personalization?.favIconUrl,
             logoDarkUrl: personalization?.logoDarkUrl,
+            headerImageUrl: personalization?.headerImageUrl,
             theme: companyThemeData(personalization?.theme),
             textBeforeItems: 'Segue abaixo conforme sua solicitação:',
             textAfterItems:
@@ -612,6 +613,7 @@ export class CompanyService {
           logoUrl: personalization?.logoUrl,
           favIconUrl: personalization?.favIconUrl,
           logoDarkUrl: personalization?.logoDarkUrl,
+          headerImageUrl: personalization?.headerImageUrl,
           theme: companyThemeData(personalization?.theme),
           textBeforeItems:
             personalization?.textsBeforeItems ||
@@ -898,6 +900,7 @@ export class CompanyService {
       logoUrl: personalization?.logoUrl,
       favIconUrl: personalization?.favIconUrl,
       logoDarkUrl: personalization?.logoDarkUrl,
+      headerImageUrl: personalization?.headerImageUrl,
       theme: companyThemeData(personalization?.theme),
       textBeforeItems: personalization?.textsBeforeItems,
       textAfterItems: personalization?.textsAfterItems,
@@ -2127,6 +2130,7 @@ export class CompanyService {
         logoUrl: company.logoUrl,
         favIconUrl: company.favIconUrl,
         logoDarkUrl: company.logoDarkUrl,
+        headerImageUrl: company.headerImageUrl,
         theme: company.theme ?? null,
         textsBeforeItems: company.textBeforeItems,
         textsAfterItems: company.textAfterItems,

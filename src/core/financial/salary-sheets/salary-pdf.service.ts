@@ -106,6 +106,7 @@ export class SalaryPdfService {
           phone: payroll.company.phone,
           siteUrl: payroll.company.siteUrl,
           logo: payroll.company.logoUrl,
+          headerImageUrl: payroll.company.headerImageUrl,
           socialNetworks: {
             instagram: payroll.company.instagram,
             facebook: payroll.company.facebook,
@@ -246,6 +247,7 @@ export class SalaryPdfService {
           phone: payroll.company.phone,
           siteUrl: payroll.company.siteUrl,
           logo: payroll.company.logoUrl,
+          headerImageUrl: payroll.company.headerImageUrl,
           socialNetworks: {
             instagram: payroll.company.instagram,
             facebook: payroll.company.facebook,

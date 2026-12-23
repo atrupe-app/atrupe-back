@@ -211,6 +211,15 @@ export class CreatePersonalizationDto {
 
   @IsOptional()
   @ApiProperty({
+    description:
+      'Imagem do cabeçalho dos documentos, no lugar da faixa automática (vazio volta ao padrão)',
+    required: false,
+    example: 'https://example.com/cabecalho.png',
+  })
+  headerImageUrl?: string;
+
+  @IsOptional()
+  @ApiProperty({
     description: 'Textos antes dos itens',
     required: false,
     example: 'Observações importantes:',

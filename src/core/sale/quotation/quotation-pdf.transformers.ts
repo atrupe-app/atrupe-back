@@ -128,6 +128,7 @@ type QuotationPdfRaw = {
     mobile: string | null;
     siteUrl: string | null;
     logoUrl: string | null;
+    headerImageUrl?: string | null;
     /** A cor da marca (JSON); ausente em dados montados à mão */
     theme?: unknown;
     textBeforeItems: string | null;
@@ -284,6 +285,9 @@ export function transformPdfCompany(
         }
       : null,
     logo: company.logoUrl,
+    // O cabeçalho personalizado é da emissora: a imagem da principal traz o
+    // CNPJ dela, então a emissora sem imagem sai com a faixa automática
+    headerImageUrl: company.headerImageUrl,
     // A cor da emissora, que o front põe na faixa do cabeçalho. A emissora
     // sem cor sai sem faixa, como o front já fazia (src/lib/theme/document.ts)
     theme: company.theme ?? null,

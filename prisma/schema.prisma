@@ -25,6 +25,9 @@ model Company {
   favIconUrl             String?
   logoUrl                String?
   logoDarkUrl            String? // logo para o tema escuro da plataforma
+  // Cabeçalho personalizado dos documentos (23/12/2026): uma imagem da
+  // empresa no lugar da faixa automática (logo, dados e redes sociais)
+  headerImageUrl         String?
   // Cor da marca (whitelabel): só as entradas do motor de tons do front,
   // { engine, brand, accent, background }. Sem ela, vale o laranja da Atrupe
   theme                  Json?

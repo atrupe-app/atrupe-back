@@ -70,6 +70,13 @@ export class CompanyDataDto {
   @ApiProperty({ example: 'https://exemplo.com/logo.png', required: false })
   logo?: string;
 
+  @ApiProperty({
+    example: 'https://exemplo.com/cabecalho.png',
+    required: false,
+    description: 'Cabeçalho personalizado; sem ele, a faixa automática',
+  })
+  headerImageUrl?: string;
+
   @ApiProperty({ type: CompanySocialNetworksDto, required: false })
   socialNetworks?: CompanySocialNetworksDto;
 }
