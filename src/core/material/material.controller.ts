@@ -35,6 +35,7 @@ import {
   ImportPreviewDto,
 } from './dto/import-material.dto';
 import { MaterialFilterDto } from './dto/material-filter.dto';
+import { ImportPaperLibraryDto } from './dto/paper-library.dto';
 import { UpdateMaterialPriceDto } from './dto/material-price.dto';
 import { MaterialFiscalDto } from './dto/material-fiscal.dto';
 import {
@@ -201,6 +202,31 @@ export class MaterialController {
     }
     await this.assertPaperBody(companyId, dto);
     return this.materialService.createPaper(companyId, dto);
+  }
+
+  /**
+   * A biblioteca de papéis (23/12/2026): os papéis prontos, com o que a
+   * empresa já tem marcado. Vale no LITE (papéis) e no PRO (materiais).
+   */
+  @Get('paper-library')
+  @HasPermission('view', PRODUCTS)
+  @RequiresFeature([FEATURE, PAPER_FEATURE])
+  @ApiOperation({ summary: 'Lista os papéis da biblioteca' })
+  async paperLibrary(@Req() req) {
+    return this.materialService.paperLibrary(req.user.companyId);
+  }
+
+  @Post('paper-library')
+  @HasPermission('edit', PRODUCTS)
+  @RequiresFeature([FEATURE, PAPER_FEATURE])
+  @ApiOperation({
+    summary: 'Importa os papéis escolhidos da biblioteca para o cadastro',
+  })
+  async importPaperLibrary(@Req() req, @Body() dto: ImportPaperLibraryDto) {
+    return this.materialService.importPaperLibrary(
+      req.user.companyId,
+      dto.codes,
+    );
   }
 
   @Post('import/preview')

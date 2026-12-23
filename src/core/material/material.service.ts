@@ -34,6 +34,7 @@ import {
   toVariationResponse,
 } from './material.presenter';
 import { materialCode, normalizeText, variationKey } from './material-text';
+import { PAPER_LIBRARY } from 'src/seeds/paper-library-base';
 import {
   NOT_A_PAPER,
   NO_PAPER,
@@ -45,7 +46,14 @@ import {
   paperColumnsOf,
   paperInputOf,
   resolvePaper,
+  sheetSizeOf,
 } from './paper';
+
+/** O nome para comparar com a biblioteca: só letras e números. */
+const nameKey = (name: string) =>
+  normalizeText(name)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
 const NOT_FOUND = 'Material não encontrado';
 
@@ -425,6 +433,72 @@ export class MaterialService {
       { timeout: CREATE_TIMEOUT_MS },
     );
     return toPaperResponse(created);
+  }
+
+  /**
+   * A biblioteca de papéis (23/12/2026): os papéis prontos, cada um marcado
+   * se a empresa já tem um material com o mesmo nome (sem diferença de
+   * acento, maiúsculas e pontuação: "Couché 115 g · A4" é o "Couché 115 g
+   * A4"; ativo ou inativo).
+   */
+  async paperLibrary(companyId: string) {
+    const taken = await this.takenNames(companyId);
+    return PAPER_LIBRARY.map((paper) => {
+      const size = sheetSizeOf(paper.sheetFormat);
+      return {
+        code: paper.code,
+        name: paper.name,
+        sector: paper.sector,
+        grammage: paper.grammage,
+        sheetFormat: paper.sheetFormat,
+        sheetWidth: size?.width ?? paper.sheetWidth ?? null,
+        sheetHeight: size?.height ?? paper.sheetHeight ?? null,
+        taken: taken.has(nameKey(paper.name)),
+      };
+    });
+  }
+
+  /**
+   * Importa os papéis escolhidos da biblioteca. O que a empresa já tem (pelo
+   * nome) fica de fora, sem erro. Cada papel vai para o setor de fábrica
+   * dele (mesmo renomeado ou inativo); sem esse setor, para o primeiro setor
+   * de produção ativo, como o cadastro do papel.
+   */
+  async importPaperLibrary(companyId: string, codes: string[]) {
+    const wanted = new Set(codes);
+    const taken = await this.takenNames(companyId);
+    const papers = PAPER_LIBRARY.filter(
+      (paper) => wanted.has(paper.code) && !taken.has(nameKey(paper.name)),
+    );
+    const sectors = await this.prisma.companySector.findMany({
+      where: { companyId },
+      select: { id: true, name: true, baseName: true },
+    });
+
+    for (const paper of papers) {
+      const sector = sectors.find(
+        (item) => (item.baseName ?? item.name) === paper.sector,
+      );
+      await this.createPaper(companyId, {
+        name: paper.name,
+        sectorId: sector?.id,
+        grammage: paper.grammage,
+        sheetFormat: paper.sheetFormat,
+        ...(paper.sheetFormat === 'CUSTOM'
+          ? { sheetWidth: paper.sheetWidth, sheetHeight: paper.sheetHeight }
+          : {}),
+      } as CreateMaterialDto);
+    }
+    return { created: papers.length };
+  }
+
+  /** Os nomes dos materiais da empresa, normalizados. */
+  private async takenNames(companyId: string) {
+    const rows = await this.prisma.material.findMany({
+      where: { companyId },
+      select: { name: true },
+    });
+    return new Set(rows.map((row) => nameKey(row.name)));
   }
 
   /**
