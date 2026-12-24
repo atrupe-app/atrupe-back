@@ -10,6 +10,8 @@ const mockCompanyId = 'company-uuid-123';
 const mockDeliveryId = 'delivery-uuid-456';
 const mockOrderId = 'order-uuid-789';
 const mockQuotationId = 'quotation-uuid-101';
+/** O título da venda 785-V1 como a carga do sistema antigo o grava. */
+const oldTitle = { id: 'importado-1', reference: 'Venda 785-V1 - FACHADA' };
 
 const createMockPrismaService = () => ({
   deliverySchedule: {
@@ -23,6 +25,9 @@ const createMockPrismaService = () => ({
   },
   order: {
     update: jest.fn(),
+  },
+  quotation: {
+    findUnique: jest.fn(),
   },
   receivable: {
     findMany: jest.fn(),
@@ -228,6 +233,50 @@ describe('DeliveryScheduleService', () => {
         billed: true,
         data: { id: 'titulo-1' },
       });
+    });
+
+    // Sem isso a agenda oferecia "Faturar" na venda que já veio cobrada
+    it.each([
+      ['mostra o título de lá', [oldTitle], true],
+      ['sem título lá, está por faturar', [], false],
+    ])('a O.S. do sistema antigo: %s', async (_, titles, billed) => {
+      const order = { id: mockOrderId, isImported: true };
+      prisma.deliverySchedule.findMany.mockResolvedValue([
+        {
+          id: mockDeliveryId,
+          createdAt: new Date('2026-12-24T12:00:00Z'),
+          productionStages: [],
+          order: {
+            ...order,
+            quotation: {
+              id: mockQuotationId,
+              receivable: [],
+              quotationProduct: [],
+            },
+          },
+        },
+      ]);
+      prisma.deliverySchedule.count.mockResolvedValue(1);
+      prisma.quotation.findUnique.mockResolvedValue({
+        companyId: mockCompanyId,
+        quotationNumber: 785,
+        series: { code: 'V1' },
+        order,
+      });
+      prisma.receivable.findMany.mockImplementation(async ({ where }) =>
+        // A segunda consulta traz as parcelas dos títulos achados
+        where.id
+          ? titles
+              .filter(({ id }) => where.id.in.includes(id))
+              .map(({ id }) => ({ id, totalAmount: 1000, installments: [] }))
+          : titles,
+      );
+
+      const result = await service.findAll(query as any);
+
+      const [delivery] = result.data[0].deliveries as any[];
+      expect(delivery.financial.billed).toBe(billed);
+      expect(delivery.financial.data?.id).toBe(titles[0]?.id);
     });
 
     it('agrupa e ordena pela data marcada da entrega, e filtra o período por ela', async () => {
@@ -438,6 +487,34 @@ describe('DeliveryScheduleService', () => {
       expect(orderData).toEqual({
         status: 'FINISHED',
         deliveredAt: expect.any(Date),
+      });
+    });
+
+    // No Start não há a aba "A faturar": sem ir direto a Finalizados, a O.S.
+    // já cobrada no sistema antigo sumia da agenda (24/12/2026)
+    it.each([
+      ['já cobrada lá, vai a Finalizados', [oldTitle], 'DONE'],
+      ['sem cobrança lá, fica a faturar', [], 'FINISHED'],
+    ])('a O.S. do sistema antigo: %s', async (_, titles, status) => {
+      prisma.deliverySchedule.findUnique.mockResolvedValue({
+        id: mockDeliveryId,
+        order: { id: mockOrderId },
+        quotation: { id: mockQuotationId, receivable: [] },
+      });
+      prisma.quotation.findUnique.mockResolvedValue({
+        companyId: mockCompanyId,
+        quotationNumber: 785,
+        series: { code: 'V1' },
+        order: { isImported: true },
+      });
+      prisma.receivable.findMany.mockResolvedValue(titles);
+      prisma.$transaction.mockImplementation((run) => run(prisma));
+
+      await service.finishDeliverySchedule(mockDeliveryId);
+
+      expect(prisma.deliverySchedule.update).toHaveBeenCalledWith({
+        where: { id: mockDeliveryId },
+        data: { status },
       });
     });
 
