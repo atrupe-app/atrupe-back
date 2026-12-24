@@ -12,7 +12,8 @@ import { ApiProperty } from '@nestjs/swagger';
 /** Teto de itens por página das listagens novas (SEG-2). */
 export const MATERIAL_PAGE_LIMIT = 100;
 
-const toBoolean = ({ value }: { value: unknown }) =>
+/** O `true`/`false` da URL, que chega como texto. */
+export const toBoolean = ({ value }: { value: unknown }) =>
   value === 'true' ? true : value === 'false' ? false : value;
 
 export class MaterialFilterDto {
