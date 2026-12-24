@@ -337,18 +337,20 @@ export class DeliveryScheduleService {
         deliveries.map(async (delivery) => {
           let getData = null;
           const sale = delivery.order?.quotation;
+          // Já cobrada no sistema antigo: as parcelas são as do título de lá,
+          // mesmo com uma cobrança repetida aqui, e a agenda não oferece
+          // "Faturar" (24/12/2026)
+          const oldTitles =
+            sale && delivery.order.isImported
+              ? await oldSystemTitleIds(this.prisma, sale.id)
+              : [];
           // Pelo orçamento: a busca é por `quotationId`. Ia o id do título, a
           // busca não achava nada e o "Editar parcelas" da agenda não abria
           // (Start atualizado 01/12/2026, item 1)
-          if (sale?.receivable?.[0]) {
+          if (oldTitles.length) {
+            getData = await this.getFinancialDataById(sale.id, oldTitles);
+          } else if (sale?.receivable?.[0]) {
             getData = await this.getFinancialDataById(sale.id);
-          } else if (sale && delivery.order.isImported) {
-            // Já cobrada no sistema antigo: as parcelas são as do título de
-            // lá, e a agenda não oferece "Faturar" (24/12/2026)
-            getData = await this.getFinancialDataById(
-              sale.id,
-              await oldSystemTitleIds(this.prisma, sale.id),
-            );
           }
           // O dia da entrega marcada, no horário de São Paulo (a agenda
           // grava a data com horário); sem ela, o dia em que a venda entrou
