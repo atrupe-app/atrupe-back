@@ -10,6 +10,7 @@ datasource db {
 
 model Company {
   id                     String                         @id @default(uuid())
+  suspiciousReviews      SuspiciousActionReview[]
   name                   String // Nome Fantasia
   createdAt              DateTime                       @default(now())
   isActive               Boolean                        @default(true)
@@ -6554,4 +6555,22 @@ model CreditCardInvoice {
   @@unique([bankAccountId, closingDate])
   @@index([companyId])
   @@map("credit_card_invoices")
+}
+
+/// A resposta do administrador a um aviso de ação a conferir (24/12/2026):
+/// "é normal" ou "não é normal". O aviso em si é calculado do histórico; aqui
+/// fica a cópia dele no momento da resposta.
+model SuspiciousActionReview {
+  id             String   @id @default(uuid())
+  companyId      String
+  alertKey       String
+  verdict        String // NORMAL, NOT_NORMAL
+  snapshot       Json
+  reviewedById   String?
+  reviewedByName String?
+  reviewedAt     DateTime @default(now())
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, alertKey])
+  @@map("suspicious_action_reviews")
 }
