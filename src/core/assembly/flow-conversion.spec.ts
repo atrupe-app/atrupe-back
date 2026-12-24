@@ -3,6 +3,8 @@ import { convertCompanyFlows } from './flow-conversion';
 describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
   let prisma: any;
   let tx: any;
+  let products: any[];
+  let complements: any[];
 
   beforeEach(() => {
     tx = {
@@ -15,6 +17,16 @@ describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
       assemblyBlock: { createMany: jest.fn() },
       $executeRaw: jest.fn(),
     };
+    complements = [];
+    products = [
+      {
+        id: 'p-1',
+        productionStages: [{ id: 's-1', isActive: true }],
+        items: [{ id: 'u-1', name: 'Lona', sectorId: 's-2' }],
+      },
+      // Sem fluxo: fica sem composição
+      { id: 'p-2', productionStages: null, items: [] },
+    ];
     prisma = {
       company: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       companySector: {
@@ -24,16 +36,12 @@ describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
         ]),
       },
       product: {
-        findMany: jest.fn().mockResolvedValue([
-          {
-            id: 'p-1',
-            productionStages: [{ id: 's-1', isActive: true }],
-            items: [{ id: 'u-1', name: 'Lona', sectorId: 's-2' }],
-          },
-          // Sem fluxo: fica sem composição
-          { id: 'p-2', productionStages: null, items: [] },
-        ]),
+        // A segunda leitura é a dos complementos sem processo
+        findMany: jest.fn(async ({ where }) =>
+          where.isComplement === true ? complements : products,
+        ),
       },
+      process: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
       $transaction: jest.fn(async (fn) => fn(tx)),
     };
   });
@@ -69,7 +77,8 @@ describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
       convertCompanyFlows(prisma, 'c-3'),
     ]);
     expect([first, second]).toContainEqual(null);
-    expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+    // Uma conversão só: os produtos e os complementos, uma leitura cada
+    expect(prisma.product.findMany).toHaveBeenCalledTimes(2);
   });
 
   it('se falhar, fica sem a marca e espera uma hora para tentar de novo', async () => {
@@ -85,5 +94,44 @@ describe('convertCompanyFlows (troca do LITE para o PRO)', () => {
     expect(await convertCompanyFlows(prisma, 'c-4', at + 61 * 60_000)).toEqual({
       converted: 0,
     });
+  });
+
+  it('o complemento não ganha composição: vira processo marcado, no setor da etapa dele', async () => {
+    complements = [
+      {
+        id: 'k-1',
+        name: 'Plastificação',
+        isActive: true,
+        complementFollowsItem: true,
+        sector: { id: 's-9', name: 'Comercial' },
+        items: [{ sector: { id: 's-2', name: 'Impressão' } }],
+      },
+      // Sem etapa de produção (um pedágio): fica no setor do cadastro
+      {
+        id: 'k-2',
+        name: 'Pedágio',
+        isActive: true,
+        complementFollowsItem: false,
+        sector: { id: 's-9', name: 'Comercial' },
+        items: [{ sector: null }],
+      },
+    ];
+    await convertCompanyFlows(prisma, 'c-5');
+    expect(prisma.product.findMany.mock.calls[0][0].where.isComplement).toBe(
+      false,
+    );
+    const { data, skipDuplicates } = prisma.process.createMany.mock.calls[0][0];
+    expect(skipDuplicates).toBe(true);
+    expect(
+      data.map((row) => [
+        row.name,
+        row.sectorId,
+        row.afterBase,
+        row.complementProductId,
+      ]),
+    ).toEqual([
+      ['Plastificação', 's-2', 'INHERIT', 'k-1'],
+      ['Pedágio', 's-9', 'OWN', 'k-2'],
+    ]);
   });
 });

@@ -37,6 +37,7 @@ import {
   ProcessFilterDto,
   ProcessSimulationDto,
   ToggleProcessStatusDto,
+  ComplementApprovalDto,
   UpdateProcessDto,
   UsualNextDto,
 } from './dto/process.dto';
@@ -162,6 +163,23 @@ export class ProcessController {
     @Body() dto: ToggleProcessStatusDto,
   ) {
     return this.service.toggleStatus(req.user.companyId, id, dto.isActive);
+  }
+
+  @Patch(':id/complement-approval')
+  @HasPermission('edit', COMPOSITION_KEY)
+  @ApiOperation({
+    summary: 'Aprova o processo do complemento para a venda, ou volta atrás',
+  })
+  complementApproval(
+    @Req() req,
+    @Param('id', ProcessId) id: string,
+    @Body() dto: ComplementApprovalDto,
+  ) {
+    return this.service.setComplementApproval(
+      req.user.companyId,
+      id,
+      dto.approved,
+    );
   }
 
   @Get(':id/usage')

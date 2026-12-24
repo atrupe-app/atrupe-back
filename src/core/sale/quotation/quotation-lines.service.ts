@@ -584,7 +584,30 @@ export class QuotationLinesService {
         if (!(before > 0)) continue;
         const after = partMeasure(next);
         let price = Math.round((line.price / before) * after);
-        if (product) {
+        let cost = Math.round((line.cost / before) * after);
+        let resolved: unknown;
+        let byProcess = false;
+        if (product?.approvedProcessId) {
+          // O complemento que vende pelo processo é refeito por ele
+          try {
+            const quote = await this.processes.lineQuote(
+              row.quotation.companyId,
+              product.approvedProcessId,
+              measure,
+              [],
+              true,
+            );
+            price = quote.price;
+            cost = quote.cost;
+            resolved = quote.resolved;
+            byProcess = true;
+          } catch (error) {
+            this.logger.warn(
+              `Linha ${line.id} refeita pelo cadastro: ${error.message}`,
+            );
+          }
+        }
+        if (product && !byProcess) {
           try {
             price = pricePart(
               product,
@@ -606,7 +629,8 @@ export class QuotationLinesService {
               ? partTags(product.unitKind, next)
               : measureTags(next),
             price,
-            cost: Math.round((line.cost / before) * after),
+            cost,
+            ...(resolved !== undefined && { resolved: asJson(resolved) }),
             resolvedAt: new Date(),
           },
         });
@@ -778,6 +802,9 @@ export class QuotationLinesService {
           select: { from: true, unitPrice: true },
         },
         formatPrices: { select: { format: true, unitPrice: true } },
+        complementProcess: {
+          select: { id: true, isActive: true, complementApprovedAt: true },
+        },
         assemblies: {
           where: { variationKey: '' },
           select: { status: true, _count: { select: { blocks: true } } },
@@ -808,6 +835,13 @@ export class QuotationLinesService {
       })),
       tiers: product.priceTiers,
       formatPrices: product.formatPrices,
+      // O complemento com o processo aprovado vende pela conta do processo
+      // (23/12/2026); sem aprovar, pelo cadastro
+      approvedProcessId:
+        product.complementProcess?.isActive &&
+        product.complementProcess.complementApprovedAt
+          ? product.complementProcess.id
+          : null,
     } satisfies PartProduct & Record<string, unknown>;
   }
 
@@ -892,6 +926,36 @@ export class QuotationLinesService {
       }
     }
 
+    // O complemento com o processo aprovado (PRO, 23/12/2026): o preço, o
+    // custo e os recursos vêm do processo, na medida do item quando o
+    // complemento acompanha o item. Processo que deixou de fechar a conta:
+    // a linha fica com o preço do cadastro
+    let price = priced.price;
+    let unitPrice = priced.unitPrice;
+    let tierFrom = priced.tierFrom;
+    if (product.approvedProcessId) {
+      try {
+        const quote = await this.processes.lineQuote(
+          product.companyId ?? item.companies[0],
+          product.approvedProcessId,
+          followsBase ? item.measure : measure,
+          [],
+          !!followsBase,
+        );
+        price = quote.price;
+        cost = quote.cost;
+        resolved = quote.resolved;
+        instructions = quote.instructions;
+        const amount = partMeasure(measure);
+        unitPrice = amount > 0 ? quote.price / amount : quote.price;
+        tierFrom = null;
+      } catch (error) {
+        this.logger.warn(
+          `Complemento ${product.id} vendido pelo cadastro: ${error.message}`,
+        );
+      }
+    }
+
     return {
       kind: 'PART',
       name: priced.name,
@@ -906,7 +970,7 @@ export class QuotationLinesService {
       followsBaseDefault: true,
       measure,
       fields: null,
-      price: priced.price,
+      price,
       cost,
       resolved,
       instructions,
@@ -914,8 +978,8 @@ export class QuotationLinesService {
       markup: null,
       detail: {
         unitKind,
-        unitPrice: priced.unitPrice,
-        tierFrom: priced.tierFrom,
+        unitPrice,
+        tierFrom,
         minimum: priced.minimum,
       },
     };

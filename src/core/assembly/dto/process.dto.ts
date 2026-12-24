@@ -80,6 +80,12 @@ export class ToggleProcessStatusDto {
   isActive: boolean;
 }
 
+export class ComplementApprovalDto {
+  @IsBoolean()
+  @ApiProperty()
+  approved: boolean;
+}
+
 export const PROCESS_STATUS = ['ativos', 'inativos'] as const;
 
 export class ProcessFilterDto {

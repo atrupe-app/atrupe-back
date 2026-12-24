@@ -2158,6 +2158,8 @@ model Product {
   /// este complemento
   complements          ProductComplement[] @relation("ProductComplements")
   complementOf         ProductComplement[] @relation("ComplementOf")
+  /// O processo que representa este complemento no PRO
+  complementProcess    Process?            @relation("ComplementProcess")
   /// Locação (área 14, 28/11/2026): os dias do período do produto sem
   /// variação; com variações, cada uma tem os seus
   rentalDays           Int?
@@ -2418,6 +2420,15 @@ model Process {
   /// Regras de venda (MS-3 a MS-6)
   rules              Json
   isActive           Boolean             @default(true)
+  /// O complemento que este processo representa no PRO (Maicol,
+  /// 23/12/2026): na subida do LITE, cada complemento vira um processo
+  /// marcado. O complemento segue ligado aos produtos
+  complementProductId String?            @unique
+  complementProduct  Product?            @relation("ComplementProcess", fields: [complementProductId], references: [id], onDelete: SetNull)
+  /// Aprovado para a venda: o complemento passa a vender pela conta do
+  /// processo. Nulo, vende pelo preço e pelas tabelas do cadastro, como o
+  /// produto com a composição em montagem
+  complementApprovedAt DateTime?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   company            Company             @relation(fields: [companyId], references: [id])

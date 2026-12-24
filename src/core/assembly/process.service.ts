@@ -65,6 +65,7 @@ import {
   normalizeName,
 } from './engine/formula';
 import { EngineAssembly, EngineBlock } from './engine/types';
+import { ensureComplementProcesses } from './complement-process';
 import { BASE_RULES, mergeRules, rulesByPosition, rulesOf } from './sale-rules';
 
 export const PROCESS_NOT_FOUND = 'Processo não encontrado';
@@ -111,6 +112,18 @@ const LIST_INCLUDE = {
 } satisfies Prisma.ProcessInclude;
 
 type Measure = { quantity: number; width: number; height: number };
+
+/** A marca de complemento do processo: o produto e se já vende por ele. */
+const complementOf = (row: {
+  complementProductId: string | null;
+  complementApprovedAt: Date | null;
+}) =>
+  row.complementProductId
+    ? {
+        productId: row.complementProductId,
+        approved: !!row.complementApprovedAt,
+      }
+    : null;
 
 const bad = (message: string): never => {
   throw new BadRequestException(message);
@@ -245,6 +258,11 @@ export class ProcessService {
     filter: ProcessFilterDto,
     options: { onlyActive: boolean },
   ) {
+    // Todo complemento tem o processo dele (23/12/2026): o criado depois da
+    // subida para o PRO ganha o seu aqui, na leitura do cadastro
+    if (!options.onlyActive) {
+      await ensureComplementProcesses(this.prisma, companyId);
+    }
     const page = filter.page ?? 1;
     const limit = Math.min(filter.limit ?? 50, PROCESS_PAGE_LIMIT);
     const inactive = !options.onlyActive && filter.status === 'inativos';
@@ -288,6 +306,7 @@ export class ProcessService {
         incomplete:
           !row.lines.length || row.lines.some((line) => !line._count.options),
         isActive: row.isActive,
+        complement: complementOf(row),
         usedIn: linked.get(row.id)?.size ?? 0,
       })),
       page,
@@ -621,6 +640,45 @@ export class ProcessService {
     await this.processForWrite(companyId, id);
     await this.prisma.process.update({ where: { id }, data: { isActive } });
     return { id, isActive };
+  }
+
+  /**
+   * Aprova o processo do complemento para a venda, ou volta atrás (Maicol,
+   * 23/12/2026). Aprovado, o complemento vende pela conta do processo; sem
+   * aprovar, pelo preço e pelas tabelas do cadastro, como o produto com a
+   * composição em montagem. Só aprova o processo completo.
+   */
+  async setComplementApproval(
+    companyId: string,
+    id: string,
+    approved: boolean,
+  ) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: {
+        id: true,
+        complementProductId: true,
+        lines: { select: { _count: { select: { options: true } } } },
+      },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (!row.complementProductId) {
+      bad('Este processo não é de um complemento');
+    }
+    if (
+      approved &&
+      (!row.lines.length || row.lines.some((line) => !line._count.options))
+    ) {
+      bad(
+        'Monte o processo antes de aprovar: ele precisa de pelo menos uma linha, e toda linha com recurso',
+      );
+    }
+    const updated = await this.prisma.process.update({
+      where: { id },
+      data: { complementApprovedAt: approved ? new Date() : null },
+      select: { id: true, complementApprovedAt: true },
+    });
+    return { id, approved: !!updated.complementApprovedAt };
   }
 
   /** O par "vem depois de" (FL-7), guardado uma vez. */
@@ -1057,6 +1115,7 @@ export class ProcessService {
       taskType: row.taskType,
       sellerInstructions: row.sellerInstructions,
       isActive: row.isActive,
+      complement: complementOf(row),
       category: categoryOf(row),
       rules: rulesOf(row.rules),
     };

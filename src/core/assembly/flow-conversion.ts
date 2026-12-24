@@ -5,6 +5,7 @@ import {
   parseStages,
   withFixedStages,
 } from '../product/production-flow';
+import { ensureComplementProcesses } from './complement-process';
 import { BASE_RULES, FINISHING_RULES } from './sale-rules';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -121,6 +122,9 @@ export async function convertCompanyFlows(
       prisma.product.findMany({
         where: {
           companyId,
+          // O complemento não ganha composição: no PRO ele é um processo
+          // marcado (23/12/2026)
+          isComplement: false,
           NOT: {
             assemblies: { some: { variationKey: '', blocks: { some: {} } } },
           },
@@ -155,6 +159,7 @@ export async function convertCompanyFlows(
         converted += 1;
       });
     }
+    await ensureComplementProcesses(prisma, companyId);
     await prisma.company.updateMany({
       where: { id: companyId, flowsConvertedAt: null },
       data: { flowsConvertedAt: new Date() },
