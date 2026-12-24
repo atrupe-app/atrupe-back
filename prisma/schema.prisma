@@ -811,6 +811,10 @@ model Asset {
   imageUrl                   String?
   /// Só agrupa a lista (P-29)
   kind                       AssetKind      @default(MACHINES)
+  /// O tipo de cadastro (Maicol, 23/12/2026): escolhido antes do
+  /// formulário, define o que o cadastro do bem mostra, como o tipo de
+  /// produto. Nulo só no bem de antes da coluna que a migração não leu
+  registerType               AssetRegisterType?
   groupId                    String?
   /// Detalhado: tem unidade, produtividade e configurações (P-15)
   detailed                   Boolean        @default(false)
@@ -3442,6 +3446,15 @@ enum AssemblyLineMode {
   SINGLE
   CHOOSE
   LIST
+}
+
+enum AssetRegisterType {
+  COMMON
+  CNC
+  VISUAL_PRINTER
+  GRAPHIC_PRINTER
+  FINISHING
+  VEHICLE
 }
 
 enum AssetKind {

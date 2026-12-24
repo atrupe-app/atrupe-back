@@ -2,6 +2,7 @@ import { ApiProperty, PartialType } from '@nestjs/swagger';
 import {
   AssetCostNature,
   AssetKind,
+  AssetRegisterType,
   AssetUnit,
   AssetYieldUnit,
 } from '@prisma/client';
@@ -89,6 +90,11 @@ export class CreateAssetDto {
   @IsEnum(AssetKind, { message: 'Escolha o tipo do bem' })
   @ApiProperty({ enum: AssetKind })
   kind: AssetKind;
+
+  @IsOptional()
+  @IsEnum(AssetRegisterType, { message: 'Tipo de patrimônio inválido' })
+  @ApiProperty({ required: false, enum: AssetRegisterType })
+  registerType?: AssetRegisterType;
 
   @IsUUID('all', { message: 'Setor não encontrado' })
   @ApiProperty()
