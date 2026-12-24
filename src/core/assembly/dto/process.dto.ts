@@ -2,6 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import { ProcessAfterBase } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsIn,
@@ -78,6 +80,39 @@ export class ToggleProcessStatusDto {
   @IsBoolean()
   @ApiProperty()
   isActive: boolean;
+}
+
+export class ClosedTierDto {
+  @IsInt({ message: 'A faixa começa num número inteiro' })
+  @Min(1)
+  @ApiProperty()
+  from: number;
+
+  @IsInt({ message: 'O valor vai em centavos' })
+  @Min(0)
+  @ApiProperty()
+  price: number;
+}
+
+/** Valor fechado por faixa do complemento; sem faixas, a tabela sai. */
+export class ClosedPriceDto {
+  @IsString()
+  @MaxLength(60)
+  @ApiProperty()
+  fieldName: string;
+
+  @IsOptional()
+  @IsInt({ message: 'O limite é um número inteiro' })
+  @Min(1)
+  @ApiProperty({ required: false, nullable: true })
+  limit?: number | null;
+
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => ClosedTierDto)
+  @ApiProperty({ type: [ClosedTierDto] })
+  tiers: ClosedTierDto[];
 }
 
 export class ComplementApprovalDto {

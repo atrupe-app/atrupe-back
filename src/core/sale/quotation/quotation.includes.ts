@@ -199,6 +199,8 @@ export const LINE_VIEW_SELECT = {
   price: true,
   followsBase: true,
   measure: true,
+  // O campo informado na venda (folhas por apostila), para editar a linha
+  fields: true,
   processId: true,
   productId: true,
   // A linha que é um complemento do produto do item (20/12/2026)

@@ -82,6 +82,13 @@ export class ItemLineDto {
   @ApiProperty({ required: false, type: LineMeasureDto })
   measure?: LineMeasureDto;
 
+  // O campo do valor fechado por faixa do complemento (folhas por apostila)
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @ApiProperty({ required: false })
+  extra?: number;
+
   // Os campos do processo (km, tempo, pessoas)
   @IsOptional()
   @IsArray()

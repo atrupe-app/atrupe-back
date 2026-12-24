@@ -1,4 +1,9 @@
 import {
+  CLOSED_FIELD_ID,
+  closedPriceFor,
+  closedPriceOf,
+} from '../../assembly/closed-price';
+import {
   BadRequestException,
   Injectable,
   Logger,
@@ -577,6 +582,8 @@ export class QuotationLinesService {
               line.productId,
             )
           : null;
+        // O valor fechado por faixa não acompanha a medida do item
+        if (product?.closedPrice) continue;
         const next = product
           ? partMeasureOf(product.unitKind, measure)
           : measure;
@@ -803,7 +810,12 @@ export class QuotationLinesService {
         },
         formatPrices: { select: { format: true, unitPrice: true } },
         complementProcess: {
-          select: { id: true, isActive: true, complementApprovedAt: true },
+          select: {
+            id: true,
+            isActive: true,
+            complementApprovedAt: true,
+            closedPrice: true,
+          },
         },
         assemblies: {
           where: { variationKey: '' },
@@ -842,6 +854,10 @@ export class QuotationLinesService {
         product.complementProcess.complementApprovedAt
           ? product.complementProcess.id
           : null,
+      // O valor fechado por faixa do complemento (a encadernação por folhas)
+      closedPrice: product.complementProcess?.isActive
+        ? closedPriceOf(product.complementProcess.closedPrice)
+        : null,
     } satisfies PartProduct & Record<string, unknown>;
   }
 
@@ -956,11 +972,30 @@ export class QuotationLinesService {
       }
     }
 
+    // Valor fechado por faixa (PRO, 23/12/2026): o valor da faixa do campo
+    // informado (folhas por apostila) vezes a quantidade (apostilas). Passa
+    // na frente do preço do cadastro e da conta do processo; o custo, quando
+    // o processo está aprovado, continua o dele
+    let fields: FieldValue[] | null = null;
+    const tags = partTags(unitKind, measure);
+    if (product.closedPrice) {
+      const closed = closedPriceFor(
+        product.closedPrice,
+        dto.extra,
+        measure.quantity,
+      );
+      price = closed.price;
+      unitPrice = closed.unitPrice;
+      tierFrom = null;
+      fields = [{ fieldId: CLOSED_FIELD_ID, value: dto.extra! }];
+      tags.push(`${product.closedPrice.fieldName}: ${dto.extra}`);
+    }
+
     return {
       kind: 'PART',
       name: priced.name,
       sector: product.sector,
-      tags: partTags(unitKind, measure),
+      tags,
       processId: null,
       productId: product.id,
       variationId: priced.variationId,
@@ -969,7 +1004,7 @@ export class QuotationLinesService {
       followsBase,
       followsBaseDefault: true,
       measure,
-      fields: null,
+      fields,
       price,
       cost,
       resolved,

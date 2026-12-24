@@ -2429,6 +2429,10 @@ model Process {
   /// processo. Nulo, vende pelo preço e pelas tabelas do cadastro, como o
   /// produto com a composição em montagem
   complementApprovedAt DateTime?
+  /// Valor fechado por faixa (Maicol, 23/12/2026), só no processo de um
+  /// complemento: { fieldName, limit, tiers: [{ from, price }] }. Com a
+  /// tabela, o complemento vende por ela (a encadernação por folhas)
+  closedPrice        Json?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   company            Company             @relation(fields: [companyId], references: [id])

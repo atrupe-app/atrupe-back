@@ -1,3 +1,4 @@
+import { closedPriceOf } from '../assembly/closed-price';
 import {
   BadRequestException,
   Injectable,
@@ -43,6 +44,7 @@ const COMPLEMENT_SELECT = {
       sector: { select: { name: true } },
     },
   },
+  complementProcess: { select: { isActive: true, closedPrice: true } },
   _count: {
     select: { priceTiers: true, formatPrices: true, complementOf: true },
   },
@@ -51,6 +53,19 @@ const COMPLEMENT_SELECT = {
 type ComplementRow = Prisma.ProductGetPayload<{
   select: typeof COMPLEMENT_SELECT;
 }>;
+
+const closedFieldOf = (
+  process: { isActive: boolean; closedPrice: unknown } | null,
+) => {
+  const config = process?.isActive ? closedPriceOf(process.closedPrice) : null;
+  return config
+    ? {
+        name: config.fieldName,
+        limit: config.limit,
+        from: config.tiers[0].from,
+      }
+    : null;
+};
 
 /** O complemento como a tela lê: o preço em centavos por unidade comercial. */
 const toComplement = (row: ComplementRow) => {
@@ -73,6 +88,11 @@ const toComplement = (row: ComplementRow) => {
     hasTiers: row._count.priceTiers > 0,
     /** Tem preço por tamanho da folha (23/12/2026) */
     hasFormatPrices: row._count.formatPrices > 0,
+    /**
+     * Valor fechado por faixa (PRO, 23/12/2026): o campo que a venda
+     * preenche e o limite dele; nulo, o complemento não tem a tabela
+     */
+    closedField: closedFieldOf(row.complementProcess),
     /** Em quantos produtos este complemento é oferecido */
     usedIn: row._count.complementOf,
   };

@@ -53,6 +53,7 @@ import {
   ProcessSimulationDto,
   UpdateProcessDto,
   UsualNextDto,
+  ClosedPriceDto,
 } from './dto/process.dto';
 import {
   computeAssembly,
@@ -65,6 +66,7 @@ import {
   normalizeName,
 } from './engine/formula';
 import { EngineAssembly, EngineBlock } from './engine/types';
+import { ClosedPrice, closedPriceOf } from './closed-price';
 import { ensureComplementProcesses } from './complement-process';
 import { BASE_RULES, mergeRules, rulesByPosition, rulesOf } from './sale-rules';
 
@@ -117,11 +119,13 @@ type Measure = { quantity: number; width: number; height: number };
 const complementOf = (row: {
   complementProductId: string | null;
   complementApprovedAt: Date | null;
+  closedPrice: unknown;
 }) =>
   row.complementProductId
     ? {
         productId: row.complementProductId,
         approved: !!row.complementApprovedAt,
+        closedPrice: closedPriceOf(row.closedPrice),
       }
     : null;
 
@@ -679,6 +683,58 @@ export class ProcessService {
       select: { id: true, complementApprovedAt: true },
     });
     return { id, approved: !!updated.complementApprovedAt };
+  }
+
+  /**
+   * Grava o valor fechado por faixa do complemento (23/12/2026); sem
+   * faixas, a tabela sai e o complemento volta ao preço de antes.
+   */
+  async setClosedPrice(companyId: string, id: string, dto: ClosedPriceDto) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: { id: true, complementProductId: true },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (!row.complementProductId) {
+      bad('Este processo não é de um complemento');
+    }
+    const fieldName = dto.fieldName.trim();
+    const froms = dto.tiers.map((tier) => tier.from);
+    if (new Set(froms).size !== froms.length) {
+      bad('Duas faixas começam no mesmo número');
+    }
+    if (dto.tiers.length && !fieldName) {
+      bad('Informe o nome do campo que o vendedor preenche');
+    }
+    if (dto.limit && dto.tiers.some((tier) => tier.from > dto.limit!)) {
+      bad('Há faixa começando acima do limite');
+    }
+    const closedPrice: ClosedPrice | null = dto.tiers.length
+      ? {
+          fieldName,
+          limit: dto.limit ?? null,
+          tiers: [...dto.tiers]
+            .sort((a, b) => a.from - b.from)
+            .map((tier) => ({ from: tier.from, price: tier.price })),
+        }
+      : null;
+    // Com a tabela, a quantidade é a informada na venda (as apostilas), e
+    // não a do item (as folhas impressas)
+    await this.prisma.$transaction([
+      this.prisma.process.update({
+        where: { id },
+        data: { closedPrice: closedPrice ?? Prisma.DbNull },
+      }),
+      ...(closedPrice
+        ? [
+            this.prisma.product.update({
+              where: { id: row.complementProductId! },
+              data: { complementFollowsItem: false },
+            }),
+          ]
+        : []),
+    ]);
+    return { id, closedPrice };
   }
 
   /** O par "vem depois de" (FL-7), guardado uma vez. */
