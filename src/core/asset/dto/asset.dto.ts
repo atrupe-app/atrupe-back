@@ -152,6 +152,19 @@ export class DuplicateAssetDto {
   confirmed?: boolean;
 }
 
+/** Ligar dois equipamentos equivalentes (Maicol, 24/12/2026) */
+export class LinkAssetDto {
+  @IsUUID('all', { message: 'Equipamento não encontrado' })
+  @ApiProperty()
+  otherId: string;
+
+  /// O ok para levar as composições para os dois equipamentos juntos
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  confirmed?: boolean;
+}
+
 export class UpdateAssetDto extends PartialType(CreateAssetDto) {
   @IsOptional()
   @IsInt()
