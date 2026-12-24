@@ -51,6 +51,7 @@ import {
   ToggleAssetDto,
   UpdateAssetCostDto,
   UpdateAssetDto,
+  DuplicateAssetDto,
   UpdateAssetSetupDto,
 } from './dto/asset.dto';
 
@@ -194,6 +195,23 @@ export class AssetController {
   async create(@Req() req, @Body() dto: CreateAssetDto) {
     const { companyId, userId } = await this.writer(req);
     return this.assets.create(companyId, userId, dto);
+  }
+
+  @Post(':id/duplicate')
+  @HasAnyPermission(
+    { action: 'create', resource: BASE },
+    { action: 'edit', resource: BASE },
+  )
+  @ApiOperation({
+    summary: 'Duplica o patrimônio, com os custos e as configurações',
+  })
+  async duplicate(
+    @Req() req,
+    @Param('id', AssetId) id: string,
+    @Body() dto: DuplicateAssetDto,
+  ) {
+    const { companyId, userId } = await this.writer(req);
+    return this.assets.duplicate(companyId, userId, id, dto);
   }
 
   @Patch(':id')

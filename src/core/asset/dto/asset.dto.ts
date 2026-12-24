@@ -131,6 +131,27 @@ export class CreateAssetDto {
   groupId?: string | null;
 }
 
+/** Duplicar um patrimônio (Maicol, 24/12/2026) */
+export class DuplicateAssetDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Informe o nome do novo patrimônio' })
+  @MaxLength(120)
+  @ApiProperty()
+  name: string;
+
+  /// Liga a cópia ao original: os dois passam a ter um custo e um preço só
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  link?: boolean;
+
+  /// O ok para levar as composições do original para o grupo
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  confirmed?: boolean;
+}
+
 export class UpdateAssetDto extends PartialType(CreateAssetDto) {
   @IsOptional()
   @IsInt()
