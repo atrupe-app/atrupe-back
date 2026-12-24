@@ -26,24 +26,19 @@ import {
   ExpenseShare,
   criterionValueOf,
   defaultCriterionOf,
+  movementsOf,
   shareValueOf,
   sharesOf,
   statsOf,
 } from './engine/expenses';
 import { laborOf } from './engine/labor';
-import {
-  monthOfDate,
-  monthStart,
-  monthsUpTo,
-  referenceMonthOf,
-  shiftMonth,
-} from './engine/months';
+import { monthsUpTo, referenceMonthOf } from './engine/months';
 import { SectorCostItem, SectorInput, sectorCostsOf } from './engine/sectors';
 import { accountCodeOf } from '../financial/nature/account-code';
 
 export { accountCodeOf };
 
-// O realizado: lançado no contas a pagar, fora o cancelado e o provisionado,
+// O realizado do Comparativo: lançado no contas a pagar, fora o cancelado e o provisionado,
 // e fora a folha (o custo dela entra pela mão de obra)
 export const REALIZED_PAYABLE: Prisma.PayableWhereInput = {
   status: { notIn: ['CANCELED', 'PROVISIONED'] },
@@ -148,8 +143,6 @@ export class CostBaseSnapshotService {
 
   async load(companyId: string, today = new Date()) {
     const reference = referenceMonthOf(today);
-    const windowStart = monthStart(shiftMonth(reference, -11));
-    const windowEnd = monthStart(shiftMonth(reference, 1));
 
     const [sectorRows, employees, assetRows, accountRows, settings, workloads] =
       await Promise.all([
@@ -217,8 +210,7 @@ export class CostBaseSnapshotService {
       adminAccounts,
       settings,
       reference,
-      windowStart,
-      windowEnd,
+      today,
       sectorRows,
     );
 
@@ -596,57 +588,42 @@ export class CostBaseSnapshotService {
       allocations: Prisma.JsonValue;
     }[],
     reference: string,
-    windowStart: Date,
-    windowEnd: Date,
+    today: Date,
     sectors: SectorRow[],
   ) {
     const ids = accounts.map((account) => account.id);
-    const [payables, firsts] = ids.length
-      ? await Promise.all([
-          this.prisma.payable.findMany({
-            where: {
+    // A média usa o pago, parcela por parcela, no mês do pagamento; o
+    // vencido e não pago vai só como aviso (Maicol, 24/12/2026)
+    const installments = ids.length
+      ? await this.prisma.payableInstallment.findMany({
+          where: {
+            status: { in: ['PAID', 'PROVISIONED', 'PENDING', 'OVERDUE'] },
+            payable: {
               companyId,
               subCategoryId: { in: ids },
-              referenceDate: { gte: windowStart, lt: windowEnd },
-              ...REALIZED_PAYABLE,
+              status: { not: 'CANCELED' },
+              expenseSource: { not: 'EMPLOYEE' },
             },
-            select: {
-              subCategoryId: true,
-              referenceDate: true,
-              totalAmount: true,
-            },
-          }),
-          this.prisma.payable.groupBy({
-            by: ['subCategoryId'],
-            where: {
-              companyId,
-              subCategoryId: { in: ids },
-              referenceDate: { lt: windowEnd },
-              ...REALIZED_PAYABLE,
-            },
-            _min: { referenceDate: true },
-          }),
-        ])
-      : [[], []];
-
-    const byAccount = new Map<string, Map<string, number>>();
-    for (const payable of payables) {
-      const months = byAccount.get(payable.subCategoryId!) ?? new Map();
-      const month = monthOfDate(payable.referenceDate);
-      // O contas a pagar guarda centavos (Float), como a base de custos
-      // calcula. O "× 100" de 20/10 partia de "reais" e deixava a despesa
-      // administrativa 100 vezes maior (corrigido em 17/11/2026)
-      months.set(
-        month,
-        (months.get(month) ?? 0) + Math.round(payable.totalAmount),
-      );
-      byAccount.set(payable.subCategoryId!, months);
-    }
-    const firstMonth = new Map(
-      firsts.map((row) => [
-        row.subCategoryId,
-        row._min.referenceDate ? monthOfDate(row._min.referenceDate) : null,
-      ]),
+          },
+          select: {
+            status: true,
+            dueDate: true,
+            paidDate: true,
+            provisionDate: true,
+            amount: true,
+            paidAmount: true,
+            additionalFee: true,
+            payable: { select: { subCategoryId: true } },
+          },
+        })
+      : [];
+    const movements = movementsOf(
+      installments.map(({ payable, ...row }) => ({
+        ...row,
+        accountId: payable.subCategoryId!,
+      })),
+      today,
+      reference,
     );
     const settingOf = new Map(settings.map((row) => [row.subCategoryId, row]));
     const productive = new Map(
@@ -656,9 +633,10 @@ export class CostBaseSnapshotService {
     );
 
     const list = accounts.map((account) => {
+      const movement = movements.get(account.id);
       const stats = statsOf(
-        byAccount.get(account.id) ?? new Map(),
-        firstMonth.get(account.id) ?? null,
+        movement?.byMonth ?? new Map(),
+        movement?.firstMonth ?? null,
         reference,
       );
       const setting = settingOf.get(account.id);
@@ -685,6 +663,7 @@ export class CostBaseSnapshotService {
         name: account.description ?? '',
         chartAccount: accountCodeOf(account.nature, account.code),
         ...stats,
+        overdue: movement?.overdue ?? 0,
         criterion,
         manualValue,
         referenceValue,

@@ -3,6 +3,7 @@ import {
   criterionValueOf,
   defaultCriterionOf,
   sharesOf,
+  movementsOf,
   statsOf,
 } from './expenses';
 import { laborOf, marginOf, toMinute } from './labor';
@@ -157,6 +158,83 @@ describe('base de custos: o motor', () => {
         ]),
       ).toEqual([{ sectorId: 'a', percentage: 50 }]);
       expect(sharesOf(null)).toEqual([]);
+    });
+  });
+
+  describe('o que entra na média (24/12/2026)', () => {
+    const day = (text: string) => new Date(`${text}T00:00:00.000Z`);
+    const row = (over: Record<string, unknown>) => ({
+      accountId: 'aluguel',
+      status: 'PAID',
+      dueDate: day('2026-10-10'),
+      paidDate: null as Date | null,
+      provisionDate: null as Date | null,
+      amount: 100000,
+      paidAmount: null as number | null,
+      additionalFee: null as number | null,
+      ...over,
+    });
+    const today = day('2026-12-24');
+
+    it('o pago entra no mês do pagamento, parcela por parcela', () => {
+      const got = movementsOf(
+        [
+          // Título de outubro em três parcelas, pagas em meses diferentes
+          row({ paidDate: day('2026-10-10') }),
+          row({ paidDate: day('2026-11-12'), paidAmount: 105000 }),
+          row({ status: 'PENDING', dueDate: day('2027-01-10') }),
+        ],
+        today,
+        '2026-11',
+      ).get('aluguel')!;
+      expect(Object.fromEntries(got.byMonth)).toEqual({
+        '2026-10': 100000,
+        '2026-11': 105000,
+      });
+      expect(got.firstMonth).toBe('2026-10');
+      expect(got.overdue).toBe(0);
+    });
+
+    it('em aberto e vencido ficam fora; o vencido vira aviso', () => {
+      const got = movementsOf(
+        [
+          row({ status: 'PENDING', dueDate: day('2026-11-10') }),
+          row({
+            status: 'OVERDUE',
+            dueDate: day('2026-09-10'),
+            additionalFee: 2000,
+          }),
+          // Vence hoje: ainda não venceu
+          row({ status: 'PENDING', dueDate: today }),
+        ],
+        today,
+        '2026-11',
+      ).get('aluguel')!;
+      expect(got.byMonth.size).toBe(0);
+      expect(got.firstMonth).toBeNull();
+      expect(got.overdue).toBe(202000);
+    });
+
+    it('o cartão vale pela data da provisão; o mês corrente não entra', () => {
+      const got = movementsOf(
+        [
+          row({
+            status: 'PROVISIONED',
+            provisionDate: day('2026-11-05'),
+            paidAmount: 30000,
+          }),
+          // Compensada em dezembro: continua no mês da provisão
+          row({
+            provisionDate: day('2026-11-20'),
+            paidDate: day('2026-12-10'),
+            paidAmount: 20000,
+          }),
+          row({ paidDate: day('2026-12-02') }),
+        ],
+        today,
+        '2026-11',
+      ).get('aluguel')!;
+      expect(Object.fromEntries(got.byMonth)).toEqual({ '2026-11': 50000 });
     });
   });
 
