@@ -3467,7 +3467,10 @@ enum AssetRegisterType {
   COMMON
   CNC
   VISUAL_PRINTER
+  /// A impressora de gráfica rápida (digital)
   GRAPHIC_PRINTER
+  /// A impressora offset: o processo é escolhido no tipo (24/12/2026)
+  OFFSET_PRINTER
   FINISHING
   VEHICLE
 }
