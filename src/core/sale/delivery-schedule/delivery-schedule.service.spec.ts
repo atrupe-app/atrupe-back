@@ -237,47 +237,60 @@ describe('DeliveryScheduleService', () => {
 
     // Sem isso a agenda oferecia "Faturar" na venda que já veio cobrada
     it.each([
-      ['mostra o título de lá', [oldTitle], true],
-      ['sem título lá, está por faturar', [], false],
-    ])('a O.S. do sistema antigo: %s', async (_, titles, billed) => {
-      const order = { id: mockOrderId, isImported: true };
-      prisma.deliverySchedule.findMany.mockResolvedValue([
-        {
-          id: mockDeliveryId,
-          createdAt: new Date('2026-12-24T12:00:00Z'),
-          productionStages: [],
-          order: {
-            ...order,
-            quotation: {
-              id: mockQuotationId,
-              receivable: [],
-              quotationProduct: [],
+      ['mostra o título de lá', [oldTitle], [], true],
+      [
+        'mostra o de lá, e não a cobrança repetida aqui',
+        [oldTitle],
+        [{ id: 'repetida' }],
+        true,
+      ],
+      ['sem título lá, está por faturar', [], [], false],
+    ])(
+      'a O.S. do sistema antigo: %s',
+      async (_, titles, receivable, billed) => {
+        const order = { id: mockOrderId, isImported: true };
+        prisma.deliverySchedule.findMany.mockResolvedValue([
+          {
+            id: mockDeliveryId,
+            createdAt: new Date('2026-12-24T12:00:00Z'),
+            productionStages: [],
+            order: {
+              ...order,
+              quotation: {
+                id: mockQuotationId,
+                receivable,
+                quotationProduct: [],
+              },
             },
           },
-        },
-      ]);
-      prisma.deliverySchedule.count.mockResolvedValue(1);
-      prisma.quotation.findUnique.mockResolvedValue({
-        companyId: mockCompanyId,
-        quotationNumber: 785,
-        series: { code: 'V1' },
-        order,
-      });
-      prisma.receivable.findMany.mockImplementation(async ({ where }) =>
-        // A segunda consulta traz as parcelas dos títulos achados
-        where.id
-          ? titles
-              .filter(({ id }) => where.id.in.includes(id))
-              .map(({ id }) => ({ id, totalAmount: 1000, installments: [] }))
-          : titles,
-      );
+        ]);
+        prisma.deliverySchedule.count.mockResolvedValue(1);
+        prisma.quotation.findUnique.mockResolvedValue({
+          companyId: mockCompanyId,
+          quotationNumber: 785,
+          series: { code: 'V1' },
+          order,
+        });
+        prisma.receivable.findMany.mockImplementation(async ({ where }) => {
+          if (where.OR) return titles;
+          // As parcelas: as dos títulos achados ou as do que está ligado à venda
+          const asked = where.id
+            ? titles.filter(({ id }) => where.id.in.includes(id))
+            : receivable;
+          return asked.map(({ id }) => ({
+            id,
+            totalAmount: 1000,
+            installments: [],
+          }));
+        });
 
-      const result = await service.findAll(query as any);
+        const result = await service.findAll(query as any);
 
-      const [delivery] = result.data[0].deliveries as any[];
-      expect(delivery.financial.billed).toBe(billed);
-      expect(delivery.financial.data?.id).toBe(titles[0]?.id);
-    });
+        const [delivery] = result.data[0].deliveries as any[];
+        expect(delivery.financial.billed).toBe(billed);
+        expect(delivery.financial.data?.id).toBe(titles[0]?.id);
+      },
+    );
 
     it('agrupa e ordena pela data marcada da entrega, e filtra o período por ela', async () => {
       const delivery = (id: string, scheduledDate: string) => ({
