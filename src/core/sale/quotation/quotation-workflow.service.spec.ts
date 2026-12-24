@@ -54,6 +54,9 @@ const mockQuotation = {
   totalValue: 10000,
 };
 
+/** O título da venda 785-V1 como a carga do sistema antigo o grava. */
+const oldTitle = { id: 'importado-1', reference: 'Venda 785-V1 - FACHADA' };
+
 /** O orçamento como a transação da aprovação o lê, já aprovado. */
 const approvedQuotation = (overrides: Record<string, unknown> = {}) => ({
   ...mockQuotation,
@@ -1574,6 +1577,118 @@ describe('QuotationWorkflowService', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
+    // Em 23/12/2026 o reprocesso criou de novo a cobrança de duas vendas
+    // importadas que já estavam pagas
+    describe('O.S. que veio do sistema antigo', () => {
+      let schedule: jest.Mock;
+      let deliveryInfo: jest.Mock;
+
+      // A venda como a carga a deixa: o orçamento sempre com a marca de
+      // importado, e a O.S. só quando já veio aprovada
+      const comesWith = (
+        order: { isImported: boolean },
+        titles: (typeof oldTitle)[],
+      ) => {
+        const original = prisma.quotation.findUnique.getMockImplementation()!;
+        prisma.quotation.findUnique.mockImplementation(async (args) => ({
+          ...(await original(args)),
+          isImported: true,
+          quotationNumber: 785,
+          series: { code: 'V1' },
+          order: { status: orderStatus, ...order },
+        }));
+        prisma.receivable.findMany.mockResolvedValue(titles);
+
+        const run = prisma.$transaction.getMockImplementation()!;
+        prisma.$transaction.mockImplementation((callback) =>
+          run((tx) => {
+            tx.order.findUnique.mockResolvedValue({ ...mockOrder, ...order });
+            tx.quotation.findUniqueOrThrow.mockResolvedValue(
+              approvedQuotation({
+                deliveryInfo: {
+                  id: 'delivery-info-id',
+                  // Meia-noite UTC, como nas cargas mais antigas
+                  estimatedDate: new Date('2026-12-28T00:00:00Z'),
+                  daysAfterApproval: null,
+                },
+              }),
+            );
+            schedule = tx.deliverySchedule.create;
+            deliveryInfo = tx.deliveryInfo.update;
+            return callback(tx);
+          }),
+        );
+      };
+
+      it('já cobrada lá: completa a agenda e as etapas, sem cobrar de novo', async () => {
+        comesWith({ isImported: true }, [oldTitle]);
+        prisma.quotationItemLine.findMany.mockResolvedValue([
+          { name: 'Letra caixa', cost: 20000, price: 30000 },
+        ]);
+
+        const result = await service.reprocessApproval(
+          mockQuotationId,
+          mockUserId,
+        );
+
+        expect(result).toEqual({
+          orderId: mockOrderId,
+          created: ['deliverySchedule', 'productionStages'],
+          failed: [],
+        });
+        expect(state).toMatchObject({ receivables: 0, payables: 0 });
+        // Nem a conta do terceirizado, que nasce fora da transação
+        expect(prisma.nature.findFirst).not.toHaveBeenCalled();
+      });
+
+      it('sem cobrança lá: o reprocesso cria a que falta', async () => {
+        comesWith({ isImported: true }, []);
+
+        const result = await service.reprocessApproval(
+          mockQuotationId,
+          mockUserId,
+        );
+
+        expect(result.created).toEqual(
+          expect.arrayContaining(['receivables', 'payables']),
+        );
+      });
+
+      it('orçamento importado e aprovado aqui: a cobrança é nossa', async () => {
+        comesWith({ isImported: false }, [oldTitle]);
+
+        const result = await service.reprocessApproval(
+          mockQuotationId,
+          mockUserId,
+        );
+
+        expect(result.created).toEqual(
+          expect.arrayContaining(['receivables', 'payables']),
+        );
+      });
+
+      it.each([
+        [
+          'a que veio aprovada mantém o prazo combinado lá',
+          true,
+          '2026-12-28T12:00:00Z',
+        ],
+        ['a aprovada aqui conta da aprovação', false, '2026-10-12T12:00:00Z'],
+      ])('a agenda: %s', async (_, isImported, date) => {
+        comesWith({ isImported }, [oldTitle]);
+
+        await service.reprocessApproval(mockQuotationId, mockUserId);
+
+        expect(schedule).toHaveBeenCalledWith({
+          data: expect.objectContaining({ scheduledDate: new Date(date) }),
+        });
+        expect(deliveryInfo).toHaveBeenCalledWith({
+          where: { id: 'delivery-info-id' },
+          data: { estimatedDate: new Date(date) },
+        });
+      });
+    });
+
     it('etapa que falha de novo volta em failed, com o resto completado', async () => {
       prisma.product.findMany.mockRejectedValue(new Error('banco fora'));
 
@@ -1999,6 +2114,57 @@ describe('QuotationWorkflowService', () => {
         data: { status: 'DONE' },
       });
       expect(result.receivable).toBeNull();
+    });
+
+    describe('O.S. que veio do sistema antigo (24/12/2026)', () => {
+      const bill = async (oldTitles: (typeof oldTitle)[]) => {
+        prisma.quotation.findUnique.mockResolvedValue({
+          ...mockQuotation,
+          status: QuotationStatus.APPROVED,
+          approvedAt: new Date(),
+          quotationNumber: 785,
+          series: { code: 'V1' },
+          order: { isImported: true },
+          client: { blockClient: false },
+          company: {},
+          deliveryInfo: {
+            deliverySchedule: { id: 'agenda-1', status: 'FINISHED' },
+          },
+          quotationPayment: { billing: 'ON_ORDER', quotationInstallment: [] },
+        });
+        // Nenhum título ligado à venda; o de lá vem sem o vínculo
+        prisma.receivable.findMany.mockImplementation(async ({ where }) =>
+          where.isImported ? oldTitles : [],
+        );
+        prisma.payable.findMany.mockResolvedValue([]);
+        prisma.$transaction.mockImplementation((run) => run(prisma));
+        mockFinancialService.generateReceivableFromQuotation.mockResolvedValue({
+          id: 'titulo-1',
+        });
+        mockFinancialService.generatePayableFromQuotation.mockResolvedValue(
+          null,
+        );
+        return service.billQuotation(mockQuotationId);
+      };
+
+      it('já cobrada lá: não gera título, e a entregue vai a Finalizados', async () => {
+        const result = await bill([oldTitle]);
+
+        expect(result.receivable).toBeNull();
+        expect(
+          mockFinancialService.generateReceivableFromQuotation,
+        ).not.toHaveBeenCalled();
+        expect(prisma.deliverySchedule.updateMany).toHaveBeenCalledWith({
+          where: { quotationId: mockQuotationId, status: 'FINISHED' },
+          data: { status: 'DONE' },
+        });
+      });
+
+      it('sem cobrança lá: fatura aqui', async () => {
+        const result = await bill([]);
+
+        expect(result.receivable).toEqual({ id: 'titulo-1' });
+      });
     });
 
     describe('entrega e faturamento separados (Maicol, 01/12/2026)', () => {
