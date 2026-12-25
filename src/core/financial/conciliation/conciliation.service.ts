@@ -790,10 +790,37 @@ export class ConciliationService {
     const linkedRows = transactionIds.length
       ? await this.prisma.transaction.findMany({
           where: { id: { in: transactionIds } },
-          select: { id: true, description: true },
+          select: { id: true, description: true, subCategoryId: true },
         })
       : [];
     const names = new Map(linkedRows.map((row) => [row.id, row.description]));
+    // No cartão de crédito: as compras da fatura somadas por categoria
+    // (25/12/2026), só das linhas já casadas ou lançadas
+    const categoryOf = new Map(
+      linkedRows.map((row) => [row.id, row.subCategoryId]),
+    );
+    const spent = new Map<string, number>();
+    if (account.kind === 'CREDIT') {
+      for (const line of lines) {
+        if (line.amount >= 0 || !line.transactionId) continue;
+        if (line.status !== 'MATCHED' && line.status !== 'CREATED') continue;
+        const key = categoryOf.get(line.transactionId) ?? '';
+        spent.set(key, (spent.get(key) ?? 0) - line.amount);
+      }
+    }
+    const spentNames = spent.size
+      ? await this.prisma.subCategory.findMany({
+          where: { companyId, id: { in: [...spent.keys()].filter(Boolean) } },
+          select: { id: true, description: true },
+        })
+      : [];
+    const byCategory = [...spent.entries()]
+      .map(([id, value]) => ({
+        id: id || null,
+        name: spentNames.find((row) => row.id === id)?.description ?? null,
+        value,
+      }))
+      .sort((a, b) => b.value - a.value);
     // A parcela reconhecida ou sugerida, ainda não baixada: o nome dela na
     // linha, para a pessoa saber o que vai confirmar
     const receivableIds = lines
@@ -910,6 +937,8 @@ export class ConciliationService {
             debt: -(await this.cashDay.accountBalance(account)),
             // A fatura na tela; nula quando a pessoa escolheu um período
             shownInvoiceId: byInvoice ? shown!.id : null,
+            // As compras na tela por categoria, em centavos, da maior à menor
+            byCategory,
             invoices: invoices.map((invoice) => ({
               id: invoice.id,
               closingDate: lineDay(invoice.closingDate),
