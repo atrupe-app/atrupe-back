@@ -664,6 +664,11 @@ export class CostBaseSnapshotService {
         chartAccount: accountCodeOf(account.nature, account.code),
         ...stats,
         overdue: movement?.overdue ?? 0,
+        // O pago em cada um dos doze meses até o de referência, do mais
+        // antigo ao mais novo: a linha do tempo da conta (25/12/2026)
+        months: monthsUpTo(reference, 12)
+          .reverse()
+          .map((month) => movement?.byMonth.get(month) ?? 0),
         criterion,
         manualValue,
         referenceValue,
