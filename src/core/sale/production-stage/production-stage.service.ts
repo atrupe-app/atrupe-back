@@ -955,9 +955,22 @@ export class ProductionStageService {
         })
       : [];
 
+    // O nome do gerenciador de cada setor (Configurações › Produção): o
+    // cartão e o título do setor acompanham quando ele é renomeado
+    const managers = await this.prisma.productionManager.findMany({
+      where: { companyId, isActive: true },
+      orderBy: { createdAt: 'asc' },
+      select: { sectorId: true, name: true },
+    });
+    const names: Record<string, string> = {};
+    for (const manager of managers) {
+      if (!names[manager.sectorId]) names[manager.sectorId] = manager.name;
+    }
+
     return {
       // Os setores que a pessoa vê; null = todos
       allowed,
+      names,
       counts: Object.fromEntries(
         (counts as { stageId: string; _count: { _all: number } }[]).map(
           (row) => [row.stageId, row._count._all],
