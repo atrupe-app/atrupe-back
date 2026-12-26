@@ -20,10 +20,13 @@ describe('ProductionStageService: acesso por setor', () => {
       employee: {
         findFirst: jest.fn().mockResolvedValue({
           productionProfile: over.profile ? { role: over.profile } : null,
-          sectorAccesses: (over.mine ?? []).map((sectorId) => ({ sectorId })),
+          productionManagerUsers: (over.mine ?? []).map((sectorId) => ({
+            manager: { sectorId },
+          })),
         }),
       },
-      sectorAccess: {
+      // Os gerenciadores com alguém adicionado: o setor deles fica fechado
+      productionManager: {
         findMany: jest
           .fn()
           .mockResolvedValue(
@@ -52,7 +55,16 @@ describe('ProductionStageService: acesso por setor', () => {
     ).toBeNull();
   });
 
-  it('o gerente de produção vê todos', async () => {
+  it('quem tem no cargo a permissão de ver todos os gerenciadores vê todos', async () => {
+    expect(
+      await build({ closed: ['cnc'] }).allowedSectors({
+        ...viewer,
+        seesAll: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('o perfil de gerente do ELITE vê todos', async () => {
     expect(
       await build({ closed: ['cnc'], profile: 'MANAGER' }).allowedSectors(
         viewer,
@@ -60,7 +72,7 @@ describe('ProductionStageService: acesso por setor', () => {
     ).toBeNull();
   });
 
-  it('sem ninguém marcado em setor nenhum, todos veem tudo', async () => {
+  it('sem ninguém adicionado em gerenciador nenhum, todos veem tudo', async () => {
     expect(await build({}).allowedSectors(viewer)).toBeNull();
   });
 

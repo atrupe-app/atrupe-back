@@ -1,6 +1,7 @@
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
+import { AbacService } from 'src/core/auth/abac/abac.service';
 import {
   Controller,
   Get,
@@ -29,8 +30,7 @@ import {
   FinishAllStagesDto,
   AddScheduleStageDto,
   WorkListQueryDto,
-  SectorAccessDto,
-  ProductionManagerDto,
+  SectorManagerDto,
 } from './dto/item-stage.dto';
 
 const RESOURCE = 'production-stage';
@@ -57,7 +57,21 @@ const viewerOf = (req: any): SectorViewer => ({
 export class ProductionStageController {
   constructor(
     private readonly productionStageService: ProductionStageService,
+    private readonly abac: AbacService,
   ) {}
+
+  // Quem pede, com a permissão do cargo de ver todos os gerenciadores
+  // (como "ver vendas de outros vendedores" no comercial; 26/12/2026)
+  private async viewer(req: any): Promise<SectorViewer> {
+    return {
+      ...viewerOf(req),
+      seesAll: await this.abac.hasPermission(
+        req.user,
+        'view',
+        'production:all_managers',
+      ),
+    };
+  }
 
   // @Post()
   // @ApiOperation({ summary: 'Criar um estágio de produção' })
@@ -79,57 +93,36 @@ export class ProductionStageController {
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_production_stages')
   @ApiOperation({ summary: 'Os trabalhos dos setores (lista do LITE)' })
-  workList(@Req() req, @Query() query: WorkListQueryDto) {
+  async workList(@Req() req, @Query() query: WorkListQueryDto) {
     return this.productionStageService.workList(
       req.user.companyId,
       query,
-      viewerOf(req),
+      await this.viewer(req),
     );
   }
 
-  // O gerenciador simplificado do LITE (26/12/2026): quem acessa cada setor
-  // e quem é gerente de produção. Antes de ':id'
-  @Get('access')
+  // Os gerenciadores do LITE (26/12/2026), em Configurações: um por setor,
+  // com quem acessa. Antes de ':id'
+  @Get('managers')
   @HasPermission('view', 'company_settings:sectors')
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_production_stages')
-  @ApiOperation({ summary: 'Quem acessa cada setor na lista de trabalhos' })
+  @ApiOperation({ summary: 'Os gerenciadores de produção e quem acessa' })
   accessConfig(@Req() req) {
     return this.productionStageService.accessConfig(req.user.companyId);
   }
 
-  @Put('access/sector/:sectorId')
+  @Put('managers/:id')
   @HasPermission('edit', 'company_settings:sectors')
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_production_stages')
-  @ApiOperation({ summary: 'Grava quem acessa o setor' })
-  setSectorAccess(
+  @ApiOperation({ summary: 'Grava o nome, a situação e quem acessa' })
+  saveManager(
     @Req() req,
-    @Param('sectorId') sectorId: string,
-    @Body() dto: SectorAccessDto,
+    @Param('id') id: string,
+    @Body() dto: SectorManagerDto,
   ) {
-    return this.productionStageService.setSectorAccess(
-      req.user.companyId,
-      sectorId,
-      dto.employeeIds,
-    );
-  }
-
-  @Put('access/manager/:employeeId')
-  @HasPermission('edit', 'company_settings:sectors')
-  @UseGuards(FeatureGuard)
-  @RequiresFeature('delivery_production_stages')
-  @ApiOperation({ summary: 'Marca ou desmarca o gerente de produção' })
-  setProductionManager(
-    @Req() req,
-    @Param('employeeId') employeeId: string,
-    @Body() dto: ProductionManagerDto,
-  ) {
-    return this.productionStageService.setProductionManager(
-      req.user.companyId,
-      employeeId,
-      dto.manager,
-    );
+    return this.productionStageService.saveManager(req.user.companyId, id, dto);
   }
 
   @Get('item/:id/history')
@@ -172,7 +165,7 @@ export class ProductionStageController {
   @ApiOperation({
     summary: 'Trocar o estado da etapa de um item na agenda (§4.7)',
   })
-  updateItem(
+  async updateItem(
     @Req() req,
     @Param('id') id: string,
     @Body() dto: UpdateItemStageDto,
@@ -182,7 +175,7 @@ export class ProductionStageController {
       dto,
       req.user.companyId,
       actorOf(req),
-      viewerOf(req),
+      await this.viewer(req),
     );
   }
 

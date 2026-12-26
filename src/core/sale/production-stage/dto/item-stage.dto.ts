@@ -63,18 +63,23 @@ export class WorkListQueryDto {
   order?: 'delivery' | 'approval';
 }
 
-/** Quem acessa o setor na lista de trabalhos (LITE, 26/12/2026). */
-export class SectorAccessDto {
+/** O gerenciador do LITE (26/12/2026): nome, situação e quem acessa. */
+export class SectorManagerDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  @ApiPropertyOptional()
+  name?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional()
+  active?: boolean;
+
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(200)
   @IsUUID('all', { each: true })
-  @ApiProperty({ type: [String] })
-  employeeIds: string[];
-}
-
-/** O gerente de produção vê todos os setores. */
-export class ProductionManagerDto {
-  @IsBoolean()
-  @ApiProperty()
-  manager: boolean;
+  @ApiPropertyOptional({ type: [String] })
+  employeeIds?: string[];
 }

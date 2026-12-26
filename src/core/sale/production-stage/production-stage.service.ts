@@ -57,7 +57,13 @@ export type SectorViewer = {
   role?: string | null;
   isAdmin?: boolean;
   isSystemAdmin?: boolean;
+  /** Tem no cargo a permissão de ver todos os gerenciadores */
+  seesAll?: boolean;
 };
+
+// O fluxo dos gerenciadores criados pelo LITE: o mesmo nome do padrão do
+// ELITE (production-config.service)
+const LITE_FLOW = 'Comunicação Visual';
 
 export const NO_SECTOR_ACCESS = 'Você não tem acesso a este setor.';
 
@@ -603,12 +609,15 @@ export class ProductionStageService {
 
   /**
    * Os setores que a pessoa vê na lista de trabalhos (gerenciador
-   * simplificado do LITE, 26/12/2026); null = todos. O administrador e o
-   * gerente de produção veem todos; o setor sem ninguém marcado fica aberto.
+   * simplificado do LITE, 26/12/2026); null = todos. O acesso vem dos
+   * gerenciadores de produção, os mesmos do ELITE: no LITE há um por setor.
+   * Veem todos o administrador, quem tem a permissão "ver todos os
+   * gerenciadores" no cargo e o perfil de gerente do ELITE. O gerenciador
+   * sem ninguém adicionado fica aberto a todos.
    */
   async allowedSectors(viewer: SectorViewer): Promise<string[] | null> {
-    if (viewer.isSystemAdmin || viewer.isAdmin) return null;
-    const [role, employee, restricted] = await Promise.all([
+    if (viewer.isSystemAdmin || viewer.isAdmin || viewer.seesAll) return null;
+    const [role, employee, withUsers] = await Promise.all([
       viewer.role
         ? this.prisma.role.findUnique({
             where: { id: viewer.role },
@@ -624,12 +633,19 @@ export class ProductionStageService {
             },
             select: {
               productionProfile: { select: { role: true } },
-              sectorAccesses: { select: { sectorId: true } },
+              productionManagerUsers: {
+                where: { manager: { isActive: true } },
+                select: { manager: { select: { sectorId: true } } },
+              },
             },
           })
         : null,
-      this.prisma.sectorAccess.findMany({
-        where: { sector: { companyId: viewer.companyId } },
+      this.prisma.productionManager.findMany({
+        where: {
+          companyId: viewer.companyId,
+          isActive: true,
+          users: { some: {} },
+        },
         distinct: ['sectorId'],
         select: { sectorId: true },
       }),
@@ -637,10 +653,12 @@ export class ProductionStageService {
     if (role?.isAdmin || employee?.productionProfile?.role === 'MANAGER') {
       return null;
     }
-    if (!restricted.length) return null;
-    const closed = new Set(restricted.map((row) => row.sectorId));
+    if (!withUsers.length) return null;
+    const closed = new Set(withUsers.map((row) => row.sectorId));
     const mine = new Set(
-      (employee?.sectorAccesses ?? []).map((row) => row.sectorId),
+      (employee?.productionManagerUsers ?? []).map(
+        (row) => row.manager.sectorId,
+      ),
     );
     const sectors = await this.prisma.companySector.findMany({
       where: { companyId: viewer.companyId, isProductionStage: true },
@@ -651,9 +669,53 @@ export class ProductionStageService {
       .filter((id) => !closed.has(id) || mine.has(id));
   }
 
-  /** A configuração de acesso: as pessoas com usuário e quem está em cada setor. */
+  /**
+   * Os gerenciadores do LITE: um por setor de produção ativo, criado na
+   * primeira vez com o nome do setor. São os mesmos cadastros que o ELITE
+   * edita livremente (nome, setor, tempo), então nada se refaz ao subir de
+   * plano.
+   */
+  private async ensureSectorManagers(companyId: string) {
+    const sectors = await this.prisma.companySector.findMany({
+      where: { companyId, isProductionStage: true, isActive: true },
+      select: {
+        id: true,
+        name: true,
+        productionManagers: { select: { id: true }, take: 1 },
+      },
+    });
+    const missing = sectors.filter(
+      (sector) =>
+        !sector.productionManagers.length &&
+        !DELIVERY_STAGES.includes(sector.name),
+    );
+    if (!missing.length) return;
+    const flow =
+      (await this.prisma.productionFlow.findFirst({
+        where: { companyId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      })) ??
+      (await this.prisma.productionFlow.upsert({
+        where: { companyId_name: { companyId, name: LITE_FLOW } },
+        create: { companyId, name: LITE_FLOW },
+        update: {},
+        select: { id: true },
+      }));
+    await this.prisma.productionManager.createMany({
+      data: missing.map((sector) => ({
+        companyId,
+        name: sector.name,
+        sectorId: sector.id,
+        flowId: flow.id,
+      })),
+    });
+  }
+
+  /** A configuração dos gerenciadores: cada um com o setor e quem acessa. */
   async accessConfig(companyId: string) {
-    const [people, sectors] = await Promise.all([
+    await this.ensureSectorManagers(companyId);
+    const [people, managers] = await Promise.all([
       this.prisma.employee.findMany({
         where: {
           companyId,
@@ -662,21 +724,17 @@ export class ProductionStageService {
           user: { isActive: true },
         },
         orderBy: { name: 'asc' },
-        select: {
-          id: true,
-          name: true,
-          user: { select: { name: true } },
-          productionProfile: { select: { role: true } },
-        },
+        select: { id: true, name: true, user: { select: { name: true } } },
       }),
-      this.prisma.companySector.findMany({
-        where: { companyId, isProductionStage: true, isActive: true },
-        orderBy: { name: 'asc' },
+      this.prisma.productionManager.findMany({
+        where: { companyId, sector: { isProductionStage: true } },
+        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
         select: {
           id: true,
           name: true,
-          icon: true,
-          accesses: { select: { employeeId: true } },
+          isActive: true,
+          sector: { select: { id: true, name: true, icon: true } },
+          users: { select: { employeeId: true } },
         },
       }),
     ]);
@@ -684,13 +742,13 @@ export class ProductionStageService {
       people: people.map((person) => ({
         id: person.id,
         name: person.name || person.user?.name || '',
-        manager: person.productionProfile?.role === 'MANAGER',
       })),
-      sectors: sectors.map((sector) => ({
-        id: sector.id,
-        name: sector.name,
-        icon: sector.icon,
-        employeeIds: sector.accesses.map((row) => row.employeeId),
+      managers: managers.map((manager) => ({
+        id: manager.id,
+        name: manager.name,
+        active: manager.isActive,
+        sector: manager.sector,
+        employeeIds: manager.users.map((row) => row.employeeId),
       })),
     };
   }
@@ -708,48 +766,51 @@ export class ProductionStageService {
     });
     if (found.length !== unique.length) {
       throw new BadRequestException(
-        'Só entra no setor quem tem usuário ativo nesta empresa.',
+        'Só entra no gerenciador quem tem usuário ativo nesta empresa.',
       );
     }
     return unique;
   }
 
-  async setSectorAccess(
+  /** Grava o nome, a situação e quem acessa o gerenciador. */
+  async saveManager(
     companyId: string,
-    sectorId: string,
-    employeeIds: string[],
+    managerId: string,
+    dto: { name?: string; active?: boolean; employeeIds?: string[] },
   ) {
-    const sector = await this.prisma.companySector.findFirst({
-      where: { id: sectorId, companyId, isProductionStage: true },
+    const manager = await this.prisma.productionManager.findFirst({
+      where: { id: managerId, companyId },
       select: { id: true },
     });
-    if (!sector) throw new NotFoundException('Setor não encontrado.');
-    const ids = await this.companyEmployees(companyId, employeeIds);
+    if (!manager) throw new NotFoundException('Gerenciador não encontrado.');
+    const name = dto.name?.trim();
+    if (dto.name !== undefined && !name) {
+      throw new BadRequestException('Informe o nome do gerenciador.');
+    }
+    const ids =
+      dto.employeeIds !== undefined
+        ? await this.companyEmployees(companyId, dto.employeeIds)
+        : null;
     await this.prisma.$transaction([
-      this.prisma.sectorAccess.deleteMany({
-        where: { sectorId, employeeId: { notIn: ids } },
+      this.prisma.productionManager.update({
+        where: { id: managerId },
+        data: {
+          ...(name ? { name } : {}),
+          ...(dto.active !== undefined ? { isActive: dto.active } : {}),
+        },
       }),
-      this.prisma.sectorAccess.createMany({
-        data: ids.map((employeeId) => ({ sectorId, employeeId })),
-        skipDuplicates: true,
-      }),
+      ...(ids
+        ? [
+            this.prisma.productionManagerUser.deleteMany({
+              where: { managerId, employeeId: { notIn: ids } },
+            }),
+            this.prisma.productionManagerUser.createMany({
+              data: ids.map((employeeId) => ({ managerId, employeeId })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
     ]);
-    return this.accessConfig(companyId);
-  }
-
-  /** O gerente de produção vê todos os setores, como o administrador. */
-  async setProductionManager(
-    companyId: string,
-    employeeId: string,
-    manager: boolean,
-  ) {
-    await this.companyEmployees(companyId, [employeeId]);
-    const role = manager ? 'MANAGER' : 'OPERATOR';
-    await this.prisma.productionCollaborator.upsert({
-      where: { employeeId },
-      create: { companyId, employeeId, role },
-      update: { role },
-    });
     return this.accessConfig(companyId);
   }
 

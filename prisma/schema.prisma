@@ -322,7 +322,6 @@ model CompanySector {
   role                        Role[]
   productionManagers          ProductionManager[]
   company                     Company                    @relation("CompanyToCompanySector", fields: [companyId], references: [id])
-  accesses                    SectorAccess[]
 
   @@map("sectors")
 }
@@ -596,7 +595,6 @@ model Employee {
   employeeHistory        EmployeeHistory[]
   productionProfile      ProductionCollaborator?
   productionManagerUsers ProductionManagerUser[]
-  sectorAccesses         SectorAccess[]
   productionTimeEntries  ProductionTimeEntry[]
   productionTasks        ProductionTask[]        @relation("ProductionTaskAssignee")
   /// As saídas em que dirige (veículos, fase 1)
@@ -2787,22 +2785,6 @@ model ProductionItemStageHistory {
 
   @@index([itemStageId])
   @@map("production_item_stage_history")
-}
-
-/// Quem acessa cada setor na lista de trabalhos do LITE (26/12/2026). O
-/// setor sem ninguém marcado fica aberto a todos; o administrador e o
-/// gerente de produção (ProductionCollaborator.role MANAGER) veem todos
-model SectorAccess {
-  id         String        @id @default(uuid())
-  sectorId   String
-  employeeId String
-  createdAt  DateTime      @default(now())
-  sector     CompanySector @relation(fields: [sectorId], references: [id], onDelete: Cascade)
-  employee   Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-
-  @@unique([sectorId, employeeId])
-  @@index([employeeId])
-  @@map("sector_accesses")
 }
 
 model Nature {

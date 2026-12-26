@@ -76,6 +76,9 @@ export const PERMISSION_CATALOG: Readonly<Record<string, readonly string[]>> = {
     'production',
     'delivery_schedule',
     'delivery_schedule_finish_all',
+    // Ver todos os gerenciadores de produção, e não só aqueles em que a
+    // pessoa foi adicionada (26/12/2026)
+    'all_managers',
     // Agendar, fechar e cancelar as saídas dos veículos (fase 1)
     'vehicle_schedule',
     'time_entry',
