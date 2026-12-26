@@ -23,6 +23,7 @@ CREATE TABLE "production_item_stage_history" (
     "notes" TEXT,
     "byId" TEXT,
     "byName" TEXT,
+    "grouped" BOOLEAN NOT NULL DEFAULT false,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "production_item_stage_history_pkey" PRIMARY KEY ("id")

@@ -337,6 +337,7 @@ export class ProductionStageService {
         item.status,
         notes,
         actor,
+        true,
       );
     }
     await this.syncOrderStage(scheduleId, stageId, next);
@@ -405,6 +406,12 @@ export class ProductionStageService {
     }
     if (ids.length) {
       const who = await this.withName(actor);
+      // O histórico de cada etapa, marcado como conclusão agrupada
+      // (26/12/2026): lido antes, porque o updateMany não devolve as linhas
+      const concluded = await this.prisma.productionItemStage.findMany({
+        where: { scheduleId: { in: ids }, status: { in: [...OPEN] } },
+        select: { id: true, status: true },
+      });
       // Um updateMany por estado aberto: cada etapa grava o próprio anterior
       await this.prisma.$transaction([
         ...OPEN.map((status) =>
@@ -431,6 +438,16 @@ export class ProductionStageService {
             data: { status: 'DONE', prevStatus: status },
           }),
         ),
+        this.prisma.productionItemStageHistory.createMany({
+          data: concluded.map((row) => ({
+            itemStageId: row.id,
+            fromStatus: row.status,
+            toStatus: 'DONE',
+            byId: who?.userId ?? null,
+            byName: who?.name ?? null,
+            grouped: true,
+          })),
+        }),
       ]);
     }
     for (const id of ids) await this.updateStatusIfAllStagesAreDone(id);
@@ -545,6 +562,8 @@ export class ProductionStageService {
     to: string | null | undefined,
     notes: string | undefined,
     actor?: StageActor,
+    // Veio de uma ação em grupo: pela linha da ordem ou por vários pedidos
+    grouped = false,
   ) {
     if (!to || (from === to && notes === undefined)) return;
     const who = await this.withName(actor);
@@ -556,6 +575,7 @@ export class ProductionStageService {
         notes: notes?.trim() || null,
         byId: who?.userId ?? null,
         byName: who?.name ?? null,
+        grouped,
       },
     });
   }
@@ -575,6 +595,7 @@ export class ProductionStageService {
         toStatus: true,
         notes: true,
         byName: true,
+        grouped: true,
         createdAt: true,
       },
     });

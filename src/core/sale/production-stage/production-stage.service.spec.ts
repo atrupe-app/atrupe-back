@@ -39,7 +39,7 @@ describe('ProductionStageService: etapas das agendas da empresa', () => {
       companySector: { count: jest.fn().mockResolvedValue(1) },
       productionProject: { count: jest.fn().mockResolvedValue(0) },
       // O histórico das ações na etapa (26/12/2026)
-      productionItemStageHistory: { create: jest.fn() },
+      productionItemStageHistory: { create: jest.fn(), createMany: jest.fn() },
       productionItemStage: {
         findFirst: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),

@@ -2779,6 +2779,9 @@ model ProductionItemStageHistory {
   notes       String?
   byId        String?
   byName      String?
+  /// A ação veio de uma conclusão agrupada: pela linha da ordem ou por
+  /// vários pedidos de uma vez (26/12/2026)
+  grouped     Boolean             @default(false)
   createdAt   DateTime            @default(now())
   itemStage   ProductionItemStage @relation(fields: [itemStageId], references: [id], onDelete: Cascade)
 
