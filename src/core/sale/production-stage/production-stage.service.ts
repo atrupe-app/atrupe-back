@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -48,6 +49,17 @@ const CLOSED_SCHEDULE: DeliveryScheduleStatus[] = [
  * traz o nome; o serviço o busca pelo userId (withName).
  */
 export type StageActor = { userId?: string | null; name?: string | null };
+
+/** Quem pede a lista do setor: o usuário da sessão (o cargo diz se é admin). */
+export type SectorViewer = {
+  companyId: string;
+  userId?: string | null;
+  role?: string | null;
+  isAdmin?: boolean;
+  isSystemAdmin?: boolean;
+};
+
+export const NO_SECTOR_ACCESS = 'Você não tem acesso a este setor.';
 
 /**
  * Concluir grava quem e quando; sair de concluído limpa. Sem mudança de
@@ -253,17 +265,23 @@ export class ProductionStageService {
     dto: UpdateItemStageDto,
     companyId: string,
     actor?: StageActor,
+    // Pela lista do setor, o servidor confere o acesso de quem pediu
+    viewer?: SectorViewer,
   ) {
     const item = await this.prisma.productionItemStage.findFirst({
       where: { id, schedule: scheduleOfCompany(companyId) },
     });
     if (!item) throw new NotFoundException(ITEM_STAGE_NOT_FOUND);
     await this.assertNotManaged(item.scheduleId);
-    // Só concluir grava quem: o nome vem do cadastro só nesse caso
-    const who =
-      dto.status === 'DONE' && item.status !== 'DONE'
-        ? await this.withName(actor)
-        : actor;
+    if (viewer) {
+      const allowed = await this.allowedSectors(viewer);
+      if (allowed && !allowed.includes(item.stageId)) {
+        throw new ForbiddenException(NO_SECTOR_ACCESS);
+      }
+    }
+    // O nome vem do cadastro em toda ação: o histórico grava quem fez
+    // (26/12/2026); antes, só ao concluir
+    const who = await this.withName(actor);
     await this.prisma.productionItemStage.update({
       where: { id },
       data: {
@@ -274,6 +292,7 @@ export class ProductionStageService {
         ...doneData(dto.status, who, item.status),
       },
     });
+    await this.logItem(id, item.status, dto.status, dto.notes, who);
     await this.syncOrderStage(item.scheduleId, item.stageId);
     await this.updateStatusIfAllStagesAreDone(item.scheduleId);
     return { ok: true };
@@ -312,6 +331,13 @@ export class ProductionStageService {
           ),
         },
       });
+      await this.logItem(
+        item.id,
+        items.find((row) => row.id === item.id)?.status ?? null,
+        item.status,
+        notes,
+        actor,
+      );
     }
     await this.syncOrderStage(scheduleId, stageId, next);
   }
@@ -510,13 +536,215 @@ export class ProductionStageService {
   }
 
   /**
+   * O histórico da etapa do item (26/12/2026): cada troca de estado, com
+   * quem fez e quando. Gravar a mesma situação sem nota não gera linha.
+   */
+  private async logItem(
+    itemStageId: string,
+    from: string | null | undefined,
+    to: string | null | undefined,
+    notes: string | undefined,
+    actor?: StageActor,
+  ) {
+    if (!to || (from === to && notes === undefined)) return;
+    const who = await this.withName(actor);
+    await this.prisma.productionItemStageHistory.create({
+      data: {
+        itemStageId,
+        fromStatus: from ?? null,
+        toStatus: to,
+        notes: notes?.trim() || null,
+        byId: who?.userId ?? null,
+        byName: who?.name ?? null,
+      },
+    });
+  }
+
+  async itemHistory(id: string, companyId: string) {
+    const item = await this.prisma.productionItemStage.findFirst({
+      where: { id, schedule: scheduleOfCompany(companyId) },
+      select: { id: true },
+    });
+    if (!item) throw new NotFoundException(ITEM_STAGE_NOT_FOUND);
+    return this.prisma.productionItemStageHistory.findMany({
+      where: { itemStageId: id },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        fromStatus: true,
+        toStatus: true,
+        notes: true,
+        byName: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  /**
+   * Os setores que a pessoa vê na lista de trabalhos (gerenciador
+   * simplificado do LITE, 26/12/2026); null = todos. O administrador e o
+   * gerente de produção veem todos; o setor sem ninguém marcado fica aberto.
+   */
+  async allowedSectors(viewer: SectorViewer): Promise<string[] | null> {
+    if (viewer.isSystemAdmin || viewer.isAdmin) return null;
+    const [role, employee, restricted] = await Promise.all([
+      viewer.role
+        ? this.prisma.role.findUnique({
+            where: { id: viewer.role },
+            select: { isAdmin: true },
+          })
+        : null,
+      viewer.userId
+        ? this.prisma.employee.findFirst({
+            where: {
+              companyId: viewer.companyId,
+              userId: viewer.userId,
+              isActive: true,
+            },
+            select: {
+              productionProfile: { select: { role: true } },
+              sectorAccesses: { select: { sectorId: true } },
+            },
+          })
+        : null,
+      this.prisma.sectorAccess.findMany({
+        where: { sector: { companyId: viewer.companyId } },
+        distinct: ['sectorId'],
+        select: { sectorId: true },
+      }),
+    ]);
+    if (role?.isAdmin || employee?.productionProfile?.role === 'MANAGER') {
+      return null;
+    }
+    if (!restricted.length) return null;
+    const closed = new Set(restricted.map((row) => row.sectorId));
+    const mine = new Set(
+      (employee?.sectorAccesses ?? []).map((row) => row.sectorId),
+    );
+    const sectors = await this.prisma.companySector.findMany({
+      where: { companyId: viewer.companyId, isProductionStage: true },
+      select: { id: true },
+    });
+    return sectors
+      .map((sector) => sector.id)
+      .filter((id) => !closed.has(id) || mine.has(id));
+  }
+
+  /** A configuração de acesso: as pessoas com usuário e quem está em cada setor. */
+  async accessConfig(companyId: string) {
+    const [people, sectors] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: {
+          companyId,
+          isActive: true,
+          userId: { not: null },
+          user: { isActive: true },
+        },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          user: { select: { name: true } },
+          productionProfile: { select: { role: true } },
+        },
+      }),
+      this.prisma.companySector.findMany({
+        where: { companyId, isProductionStage: true, isActive: true },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          icon: true,
+          accesses: { select: { employeeId: true } },
+        },
+      }),
+    ]);
+    return {
+      people: people.map((person) => ({
+        id: person.id,
+        name: person.name || person.user?.name || '',
+        manager: person.productionProfile?.role === 'MANAGER',
+      })),
+      sectors: sectors.map((sector) => ({
+        id: sector.id,
+        name: sector.name,
+        icon: sector.icon,
+        employeeIds: sector.accesses.map((row) => row.employeeId),
+      })),
+    };
+  }
+
+  private async companyEmployees(companyId: string, ids: string[]) {
+    const unique = [...new Set(ids)];
+    const found = await this.prisma.employee.findMany({
+      where: {
+        id: { in: unique },
+        companyId,
+        isActive: true,
+        userId: { not: null },
+      },
+      select: { id: true },
+    });
+    if (found.length !== unique.length) {
+      throw new BadRequestException(
+        'Só entra no setor quem tem usuário ativo nesta empresa.',
+      );
+    }
+    return unique;
+  }
+
+  async setSectorAccess(
+    companyId: string,
+    sectorId: string,
+    employeeIds: string[],
+  ) {
+    const sector = await this.prisma.companySector.findFirst({
+      where: { id: sectorId, companyId, isProductionStage: true },
+      select: { id: true },
+    });
+    if (!sector) throw new NotFoundException('Setor não encontrado.');
+    const ids = await this.companyEmployees(companyId, employeeIds);
+    await this.prisma.$transaction([
+      this.prisma.sectorAccess.deleteMany({
+        where: { sectorId, employeeId: { notIn: ids } },
+      }),
+      this.prisma.sectorAccess.createMany({
+        data: ids.map((employeeId) => ({ sectorId, employeeId })),
+        skipDuplicates: true,
+      }),
+    ]);
+    return this.accessConfig(companyId);
+  }
+
+  /** O gerente de produção vê todos os setores, como o administrador. */
+  async setProductionManager(
+    companyId: string,
+    employeeId: string,
+    manager: boolean,
+  ) {
+    await this.companyEmployees(companyId, [employeeId]);
+    const role = manager ? 'MANAGER' : 'OPERATOR';
+    await this.prisma.productionCollaborator.upsert({
+      where: { employeeId },
+      create: { companyId, employeeId, role },
+      update: { role },
+    });
+    return this.accessConfig(companyId);
+  }
+
+  /**
    * A lista de trabalhos do LITE (área 9 §4.16; Maicol, 26/11/2026): as
    * etapas dos itens, de todos os setores ou de um, na ordem da entrega. É o
    * mesmo registro da Agenda de entrega: concluir aqui conclui lá. A venda
    * que segue o gerenciador (ELITE) fica de fora.
    */
-  async workList(companyId: string, query: WorkListQueryDto) {
+  async workList(
+    companyId: string,
+    query: WorkListQueryDto,
+    viewer?: SectorViewer,
+  ) {
     const done = query.view === 'done';
+    const allowed = viewer ? await this.allowedSectors(viewer) : null;
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const base: Prisma.ProductionItemStageWhereInput = {
       schedule: {
@@ -538,12 +766,20 @@ export class ProductionStageService {
       },
       status: done ? 'DONE' : { in: WORK_OPEN },
       ...(done ? { updatedAt: { gte: since } } : {}),
+      ...(allowed ? { stageId: { in: allowed } } : {}),
     };
     const [rows, counts] = await Promise.all([
       this.prisma.productionItemStage.findMany({
         where: {
           ...base,
-          ...(query.stageId ? { stageId: query.stageId } : {}),
+          ...(query.stageId
+            ? {
+                stageId:
+                  allowed && !allowed.includes(query.stageId)
+                    ? { in: [] }
+                    : query.stageId,
+              }
+            : {}),
         },
         include: {
           stage: { select: { id: true, name: true, icon: true, color: true } },
@@ -638,6 +874,8 @@ export class ProductionStageService {
       : [];
 
     return {
+      // Os setores que a pessoa vê; null = todos
+      allowed,
       counts: Object.fromEntries(
         (counts as { stageId: string; _count: { _all: number } }[]).map(
           (row) => [row.stageId, row._count._all],

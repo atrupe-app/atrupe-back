@@ -7,6 +7,7 @@ import {
   Body,
   Patch,
   Post,
+  Put,
   Param,
   Delete,
   UseGuards,
@@ -14,7 +15,11 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { ProductionStageService, StageActor } from './production-stage.service';
+import {
+  ProductionStageService,
+  SectorViewer,
+  StageActor,
+} from './production-stage.service';
 import { UpdateProductionStageDto } from './dto/update-production-stage.dto';
 import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { FeatureGuard } from 'src/core/plan/guards/feature.guard';
@@ -24,6 +29,8 @@ import {
   FinishAllStagesDto,
   AddScheduleStageDto,
   WorkListQueryDto,
+  SectorAccessDto,
+  ProductionManagerDto,
 } from './dto/item-stage.dto';
 
 const RESOURCE = 'production-stage';
@@ -32,6 +39,15 @@ const RESOURCE = 'production-stage';
 // JwtStrategy não traz o nome: o serviço o busca pelo userId ao concluir
 const actorOf = (req: any): StageActor => ({
   userId: req.user?.userId ?? null,
+});
+
+// Quem pede, para o acesso por setor (26/12/2026)
+const viewerOf = (req: any): SectorViewer => ({
+  companyId: req.user.companyId,
+  userId: req.user?.userId ?? null,
+  role: req.user?.role ?? null,
+  isAdmin: !!req.user?.isAdmin,
+  isSystemAdmin: !!req.user?.isSystemAdmin,
 });
 
 @ApiTags('Estágios de produção - Agenda de entrega')
@@ -64,7 +80,63 @@ export class ProductionStageController {
   @RequiresFeature('delivery_production_stages')
   @ApiOperation({ summary: 'Os trabalhos dos setores (lista do LITE)' })
   workList(@Req() req, @Query() query: WorkListQueryDto) {
-    return this.productionStageService.workList(req.user.companyId, query);
+    return this.productionStageService.workList(
+      req.user.companyId,
+      query,
+      viewerOf(req),
+    );
+  }
+
+  // O gerenciador simplificado do LITE (26/12/2026): quem acessa cada setor
+  // e quem é gerente de produção. Antes de ':id'
+  @Get('access')
+  @HasPermission('view', 'company_settings:sectors')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('delivery_production_stages')
+  @ApiOperation({ summary: 'Quem acessa cada setor na lista de trabalhos' })
+  accessConfig(@Req() req) {
+    return this.productionStageService.accessConfig(req.user.companyId);
+  }
+
+  @Put('access/sector/:sectorId')
+  @HasPermission('edit', 'company_settings:sectors')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('delivery_production_stages')
+  @ApiOperation({ summary: 'Grava quem acessa o setor' })
+  setSectorAccess(
+    @Req() req,
+    @Param('sectorId') sectorId: string,
+    @Body() dto: SectorAccessDto,
+  ) {
+    return this.productionStageService.setSectorAccess(
+      req.user.companyId,
+      sectorId,
+      dto.employeeIds,
+    );
+  }
+
+  @Put('access/manager/:employeeId')
+  @HasPermission('edit', 'company_settings:sectors')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('delivery_production_stages')
+  @ApiOperation({ summary: 'Marca ou desmarca o gerente de produção' })
+  setProductionManager(
+    @Req() req,
+    @Param('employeeId') employeeId: string,
+    @Body() dto: ProductionManagerDto,
+  ) {
+    return this.productionStageService.setProductionManager(
+      req.user.companyId,
+      employeeId,
+      dto.manager,
+    );
+  }
+
+  @Get('item/:id/history')
+  @HasPermission('view', 'production:delivery_schedule')
+  @ApiOperation({ summary: 'O histórico das ações na etapa do item' })
+  itemHistory(@Req() req, @Param('id') id: string) {
+    return this.productionStageService.itemHistory(id, req.user.companyId);
   }
 
   @Get(':id')
@@ -110,6 +182,7 @@ export class ProductionStageController {
       dto,
       req.user.companyId,
       actorOf(req),
+      viewerOf(req),
     );
   }
 

@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsOptional,
@@ -60,4 +61,20 @@ export class WorkListQueryDto {
   @IsIn(['delivery', 'approval'])
   @ApiPropertyOptional({ enum: ['delivery', 'approval'], default: 'delivery' })
   order?: 'delivery' | 'approval';
+}
+
+/** Quem acessa o setor na lista de trabalhos (LITE, 26/12/2026). */
+export class SectorAccessDto {
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  @ApiProperty({ type: [String] })
+  employeeIds: string[];
+}
+
+/** O gerente de produção vê todos os setores. */
+export class ProductionManagerDto {
+  @IsBoolean()
+  @ApiProperty()
+  manager: boolean;
 }
