@@ -582,6 +582,7 @@ export class ProductionStageService {
                   id: true,
                   quotationNumber: true,
                   description: true,
+                  approvedAt: true,
                   series: { select: { code: true } },
                   client: { select: { name: true } },
                 },
@@ -592,7 +593,17 @@ export class ProductionStageService {
         // Nos concluídos, o sem data (de antes da coluna) vai para o fim
         orderBy: done
           ? [{ doneAt: { sort: 'desc', nulls: 'last' } }, { updatedAt: 'desc' }]
-          : [{ schedule: { scheduledDate: 'asc' } }, { order: 'asc' }],
+          : query.order === 'approval'
+            ? [
+                {
+                  quotationProduct: {
+                    quotation: { approvedAt: { sort: 'asc', nulls: 'last' } },
+                  },
+                },
+                { schedule: { scheduledDate: 'asc' } },
+                { order: 'asc' },
+              ]
+            : [{ schedule: { scheduledDate: 'asc' } }, { order: 'asc' }],
         take: 300,
       }),
       done
@@ -645,6 +656,7 @@ export class ProductionStageService {
           scheduleId: row.scheduleId,
           scheduledDate: row.schedule.scheduledDate,
           addScheduleTime: row.schedule.addScheduleTime,
+          approvedAt: quotation.approvedAt,
           quotationId: quotation.id,
           reference: [quotation.quotationNumber, quotation.series?.code]
             .filter(

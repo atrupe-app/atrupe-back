@@ -53,4 +53,11 @@ export class WorkListQueryDto {
   @IsIn(['open', 'done'])
   @ApiPropertyOptional({ enum: ['open', 'done'], default: 'open' })
   view?: 'open' | 'done';
+
+  // Por entrega (o padrão) ou por fechamento: o pedido aprovado primeiro
+  // aparece primeiro (Maicol, 26/12/2026)
+  @IsOptional()
+  @IsIn(['delivery', 'approval'])
+  @ApiPropertyOptional({ enum: ['delivery', 'approval'], default: 'delivery' })
+  order?: 'delivery' | 'approval';
 }
