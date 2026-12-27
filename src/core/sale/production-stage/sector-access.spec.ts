@@ -25,7 +25,7 @@ describe('ProductionStageService: acesso por setor', () => {
           })),
         }),
       },
-      // Os gerenciadores com alguém adicionado: o setor deles fica fechado
+      // Os setores com gerenciador ativo: fechados para quem não está neles
       productionManager: {
         findMany: jest
           .fn()
@@ -72,18 +72,18 @@ describe('ProductionStageService: acesso por setor', () => {
     ).toBeNull();
   });
 
-  it('sem ninguém adicionado em gerenciador nenhum, todos veem tudo', async () => {
+  it('sem gerenciador ativo nenhum, todos veem tudo', async () => {
     expect(await build({}).allowedSectors(viewer)).toBeNull();
   });
 
-  it('o setor com gente marcada some para quem não está nele; os outros seguem abertos', async () => {
+  it('o setor com gerenciador some para quem não está nele, mesmo sem ninguém adicionado; o setor sem gerenciador segue aberto', async () => {
     expect(await build({ closed: ['cnc'] }).allowedSectors(viewer)).toEqual([
       'imp',
       'prod',
     ]);
   });
 
-  it('quem está marcado no setor vê esse e os abertos', async () => {
+  it('quem está adicionado no gerenciador vê esse setor e os sem gerenciador', async () => {
     expect(
       await build({
         closed: ['cnc', 'imp'],

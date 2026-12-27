@@ -613,11 +613,12 @@ export class ProductionStageService {
    * gerenciadores de produção, os mesmos do ELITE: no LITE há um por setor.
    * Veem todos o administrador, quem tem a permissão "ver todos os
    * gerenciadores" no cargo e o perfil de gerente do ELITE. O gerenciador
-   * sem ninguém adicionado fica aberto a todos.
+   * sem ninguém adicionado fica só com eles (27/12/2026, igual ao ELITE);
+   * o setor sem gerenciador ativo segue aberto.
    */
   async allowedSectors(viewer: SectorViewer): Promise<string[] | null> {
     if (viewer.isSystemAdmin || viewer.isAdmin || viewer.seesAll) return null;
-    const [role, employee, withUsers] = await Promise.all([
+    const [role, employee, managed] = await Promise.all([
       viewer.role
         ? this.prisma.role.findUnique({
             where: { id: viewer.role },
@@ -644,7 +645,6 @@ export class ProductionStageService {
         where: {
           companyId: viewer.companyId,
           isActive: true,
-          users: { some: {} },
         },
         distinct: ['sectorId'],
         select: { sectorId: true },
@@ -653,8 +653,8 @@ export class ProductionStageService {
     if (role?.isAdmin || employee?.productionProfile?.role === 'MANAGER') {
       return null;
     }
-    if (!withUsers.length) return null;
-    const closed = new Set(withUsers.map((row) => row.sectorId));
+    if (!managed.length) return null;
+    const closed = new Set(managed.map((row) => row.sectorId));
     const mine = new Set(
       (employee?.productionManagerUsers ?? []).map(
         (row) => row.manager.sectorId,
@@ -826,6 +826,9 @@ export class ProductionStageService {
     viewer?: SectorViewer,
   ) {
     const done = query.view === 'done';
+    // Os gerenciadores nascem aqui também: a regra de acesso não pode
+    // depender de alguém ter aberto a configuração antes (27/12/2026)
+    await this.ensureSectorManagers(companyId);
     const allowed = viewer ? await this.allowedSectors(viewer) : null;
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const base: Prisma.ProductionItemStageWhereInput = {

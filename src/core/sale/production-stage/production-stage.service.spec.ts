@@ -36,7 +36,10 @@ describe('ProductionStageService: etapas das agendas da empresa', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         update: jest.fn(),
       },
-      companySector: { count: jest.fn().mockResolvedValue(1) },
+      companySector: {
+        count: jest.fn().mockResolvedValue(1),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       productionProject: { count: jest.fn().mockResolvedValue(0) },
       // O nome do gerenciador de cada setor (26/12/2026)
       productionManager: { findMany: jest.fn().mockResolvedValue([]) },
