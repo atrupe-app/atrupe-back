@@ -876,6 +876,10 @@ export class ProductionStageService {
               id: true,
               description: true,
               quantity: true,
+              // A imagem do trabalho (Maicol, 27/12/2026): a trocada no
+              // orçamento ou, sem ela, a do cadastro do produto
+              imageUrl: true,
+              product: { select: { imageUrl: true } },
               items: {
                 select: { quantity: true, width: true, height: true },
                 orderBy: { createdAt: 'asc' },
@@ -1002,6 +1006,10 @@ export class ProductionStageService {
           client: quotation.client?.name ?? null,
           description: quotation.description,
           item: row.quotationProduct.description ?? '',
+          image:
+            row.quotationProduct.imageUrl ||
+            row.quotationProduct.product?.imageUrl ||
+            null,
           // O que este setor faz a mais neste item: os complementos da etapa
           // dele. Dois do mesmo setor ficam no mesmo trabalho
           complements: (row.quotationProduct.lines ?? [])
