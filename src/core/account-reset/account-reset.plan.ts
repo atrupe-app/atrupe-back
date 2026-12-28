@@ -284,6 +284,13 @@ export const RESET_STEPS: ResetStep[] = [
     group: 'financial',
     where: (companyId) => ({ companyId }),
   },
+  // As respostas do administrador às ações a conferir (28/12/2026): o aviso
+  // sai do histórico dos títulos, que saem aqui
+  {
+    model: 'SuspiciousActionReview',
+    group: 'financial',
+    where: (companyId) => ({ companyId }),
+  },
   // A baixa em conta sem controle de caixa entra direto na conta, sem caixa.
   {
     model: 'Transaction',
