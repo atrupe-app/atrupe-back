@@ -481,13 +481,35 @@ export class ProductionViewService {
       select: DETAIL_SELECT,
     });
     const byId = new Map(details.map((row) => [row.id, row]));
+    // A abreviatura da qualidade vendida (o cadastro da configuração do bem):
+    // a fila mostra ela no lugar do nome inteiro (27/12/2026)
+    const setupIds = [
+      ...new Set(
+        details
+          .map((row) => row.machineSetupId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const setups = setupIds.length
+      ? await this.prisma.assetSetup.findMany({
+          where: { id: { in: setupIds } },
+          select: { id: true, abbreviation: true },
+        })
+      : [];
+    const shortOf = new Map(
+      setups.map((setup) => [setup.id, setup.abbreviation.trim()]),
+    );
     return ids
       .map((id) => byId.get(id))
       .filter((row): row is DetailRow => !!row)
-      .map((row) => this.view(ctx, row));
+      .map((row) => this.view(ctx, row, shortOf));
   }
 
-  private view(ctx: ProductionContext, row: DetailRow) {
+  private view(
+    ctx: ProductionContext,
+    row: DetailRow,
+    shortOf: Map<string, string>,
+  ) {
     const chainRow = ctx.rowsById.get(row.id)!;
     const chainTask = ctx.chain.task(row.id)!;
     const project = ctx.projects.get(row.projectId)!;
@@ -528,6 +550,8 @@ export class ProductionViewService {
       // A configuração vendida: a manutenção da máquina casa por ela
       machineSetupId: row.machineSetupId,
       machineQuality: row.machineQuality,
+      machineQualityShort:
+        (row.machineSetupId && shortOf.get(row.machineSetupId)) || null,
       baseTaskId: row.baseTaskId,
       dependsOn: row.dependsOn,
       releasedNext,
