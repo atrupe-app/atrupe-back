@@ -1,0 +1,37 @@
+# Arquivos que só entram no dev com a aprovação do dono da conta (28/12/2026).
+#
+# A regra do dev no GitHub pede a revisão do dono do código. Um PR que não
+# toca nestes arquivos entra só com as checagens verdes; um que toca precisa
+# da aprovação de uma das contas abaixo.
+#
+# Por que estes:
+# - .github/: os workflows recebem os segredos de deploy, e este arquivo
+#   decide quem aprova.
+# - Dockerfile, docker-stack.*.yml e scripts/prepare-stack.py: o deploy roda
+#   na VPS da produção. O stack escolhe o arquivo de variáveis, a rede e os
+#   volumes da API; o prepare-stack.py roda direto na máquina.
+# - As checagens: a linha de base do schema, a compatibilidade com o beta e
+#   as regras do ESLint e do Prettier.
+# - As guardas de permissão: a lista de rotas livres (sem permissão) e a dos
+#   campos de valor ficam nestes specs.
+
+/.github/                                      @atrupe-app @BrunoSantanaDeveloper
+
+/Dockerfile                                    @atrupe-app @BrunoSantanaDeveloper
+/.dockerignore                                 @atrupe-app @BrunoSantanaDeveloper
+/docker-stack.*.yml                            @atrupe-app @BrunoSantanaDeveloper
+/scripts/prepare-stack.py                      @atrupe-app @BrunoSantanaDeveloper
+/scripts/prepare-stack.js                      @atrupe-app @BrunoSantanaDeveloper
+/scripts/start.sh                              @atrupe-app @BrunoSantanaDeveloper
+/scripts/beta-env-check.py                     @atrupe-app @BrunoSantanaDeveloper
+
+/scripts/check-beta-compat.mjs                 @atrupe-app @BrunoSantanaDeveloper
+/prisma/migrate-diff-baseline.sql              @atrupe-app @BrunoSantanaDeveloper
+/.eslintrc.js                                  @atrupe-app @BrunoSantanaDeveloper
+/.prettierrc                                   @atrupe-app @BrunoSantanaDeveloper
+
+/src/core/auth/abac/permission-coverage.spec.ts  @atrupe-app @BrunoSantanaDeveloper
+/src/core/auth/abac/values-coverage.spec.ts      @atrupe-app @BrunoSantanaDeveloper
+/src/core/auth/abac/money-fields.spec.ts         @atrupe-app @BrunoSantanaDeveloper
+
+/CLAUDE.md                                     @atrupe-app @BrunoSantanaDeveloper
