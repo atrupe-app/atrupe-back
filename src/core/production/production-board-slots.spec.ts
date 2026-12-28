@@ -178,6 +178,8 @@ describe('a TaskView com os blocos (GP-52)', () => {
     };
     const prisma = {
       productionTask: { findMany: jest.fn().mockResolvedValue([detail]) },
+      // As imagens por etapa do orçamento (28/12/2026): este item não tem
+      quotationProduct: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new ProductionViewService(
       prisma as never,
