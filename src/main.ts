@@ -1,4 +1,5 @@
 import 'dotenv/config';
+// TESTE DA CI: linha só para o ESLint do PR ter um arquivo; não fazer merge
 // import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';

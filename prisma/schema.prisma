@@ -10,6 +10,7 @@ datasource db {
 
 model Company {
   id                     String                         @id @default(uuid())
+  campoTesteCi String? // TESTE DA CI: schema sem migration, não fazer merge
   suspiciousReviews      SuspiciousActionReview[]
   name                   String // Nome Fantasia
   createdAt              DateTime                       @default(now())
