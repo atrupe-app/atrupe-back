@@ -8,6 +8,25 @@ on:
       # A versão beta (plano de 02/12/2026): o dev num SHA fixo, sobre o banco
       # da produção. O push desta branch publica a API do beta.
       - beta
+  # O PR para o dev passa pelas mesmas checagens antes do merge (28/12/2026):
+  # build-and-test, migrate-diff e beta-compat são as checagens obrigatórias
+  # da regra do dev no GitHub. No PR só elas rodam; imagem e deploy ficam
+  # para o push no dev, que vem do merge.
+  pull_request:
+    branches:
+      - dev
+
+# O token da CI só lê, a não ser nos jobs que declaram mais (as imagens
+# escrevem no GHCR). Os jobs que rodam o código do PR (npm ci, testes) não
+# recebem segredo nem token com escrita.
+permissions:
+  contents: read
+
+# No PR, um push novo cancela a rodada anterior do mesmo PR. No push em
+# dev/main/beta o grupo é a própria execução, e nada se cancela.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.run_id }}
+  cancel-in-progress: true
 
 env:
   REGISTRY: ghcr.io
@@ -18,12 +37,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Dois commits: no PR, o HEAD é o merge com o dev, e HEAD^1 é o dev.
+          fetch-depth: 2
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.1
           cache: 'npm'
       - run: npm ci
+      # ESLint (com o Prettier) só nos arquivos que o PR muda, como se faz à
+      # mão antes de cada commit: a árvore inteira tem pendências antigas.
+      - name: ESLint nos arquivos do PR
+        if: github.event_name == 'pull_request'
+        run: |
+          mapfile -t ARQUIVOS < <(git diff --name-only --diff-filter=ACMR HEAD^1 HEAD -- 'src/*.ts' 'test/*.ts')
+          if [ ${#ARQUIVOS[@]} -eq 0 ]; then
+            echo "Nenhum arquivo .ts de src/ ou test/ no PR."
+            exit 0
+          fi
+          printf '%s\n' "${ARQUIVOS[@]}"
+          node node_modules/eslint/bin/eslint.js "${ARQUIVOS[@]}"
       - run: npm run build
       # Os tipos do projeto inteiro, specs incluídos (o build não checa os
       # specs). Pede 1,8 GB de heap (01/12/2026), e o padrão do runner é 2 GB.
@@ -43,14 +78,14 @@ jobs:
   # descartável, o SQL que falta para as migrations chegarem ao schema.prisma
   # e o compara com a linha de base versionada (prisma/migrate-diff-baseline.sql:
   # os desvios antigos e conhecidos). Linha a mais é migration faltando.
+  # Aplicar todas as migrations no banco descartável também barra migration
+  # com SQL quebrado.
   #
-  # AVISO: a linha de base ainda não existe. Até ela ser versionada (a partir do
-  # diff completo que este job imprime), o job só avisa; e o continue-on-error
-  # mantém qualquer falha dele sem barrar o pipeline. Com a linha de base no
-  # repositório, tire o continue-on-error para o job barrar o build da imagem.
+  # A linha de base saiu do diff do dev 932a97a5 (28/12/2026), com 4 desvios
+  # antigos. Desde então o job barra: no PR (checagem obrigatória) e no push
+  # (a imagem do homolog depende dele).
   migrate-diff:
     runs-on: ubuntu-latest
-    continue-on-error: true
     services:
       postgres:
         image: postgres:15-alpine
@@ -71,6 +106,8 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shadow
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -97,8 +134,8 @@ jobs:
         run: |
           BASELINE=prisma/migrate-diff-baseline.sql
           if [ ! -f "$BASELINE" ]; then
-            echo "::warning title=migrate diff sem linha de base::$BASELINE ainda não existe: este job só avisa. Gere a linha de base com o diff completo impresso no passo anterior (só os desvios antigos e conhecidos), versione o arquivo e tire o continue-on-error do job migrate-diff."
-            exit 0
+            echo "::error title=migrate diff sem linha de base::$BASELINE não existe. Ela guarda os desvios antigos e conhecidos entre as migrations e o schema.prisma; sem ela o job não sabe o que é migration faltando."
+            exit 1
           fi
           # Compara sem CR, espaço no fim de linha nem linhas vazias.
           normalize() { sed -e 's/\r$//' -e 's/[[:space:]]*$//' "$1" | grep -v '^$' || true; }
@@ -485,11 +522,12 @@ jobs:
 
   # A regra da seção 2.4: as migrações que o main não tem precisam continuar
   # legíveis e graváveis pelo main (scripts/check-beta-compat.mjs). Na branch
-  # beta, barra o build da imagem. No dev, só avisa: é o alerta de que a
-  # próxima atualização do beta pede uma ponte antes.
+  # beta, barra o build da imagem. No PR para o dev também barra (28/12/2026):
+  # migração que o main não lê precisa de uma ponte no main antes, e isso é
+  # decisão do dono da conta. No push em dev, só avisa.
   beta-compat:
-    if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/dev'
-    continue-on-error: ${{ github.ref != 'refs/heads/beta' }}
+    if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/dev' || github.event_name == 'pull_request'
+    continue-on-error: ${{ github.event_name == 'push' && github.ref != 'refs/heads/beta' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
