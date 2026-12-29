@@ -121,6 +121,15 @@ export class ComplementApprovalDto {
   approved: boolean;
 }
 
+export class OfferProcessDto {
+  @IsUUID('all', { message: 'Cadastro do processo não encontrado' })
+  @ApiProperty({
+    description:
+      'O cadastro de venda (preço e tabelas) que passa a ser deste processo',
+  })
+  productId: string;
+}
+
 export const PROCESS_STATUS = ['ativos', 'inativos'] as const;
 
 export class ProcessFilterDto {

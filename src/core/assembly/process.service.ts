@@ -611,7 +611,7 @@ export class ProcessService {
   async update(companyId: string, id: string, dto: UpdateProcessDto) {
     const row = await this.prisma.process.findFirst({
       where: { id, companyId },
-      select: { id: true, rules: true },
+      select: { id: true, rules: true, complementProductId: true },
     });
     if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
 
@@ -633,7 +633,66 @@ export class ProcessService {
     if (dto.rules) data.rules = mergeRules(rulesOf(row.rules), dto.rules);
 
     await this.prisma.process.update({ where: { id }, data });
+    // O nome é um só: o cadastro de venda do processo acompanha (29/12/2026)
+    if (typeof data.name === 'string' && row.complementProductId) {
+      await this.prisma.product.update({
+        where: { id: row.complementProductId },
+        data: { name: data.name },
+      });
+    }
     return { id, affectedProducts: await this.affectedProducts(companyId, id) };
+  }
+
+  /**
+   * Passa a oferecer no pedido um processo que já existe (Maicol,
+   * 29/12/2026): complemento e processo são a mesma coisa, então quem já
+   * montou o processo não cadastra outro com o mesmo nome. O cadastro de
+   * venda (preço e tabelas) é criado pela tela e ligado aqui. Se a leitura
+   * da lista já tinha criado um processo vazio para esse cadastro, ele sai.
+   */
+  async offerInSale(companyId: string, id: string, productId: string) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: { id: true, complementProductId: true },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (row.complementProductId) {
+      bad('Este processo já é oferecido no pedido');
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, companyId, isComplement: true },
+      select: {
+        id: true,
+        complementProcess: {
+          select: { id: true, _count: { select: { lines: true } } },
+        },
+      },
+    });
+    if (!product) bad('Cadastro de venda do processo não encontrado');
+    const other = product!.complementProcess;
+    if (other && other._count.lines > 0) {
+      bad('Este cadastro de venda já é de outro processo montado');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      if (other) {
+        await tx.process.update({
+          where: { id: other.id },
+          data: { complementProductId: null, isActive: false },
+        });
+      }
+      await tx.process.update({
+        where: { id },
+        data: { complementProductId: productId, complementApprovedAt: null },
+      });
+    });
+    if (other) {
+      // O vazio criado sozinho não serve a ninguém: apaga; se algo ainda
+      // aponta para ele, fica inativo
+      await this.prisma.process
+        .delete({ where: { id: other.id } })
+        .catch(() => undefined);
+    }
+    return { id, productId };
   }
 
   /**

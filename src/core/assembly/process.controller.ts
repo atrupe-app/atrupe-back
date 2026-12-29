@@ -39,6 +39,7 @@ import {
   ProcessSimulationDto,
   ToggleProcessStatusDto,
   ComplementApprovalDto,
+  OfferProcessDto,
   ClosedPriceDto,
   UpdateProcessDto,
   UsualNextDto,
@@ -198,6 +199,19 @@ export class ProcessController {
       id,
       dto.approved,
     );
+  }
+
+  @Patch(':id/offer')
+  @HasPermission('edit', COMPOSITION_KEY)
+  @ApiOperation({
+    summary: 'Passa a oferecer no pedido um processo que já existe',
+  })
+  offer(
+    @Req() req,
+    @Param('id', ProcessId) id: string,
+    @Body() dto: OfferProcessDto,
+  ) {
+    return this.service.offerInSale(req.user.companyId, id, dto.productId);
   }
 
   @Get(':id/usage')

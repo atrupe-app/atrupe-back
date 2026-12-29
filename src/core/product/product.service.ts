@@ -872,6 +872,15 @@ export class ProductService {
         });
       }
 
+      // O processo que a venda oferece e o cadastro dele são a mesma coisa
+      // (Maicol, 29/12/2026): o nome muda nos dois
+      if (updateProductDto.name !== undefined) {
+        await this.prisma.process.updateMany({
+          where: { complementProductId: id },
+          data: { name: updateProductDto.name },
+        });
+      }
+
       return await this.prisma.product.update({
         where: { id },
         data: {
