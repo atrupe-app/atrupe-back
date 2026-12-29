@@ -60,17 +60,20 @@ describe('AccountResetController', () => {
   it('a prévia lê as opções da query string', async () => {
     await request(app.getHttpServer())
       .get(
-        '/admin/companies/company-1/data-reset/preview?includeFiscalDocuments=true&restoreDefaults=false',
+        '/admin/companies/company-1/data-reset/preview?includeFiscalDocuments=true&restoreDefaults=false&keepClientsAndProducts=true&keepSuppliers=true&restartNumbering=true',
       )
       .expect(200);
 
     expect(service.preview).toHaveBeenCalledWith('company-1', {
       includeFiscalDocuments: true,
       restoreDefaults: false,
+      keepClientsAndProducts: true,
+      keepSuppliers: true,
+      restartNumbering: true,
     });
   });
 
-  it('sem opções, a prévia deixa notas e configurações de fora', async () => {
+  it('sem opções, a prévia deixa notas e configurações de fora e inclui os cadastros', async () => {
     await request(app.getHttpServer())
       .get('/admin/companies/company-1/data-reset/preview')
       .expect(200);
@@ -78,15 +81,21 @@ describe('AccountResetController', () => {
     expect(service.preview).toHaveBeenCalledWith('company-1', {
       includeFiscalDocuments: false,
       restoreDefaults: false,
+      keepClientsAndProducts: false,
+      keepSuppliers: false,
+      restartNumbering: false,
     });
   });
 
   it('o corpo que a tela manda passa, e o superadmin vem do token', async () => {
     const body = {
       password: 'senha',
-      confirmation: 'Bravix Comunicação Visual',
+      confirmation: 'Empresa Modelo Ltda',
       includeFiscalDocuments: false,
-      restoreDefaults: true,
+      restoreDefaults: false,
+      keepClientsAndProducts: true,
+      keepSuppliers: true,
+      restartNumbering: true,
     };
 
     await request(app.getHttpServer())
@@ -104,6 +113,18 @@ describe('AccountResetController', () => {
     [
       'opção que não é booleana',
       { password: 's', confirmation: 'X', restoreDefaults: 'sim' },
+    ],
+    [
+      'manter clientes e produtos que não é booleano',
+      { password: 's', confirmation: 'X', keepClientsAndProducts: 'sim' },
+    ],
+    [
+      'manter fornecedores que não é booleano',
+      { password: 's', confirmation: 'X', keepSuppliers: 'sim' },
+    ],
+    [
+      'recomeçar a numeração que não é booleano',
+      { password: 's', confirmation: 'X', restartNumbering: 1 },
     ],
   ])('%s não chega ao serviço', async (_case, body) => {
     await request(app.getHttpServer())

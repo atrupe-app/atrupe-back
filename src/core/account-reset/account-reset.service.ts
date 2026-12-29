@@ -48,6 +48,26 @@ export interface ResetRequest {
   confirmation: string;
   includeFiscalDocuments?: boolean;
   restoreDefaults?: boolean;
+  keepClientsAndProducts?: boolean;
+  keepSuppliers?: boolean;
+  restartNumbering?: boolean;
+}
+
+/**
+ * O padrão de conta nova apagaria as categorias e as condições de quem fica;
+ * e o fornecedor só fica com os contatos que divide com os clientes.
+ */
+function checkOptions(options: ResetOptions) {
+  if (options.keepSuppliers && !options.keepClientsAndProducts) {
+    throw new BadRequestException(
+      'Os fornecedores só ficam junto com os clientes e os produtos.',
+    );
+  }
+  if (options.keepClientsAndProducts && options.restoreDefaults) {
+    throw new BadRequestException(
+      'Para manter clientes e produtos, as configurações também ficam: eles usam as categorias e as condições de pagamento da conta. Desmarque uma das duas opções.',
+    );
+  }
 }
 
 /**
@@ -55,7 +75,9 @@ export interface ResetRequest {
  * lançamentos de uma empresa e mantém a conta — usuários e permissões,
  * assinatura e cobrança, certificado e configuração fiscal (inclusive a
  * numeração das notas, que fica no emissor). É o caminho para o cliente que
- * quer recomeçar sem perder a assinatura nem os acessos.
+ * quer recomeçar sem perder a assinatura nem os acessos. Com
+ * `keepClientsAndProducts`, o cadastro de clientes e de produtos também fica;
+ * com `keepSuppliers`, o de fornecedores.
  *
  * Tudo numa transação: a cópia do que sai, a exclusão, o registro e o
  * histórico. A cópia fica guardada por {@link BACKUP_DAYS} dias.
@@ -71,17 +93,22 @@ export class AccountResetService {
 
   /** O que sairia e o que fica, sem apagar nada. */
   async preview(companyId: string, options: ResetOptions) {
+    checkOptions(options);
     const company = await this.loadCompany(companyId);
     const counts = await this.countSteps(this.prisma, companyId, RESET_STEPS);
     const included = new Set(stepsFor(options));
 
     const groups = GROUP_ORDER.map((group) => {
-      const steps = RESET_STEPS.filter((s) => s.group === group);
+      const all = RESET_STEPS.filter((s) => s.group === group);
+      const leaving = all.filter((s) => included.has(s));
+      // O grupo que não sai mostra quanto tem, para quem for escolher; o que
+      // sai em parte (os cadastros) mostra só o que sai.
+      const steps = leaving.length > 0 ? leaving : all;
       return {
         group,
         label: GROUP_LABELS[group],
         optional: OPTIONAL_GROUPS.includes(group),
-        included: steps.some((s) => included.has(s)),
+        included: leaving.length > 0,
         items: steps
           .filter((s) => s.label)
           .map((s) => ({ label: s.label!, count: counts.get(s) ?? 0 })),
@@ -115,6 +142,9 @@ export class AccountResetService {
         .filter((g) => g.included)
         .reduce((sum, g) => sum + g.total, 0),
       kept: {
+        registries: RESET_STEPS.filter(
+          (s) => s.group === 'registries' && s.label && !included.has(s),
+        ).map((s) => ({ label: s.label!, count: counts.get(s) ?? 0 })),
         users,
         employees,
         digitalCertificates: certificates,
@@ -152,7 +182,11 @@ export class AccountResetService {
     const options: ResetOptions = {
       includeFiscalDocuments: !!request.includeFiscalDocuments,
       restoreDefaults: !!request.restoreDefaults,
+      keepClientsAndProducts: !!request.keepClientsAndProducts,
+      keepSuppliers: !!request.keepSuppliers,
+      restartNumbering: !!request.restartNumbering,
     };
+    checkOptions(options);
     const steps = stepsFor(options);
     const backupExpiresAt = new Date(Date.now() + BACKUP_DAYS * 86_400_000);
 
@@ -173,11 +207,31 @@ export class AccountResetService {
           const { count } = await delegate.deleteMany({ where });
           summary[step.model] = (summary[step.model] ?? 0) + count;
         }
+        // Com os orçamentos fora, nenhum número se repete. A cópia guarda onde
+        // cada série estava; no padrão de conta nova elas nascem do zero.
+        const numbering = options.restartNumbering
+          ? await tx.saleSeries.findMany({
+              where: { companyId },
+              select: { id: true, code: true, currentBudgetNumber: true },
+            })
+          : [];
+        if (numbering.length > 0) {
+          await tx.saleSeries.updateMany({
+            where: { companyId },
+            data: { currentBudgetNumber: 0 },
+          });
+        }
 
         const backup = gzipSync(
           Buffer.from(
             JSON.stringify(
-              { companyId, companyName: company.name, options, rows },
+              {
+                companyId,
+                companyName: company.name,
+                options,
+                rows,
+                numbering,
+              },
               jsonReplacer,
             ),
           ),
@@ -195,11 +249,20 @@ export class AccountResetService {
         });
 
         const total = Object.values(summary).reduce((a, b) => a + b, 0);
+        const details = [
+          options.restoreDefaults && 'configurações de conta nova restauradas',
+          options.keepClientsAndProducts &&
+            (options.keepSuppliers
+              ? 'clientes, produtos e fornecedores mantidos'
+              : 'clientes e produtos mantidos'),
+          options.restartNumbering &&
+            'orçamentos numerados de novo a partir do 1',
+        ].filter(Boolean);
         await tx.companyHistory.create({
           data: {
             companyId,
             action: 'DATA_RESET',
-            description: `Dados da conta zerados pelo superadmin ${admin.name}: ${total} registros apagados${options.restoreDefaults ? ', configurações de conta nova restauradas' : ''}.`,
+            description: `Dados da conta zerados pelo superadmin ${admin.name}: ${[`${total} registros apagados`, ...details].join(', ')}.`,
             metadata: { resetId: record.id, summary, options: { ...options } },
             createdBy: admin.id,
             createdByName: admin.name,
