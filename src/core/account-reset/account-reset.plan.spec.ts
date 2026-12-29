@@ -18,11 +18,30 @@ const modelOf = (name: string) => {
   return model;
 };
 
+const options = (chosen: Partial<ResetOptions> = {}): ResetOptions => ({
+  includeFiscalDocuments: false,
+  restoreDefaults: false,
+  keepClientsAndProducts: false,
+  keepSuppliers: false,
+  restartNumbering: false,
+  ...chosen,
+});
+
+// Manter os cadastros e voltar ao padrão não combinam, e os fornecedores só
+// ficam com os clientes e produtos: o serviço recusa o resto.
 const ALL_OPTIONS: ResetOptions[] = [
-  { includeFiscalDocuments: false, restoreDefaults: false },
-  { includeFiscalDocuments: true, restoreDefaults: false },
-  { includeFiscalDocuments: false, restoreDefaults: true },
-  { includeFiscalDocuments: true, restoreDefaults: true },
+  options(),
+  options({ includeFiscalDocuments: true }),
+  options({ restoreDefaults: true }),
+  options({ includeFiscalDocuments: true, restoreDefaults: true }),
+  options({ keepClientsAndProducts: true }),
+  options({ includeFiscalDocuments: true, keepClientsAndProducts: true }),
+  options({ keepClientsAndProducts: true, keepSuppliers: true }),
+  options({
+    includeFiscalDocuments: true,
+    keepClientsAndProducts: true,
+    keepSuppliers: true,
+  }),
 ];
 
 /** Os campos do filtro existem no modelo — e, nas relações, no modelo de lá. */
@@ -62,6 +81,42 @@ describe('plano do "zerar dados da conta"', () => {
   it('nada fica e nada se apaga ao mesmo tempo', () => {
     const planned = new Set(RESET_STEPS.map((s) => s.model));
     expect(KEPT_MODELS.filter((name) => planned.has(name))).toEqual([]);
+  });
+
+  /**
+   * Um passo novo nos cadastros precisa de uma decisão: ou fica junto dos
+   * clientes e produtos (`keptWithRegistries`), ou entra nesta lista, e aí
+   * fica com os fornecedores (`keptWithSuppliers`).
+   */
+  it('mantendo clientes e produtos, dos cadastros só saem os fornecedores', () => {
+    const steps = stepsFor(options({ keepClientsAndProducts: true }));
+    const registries = steps.filter((s) => s.group === 'registries');
+    expect(registries.map((s) => [s.model, s.where('c1')])).toEqual([
+      ['SupplierPaymentCondition', { supplier: { companyId: 'c1' } }],
+      ['Contact', { supplier: { companyId: 'c1' }, clientId: null }],
+      ['Address', { supplier: { companyId: 'c1' }, ownerId: null }],
+      ['SupplierItemLink', { companyId: 'c1' }],
+      ['Supplier', { companyId: 'c1' }],
+    ]);
+    // O resto sai como sempre: a opção só muda os cadastros.
+    expect(steps.filter((s) => s.group !== 'registries')).toEqual(
+      stepsFor(options()).filter((s) => s.group !== 'registries'),
+    );
+  });
+
+  it('mantendo também os fornecedores, nenhum cadastro sai', () => {
+    const steps = stepsFor(
+      options({ keepClientsAndProducts: true, keepSuppliers: true }),
+    );
+    expect(steps).toEqual(
+      stepsFor(options()).filter((s) => s.group !== 'registries'),
+    );
+  });
+
+  it('recomeçar a numeração não muda o que sai', () => {
+    expect(stepsFor(options({ restartNumbering: true }))).toEqual(
+      stepsFor(options()),
+    );
   });
 
   it.each(ALL_OPTIONS)(
