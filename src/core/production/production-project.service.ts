@@ -950,6 +950,11 @@ export class ProductionProjectService {
             lines: resources.every((row) => !!row?.lineId)
               ? (resources as unknown as PlanStage['lines'])
               : [],
+            // O processo escolhido no pedido é trabalho do setor dele mesmo
+            // sem recursos (vende pelo preço de venda, a composição ainda
+            // não foi aprovada): a etapa sem linhas não pode sumir
+            // (29/12/2026)
+            emptyBlock: true,
           });
           continue;
         }
