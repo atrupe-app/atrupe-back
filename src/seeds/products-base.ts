@@ -1,8 +1,10 @@
-// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 176
+// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 175
 // produtos, do jeito que o cliente vende. Na Gráfica Rápida o nome não leva
 // cento nem milheiro (12/12/2026): a quantidade vai nos valores por quantidade
 // do produto. O grupo é o tipo de trabalho onde o setor junta vários (em
 // Impressão: Solvente, UV, Sublimação, DTF, Recorte, Flexografia).
+// A Testeira de tecido (IMP021) saiu em 29/12/2026: não é um produto que se
+// venda. O código não é reaproveitado.
 // Vale só para contas novas; as que já existem não são alteradas.
 // A lista vem das regras (base-inicial-start-nos-setores-de-hoje.md).
 
@@ -134,7 +136,6 @@ const ROWS: Row[] = [
   ['IMP018', 'Impressão', 'UV', 'Impressão UV em brinde', 'un', ['Impressão']],
   ['IMP019', 'Impressão', 'UV', 'Adesivo UV DTF', 'm', ['Impressão']],
   ['IMP020', 'Impressão', 'Sublimação', 'Tecido sublimado', 'm2', ['Impressão']],
-  ['IMP021', 'Impressão', 'Sublimação', 'Testeira de tecido', 'm2', ['Impressão', 'Confecção']],
   ['IMP022', 'Impressão', 'Sublimação', 'Backdrop de tecido com estrutura', 'm2', ['Impressão', 'Confecção']],
   ['IMP023', 'Impressão', 'Sublimação', 'Wind banner com base', 'un', ['Impressão']],
   ['IMP024', 'Impressão', 'Sublimação', 'Refil de wind banner (só o tecido)', 'un', ['Impressão', 'Confecção']],
