@@ -8,7 +8,7 @@ import { RAW_UNITS, Row, rawMeasure } from './item-base-price';
  * - item simples (produto de uma linha): o preço do cadastro por unidade
  *   bruta; com variação escolhida, o preço dela; sem variação, a faixa de
  *   quantidade (FQ-1), com o recurso do plano. Abaixo da quantidade mínima do
- *   produto, cobra o mínimo; abaixo da venda mínima por item da empresa
+ *   produto, cobra o mínimo, pelo preço da faixa do mínimo; abaixo da venda mínima por item da empresa
  *   (GR-4, com o recurso do plano), cobra a venda mínima — vale o maior;
  * - produto de várias linhas: cada linha na medida do cadastro × a
  *   quantidade do item, sem variação, faixa nem mínimos (como na tela).
@@ -89,9 +89,19 @@ export function priceSimpleItem(input: SimpleItemPriceInput): ItemPrice | null {
     }
     rules.push(`variação ${input.variation.name}`);
   } else if (input.tiers?.length) {
+    // Abaixo da tiragem mínima vale o preço da faixa do mínimo (Maicol,
+    // 15/12/2026). Só no vendido por unidade ou por folha: por m², o mínimo
+    // é área e a faixa é quantidade
+    const minUnits =
+      (unitKind === 'UNITY' || unitKind === 'SHEET') &&
+      input.minQuantity &&
+      input.minQuantity > 0
+        ? input.minQuantity
+        : 0;
+    const tierQuantity = Math.max(input.quantity, minUnits);
     const tier = [...input.tiers]
       .sort((a, b) => b.from - a.from)
-      .find((candidate) => input.quantity >= candidate.from);
+      .find((candidate) => tierQuantity >= candidate.from);
     if (tier) {
       rawUnitCost = tier.unitPrice / perUnit;
       rules.push(`faixa ${tier.from}+`);

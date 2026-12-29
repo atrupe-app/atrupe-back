@@ -19,6 +19,8 @@ import { SessionAccessService } from './session-access.service';
 import { BetaChannelService } from './beta-channel.service';
 import { BetaHandoffService } from './beta-handoff.service';
 import { BetaChannelController } from './beta-channel.controller';
+import { ProviderAuthService } from './provider/provider-auth.service';
+import { ProviderTokenService } from './provider/provider-token.service';
 
 @Module({
   imports: [
@@ -46,6 +48,8 @@ import { BetaChannelController } from './beta-channel.controller';
     SessionAccessService,
     BetaChannelService,
     BetaHandoffService,
+    ProviderTokenService,
+    ProviderAuthService,
   ],
   exports: [
     AuthService,

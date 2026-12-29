@@ -140,4 +140,13 @@ export class CreateConditionDto {
     required: false,
   })
   invoiceType?: InvoiceType;
+
+  // A operadora de cartão: o fornecedor que fica com a taxa desta forma
+  @IsOptional()
+  @IsUUID()
+  @ApiProperty({
+    description: 'Fornecedor que fica com a taxa desta forma (a operadora)',
+    required: false,
+  })
+  feeSupplierId?: string | null;
 }

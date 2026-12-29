@@ -25,6 +25,50 @@ describe('ActivityMonitorService', () => {
     service = new ActivityMonitorService(prisma);
   });
 
+  describe('último acesso da empresa', () => {
+    beforeEach(() => {
+      prisma.$executeRaw = jest.fn().mockResolvedValue(1);
+    });
+
+    it('grava o acesso do usuário da empresa', async () => {
+      await service.touchCompanyAccess('company-1');
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('não regrava a mesma empresa dentro do intervalo', async () => {
+      const start = new Date('2026-12-17T10:00:00Z');
+      await service.touchCompanyAccess('company-1', false, start);
+      await service.touchCompanyAccess(
+        'company-1',
+        false,
+        new Date(start.getTime() + 60_000),
+      );
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      await service.touchCompanyAccess(
+        'company-1',
+        false,
+        new Date(start.getTime() + 6 * 60_000),
+      );
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    });
+
+    it('o Super Admin e a sessão sem empresa não contam', async () => {
+      await service.touchCompanyAccess('company-1', true);
+      await service.touchCompanyAccess(undefined);
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('falhar ao gravar o acesso não impede o registro de atividade', async () => {
+      prisma.$executeRaw.mockRejectedValue(new Error('sem coluna'));
+      prisma.userActivity.findFirst.mockResolvedValue(null);
+      prisma.userActivity.create.mockResolvedValue({ id: 'activity-1' });
+      await expect(
+        service.trackActivity({ userId: 'user-1', companyId: 'company-1' }),
+      ).resolves.toBeUndefined();
+      expect(prisma.userActivity.create).toHaveBeenCalled();
+    });
+  });
+
   it('updates the session summary and creates a detailed event', async () => {
     prisma.userActivity.findFirst.mockResolvedValue({ id: 'activity-1' });
     prisma.userActivity.update.mockResolvedValue({ id: 'activity-1' });

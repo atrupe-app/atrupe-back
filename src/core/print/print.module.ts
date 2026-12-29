@@ -8,6 +8,8 @@ import { PrintController } from './print.controller';
 import { PrintService } from './print.service';
 import { OffsetController } from './offset.controller';
 import { OffsetService } from './offset.service';
+import { DigitalPrintController } from './digital.controller';
+import { DigitalPrintService } from './digital.service';
 
 /** A impressão da gráfica rápida no LITE (12/11/2026). */
 @Module({
@@ -18,8 +20,9 @@ import { OffsetService } from './offset.service';
     CostBaseModule,
     PricingModule,
   ],
-  controllers: [PrintController, OffsetController],
-  providers: [PrintService, OffsetService],
-  exports: [PrintService],
+  controllers: [PrintController, OffsetController, DigitalPrintController],
+  providers: [PrintService, OffsetService, DigitalPrintService],
+  // A composição monta a tabela de papel e cores do produto (20/12/2026)
+  exports: [PrintService, DigitalPrintService],
 })
 export class PrintModule {}

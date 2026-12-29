@@ -110,8 +110,9 @@ migra o banco do Chatwoot, recria só o que mudou e reaplica a marca e o tema.
 ### Mudanças nossas no robô do kit
 
 O `kit.json` guarda a impressão (sha256) de cada arquivo do kit como ele veio. Os arquivos abaixo foram
-mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a versão nova (o teste
-`atendimento/testes/robo-espera.test.mjs` diz se a espera pela equipe continua valendo).
+mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a versão nova. Os testes de
+`atendimento/testes/` dizem se cada uma continua valendo: `node --test atendimento/testes/*.test.mjs`,
+da raiz do `atrupe-back`.
 
 - **03/12/2026, `bot/src/bot.mjs` e `bot/src/prompt.mjs`: o robô não fica mudo esperando a equipe.**
   - **O que mudou:**
@@ -126,6 +127,63 @@ mudados aqui de propósito; ao atualizar o kit, refaça estas mudanças sobre a 
   - **Lacunas:** a resposta que oferece a equipe por não saber também entra nas lacunas (categoria
     `nao_sei`).
   - **Para valer no ar:** mande os arquivos e rode o `implantar.sh` (seção acima). O robô é reconstruído.
+- **07/12/2026, `bot/src/bot.mjs`: o robô não falha mais quando a pessoa manda duas mensagens seguidas.**
+  - **Antes:** a mensagem que chegava enquanto o robô respondia a anterior entrava na memória antes da
+    resposta. Na leva seguinte, a conversa mandada à IA terminava na fala do robô, a IA recusava (http400)
+    e a conversa ia para a equipe com "Tive um problema para responder agora" (conversas 18 e 19).
+  - **O que mudou:** a função `endWithPerson` faz a conversa sempre terminar na fala da pessoa, com o que
+    a leva trouxe.
+  - **Teste:** `atendimento/testes/robo-fim-na-pessoa.test.mjs`.
+  - **O kit ainda tem o defeito** (versão instalada em 08/12/2026): levar a correção ao kit.
+- **14/12/2026, `bot/src/bot.mjs`, `bot/src/prompt.mjs`, `bot/src/server.mjs` e `server/provision.mjs`: o robô não
+  sai da conversa.** Decisão do Maicol: a passagem para a equipe não estava clara para quem atende, e a pessoa
+  ficava sem resposta depois que alguém da equipe respondia uma vez e saía.
+  - **A fila da equipe:** a etiqueta nova `aguardando-equipe` (vermelha, no menu do painel) marca a conversa em
+    que a pessoa espera alguém da equipe. O robô a põe quando chama a equipe ou quando volta a responder, e a
+    tira na primeira resposta de uma pessoa. Clicar nela no menu mostra só quem precisa de uma pessoa agora. A
+    `robo-passou` continua, como histórico de que o robô chamou a equipe.
+  - **A volta do robô:** a conversa está com a equipe, a pessoa escreve e ninguém da equipe responde em 10
+    minutos: o robô volta a responder, diz que a equipe ainda não conseguiu responder, deixa uma nota interna
+    ("O robô voltou a responder nesta conversa...") e põe a conversa na fila. Fora do horário de atendimento,
+    volta na hora, a não ser que alguém da equipe tenha escrito nos últimos 10 minutos. Vale também para a
+    conversa que a equipe abriu sem o robô. A resposta de uma pessoa da equipe faz o robô parar de novo.
+  - **O prazo:** `RESUME_AFTER_MINUTES` no `robo.env` (padrão 10; 0 desliga a volta). O relógio fica na memória
+    do robô: se o robô reiniciar, a contagem recomeça na mensagem seguinte da pessoa.
+  - **Sem teto na espera:** saiu o limite do dobro das respostas enquanto a equipe não responde. O robô segue
+    até uma pessoa responder.
+  - **O aviso à pessoa na passagem:** o robô diz que avisou a equipe e que segue na conversa, em vez de dizer
+    que transferiu. Se as mensagens fixas de passagem do Super Admin › Atendimento disserem "vou transferir",
+    troque por algo como "Avisei a equipe, que responde por aqui. Enquanto isso, sigo com você."
+  - **Para valer no ar:** mande os arquivos e rode o `implantar.sh`. A etiqueta nova é criada na conta na
+    próxima vez que a conta for conferida (o provisionamento cria as que faltam); enquanto ela não existir na
+    conta, o painel não a mostra.
+  - **Testes:** `atendimento/testes/robo-volta.test.mjs` e o `robo-espera.test.mjs`.
+- **15/12/2026, `bot/src/bot.mjs` e `shared/report.mjs`: a volta do robô avisa a equipe no WhatsApp.**
+  - **O que mudou:** quando o robô volta à conversa, ele manda à rota `events` uma passagem da categoria nova
+    `volta` ("a equipe não respondeu e o robô voltou", em `GAP_CATEGORIES`), com o motivo e o que a pessoa
+    escreveu. A API manda o aviso aos números de Super Admin › Atendimento › WhatsApp, como numa passagem, e o
+    lembrete de 30 minutos vale a partir dela. O aviso da volta sai mesmo que a conversa tenha sido avisada há
+    menos de 30 minutos, porque o robô só volta depois de uma resposta da equipe.
+  - **Precisa** do relatório ligado na tela do robô ("Registrar o que o robô passou para a equipe"), como o
+    aviso da passagem.
+  - **Testes:** dois em `robo-volta.test.mjs`; na API, `atendimento.service.spec.ts` e
+    `atendimento-avisos.spec.ts`.
+- **15/12/2026, `bot/src/bot.mjs`: resposta automática do outro lado e conversa com outra automação.** Sem o
+  teto de respostas na espera, a mensagem de ausência do WhatsApp Business da pessoa faria o robô conversar sem
+  fim (na conversa 28, em 14/12, chegou "Agradecemos sua mensagem. Não estamos disponíveis no momento...").
+  - **Resposta automática:** a mensagem que chega até 30 segundos depois de uma fala nossa (do robô ou da
+    equipe) com frase de ausência ("mensagem automática", "não estamos disponíveis", "agradecemos sua
+    mensagem", "retornaremos em breve", "fora do horário"...) ou com o mesmo texto que a pessoa já mandou não
+    recebe resposta, não conta o prazo da volta e não entra na memória do robô. No registro do robô:
+    `skipped` com `auto_reply`.
+  - **Freio:** 6 respostas seguidas da pessoa, cada uma até 8 segundos depois da nossa fala, param o robô
+    naquela conversa. Nada vai à pessoa; a equipe recebe a nota "O robô parou de responder nesta conversa...",
+    a conversa entra na fila `aguardando-equipe` e vai à rota `events` como `limite` (aviso no WhatsApp). A
+    resposta de alguém da equipe solta o robô. Não é teto de respostas: quem escreve no ritmo de uma pessoa
+    não chega lá.
+  - **Os números** ficam em `AUTO_REPLY_WINDOW_MS`, `FAST_REPLY_MS` e `FAST_RUN_LIMIT`, no começo do `bot.mjs`.
+  - **Testes:** `atendimento/testes/robo-automatica.test.mjs`. O `robo-volta.test.mjs` desliga o freio, porque
+    ali as mensagens chegam na velocidade de uma máquina.
 
 ## Backup
 

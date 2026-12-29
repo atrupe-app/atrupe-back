@@ -185,6 +185,67 @@ describe('motor da composição: peças', () => {
     });
   });
 
+  describe('impresso: o padrão da gráfica na contagem de folhas (19/12/2026)', () => {
+    const sra3 = {
+      id: 'sra3',
+      name: 'Couché Super A3',
+      unit: 'un',
+      unitCost: 50,
+      sheet: { width: 0.32, height: 0.45 },
+    };
+    const a4 = {
+      id: 'a4',
+      name: 'Sulfite A4',
+      unit: 'un',
+      unitCost: 5,
+      sheet: { width: 0.21, height: 0.297 },
+    };
+
+    it('a peça entra com a sangria de cada lado e o trabalho leva as folhas de acerto', () => {
+      // Cartão 90 × 50 na Super A3: 30 por folha sem sangria; com 2 mm por
+      // lado (94 × 54), 24
+      expect(sheetYieldOf(sra3, 0.09, 0.05, 1000)).toMatchObject({
+        perSheet: 30,
+        sheets: 34,
+      });
+      expect(
+        sheetYieldOf(sra3, 0.09, 0.05, 1000, {
+          print: { bleedMm: 2, setupSheets: 3, pieceIsSheet: false },
+        }),
+      ).toMatchObject({
+        perSheet: 24,
+        sheets: 42 + 3,
+        charged: 45,
+        leftover: 42 * 24 - 1000,
+        bleedMm: 2,
+        setupSheets: 3,
+      });
+    });
+
+    it('a peça do tamanho da folha vale uma por folha, sem sangria', () => {
+      const print = { bleedMm: 2, setupSheets: 0, pieceIsSheet: false };
+      expect(sheetYieldOf(a4, 0.21, 0.297, 30, { print })).toMatchObject({
+        perSheet: 1,
+        sheets: 30,
+        bleedMm: 0,
+      });
+      // Sem tamanho no cadastro, a peça é a folha inteira
+      expect(
+        sheetYieldOf(sra3, 1, 1, 30, {
+          print: { ...print, pieceIsSheet: true },
+        }),
+      ).toMatchObject({ perSheet: 1, sheets: 30 });
+    });
+
+    it('sem folha rodada, não há folha de acerto', () => {
+      expect(
+        sheetYieldOf(a4, 0.21, 0.297, 0, {
+          print: { bleedMm: 2, setupSheets: 5, pieceIsSheet: false },
+        }),
+      ).toMatchObject({ sheets: 0, setupSheets: 0 });
+    });
+  });
+
   it('só a fração aproveitada, quando a linha não cobra a folha inteira (AP-4)', () => {
     const yieldOf = sheetYieldOf(
       {

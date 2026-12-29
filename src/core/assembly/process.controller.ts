@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   NotFoundException,
@@ -37,6 +38,8 @@ import {
   ProcessFilterDto,
   ProcessSimulationDto,
   ToggleProcessStatusDto,
+  ComplementApprovalDto,
+  ClosedPriceDto,
   UpdateProcessDto,
   UsualNextDto,
 } from './dto/process.dto';
@@ -162,6 +165,39 @@ export class ProcessController {
     @Body() dto: ToggleProcessStatusDto,
   ) {
     return this.service.toggleStatus(req.user.companyId, id, dto.isActive);
+  }
+
+  @Put(':id/closed-price')
+  @HasPermission('edit', COMPOSITION_KEY)
+  @ApiOperation({
+    summary: 'Grava o valor fechado por faixa do processo de um complemento',
+  })
+  async closedPrice(
+    @Req() req,
+    @Param('id', ProcessId) id: string,
+    @Body() dto: ClosedPriceDto,
+  ) {
+    if (!(await canViewValues(req, this.abacService))) {
+      throw new ForbiddenException('Sem permissão para ver e alterar valores');
+    }
+    return this.service.setClosedPrice(req.user.companyId, id, dto);
+  }
+
+  @Patch(':id/complement-approval')
+  @HasPermission('edit', COMPOSITION_KEY)
+  @ApiOperation({
+    summary: 'Aprova o processo do complemento para a venda, ou volta atrás',
+  })
+  complementApproval(
+    @Req() req,
+    @Param('id', ProcessId) id: string,
+    @Body() dto: ComplementApprovalDto,
+  ) {
+    return this.service.setComplementApproval(
+      req.user.companyId,
+      id,
+      dto.approved,
+    );
   }
 
   @Get(':id/usage')

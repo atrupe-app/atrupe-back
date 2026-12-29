@@ -751,12 +751,14 @@ export class FiscalOnboardingService {
     });
 
     if (!request) {
-      throw new NotFoundException('Onboarding request not found');
+      throw new NotFoundException(
+        'Solicitação de ativação fiscal não encontrada.',
+      );
     }
 
     if (request.status !== 'PENDING_REVIEW') {
       throw new BadRequestException(
-        `Cannot approve request with status: ${request.status}`,
+        `Esta solicitação não pode ser aprovada na situação atual (${request.status}).`,
       );
     }
 
@@ -782,7 +784,9 @@ export class FiscalOnboardingService {
     });
 
     if (!request) {
-      throw new NotFoundException('Onboarding request not found');
+      throw new NotFoundException(
+        'Solicitação de ativação fiscal não encontrada.',
+      );
     }
 
     await this.prisma.fiscalOnboardingRequest.update({

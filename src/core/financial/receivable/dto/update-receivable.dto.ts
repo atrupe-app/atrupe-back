@@ -93,6 +93,23 @@ export class PayInstallmentDto {
   @IsNumber()
   amount: number;
 
+  // A taxa da operadora na baixa (15/12/2026): o valor que caiu na conta,
+  // em centavos, menor que o recebido. A diferença vira despesa do
+  // fornecedor que fica com ela. Só vale quando a conta compensa na baixa.
+  @ApiProperty({
+    description:
+      'Valor que caiu na conta (centavos), já sem a taxa da operadora',
+    required: false,
+  })
+  @IsOptional()
+  @IsNumber()
+  deposited?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsUUID()
+  feeSupplierId?: string;
+
   @ApiProperty({
     description: 'Data do pagamento',
     example: '2024-12-25',

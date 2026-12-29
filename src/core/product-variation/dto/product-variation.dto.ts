@@ -3,6 +3,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
@@ -21,7 +22,8 @@ import { ApiProperty } from '@nestjs/swagger';
 /** Variações por produto, no máximo. */
 export const MAX_VARIATIONS = 100;
 
-const CENTS = 'O preço vai em centavos, sem casas decimais.';
+const CENTS =
+  'O preço vai em centavos, com até duas casas de fração de centavo.';
 /** O papel da variação (Papéis no LITE, 13/10/2026). */
 export const PAPER_OF_COMPANY = 'Escolha um papel da empresa';
 /** Os dias do período da locação (área 14). */
@@ -42,7 +44,7 @@ export class ProductVariationRowDto {
   name: string;
 
   @IsOptional()
-  @IsInt({ message: CENTS })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: CENTS })
   @Min(0)
   @ApiProperty({
     required: false,
@@ -106,7 +108,7 @@ export class UpdateProductVariationDto {
   name?: string;
 
   @IsOptional()
-  @IsInt({ message: CENTS })
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: CENTS })
   @Min(0)
   @ApiProperty({
     required: false,

@@ -198,6 +198,27 @@ describe('ConciliationService: cartão de crédito da empresa (CX-7)', () => {
     expect(prisma.bankStatementLine.createMany).not.toHaveBeenCalled();
     expect(result).toMatchObject({ imported: 0, duplicates: 2 });
   });
+
+  it('a linha nova da fatura importada de novo entra na importação da própria fatura', async () => {
+    const { service, prisma } = build('CREDIT', { lines: 1 });
+    prisma.creditCardInvoice.findFirst.mockResolvedValue({
+      importId: 'import-da-fatura',
+    });
+    prisma.bankStatementLine.findMany
+      .mockResolvedValueOnce([{ fitId: 'f1' }])
+      .mockResolvedValue([]);
+    await service.importCardInvoice(
+      'c1',
+      'card',
+      Buffer.from(''),
+      null,
+      null,
+      actor,
+    );
+    expect(prisma.bankStatementLine.createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({ fitId: 'f2', importId: 'import-da-fatura' }),
+    ]);
+  });
 });
 
 describe('ConciliationService.createSuggested (CX-7)', () => {

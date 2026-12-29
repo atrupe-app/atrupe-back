@@ -389,6 +389,11 @@ describe('SectorService: ativar e inativar o setor (27/11/2026)', () => {
     prisma.product.findMany.mockResolvedValue([]);
   });
 
+  const baseOf = async (row: typeof pending | Record<string, unknown>) => {
+    prisma.companySector.findUnique.mockResolvedValue(row);
+    return service.baseProducts('imp');
+  };
+
   it('a lista de fábrica aparece só no setor que ainda não a recebeu', async () => {
     prisma.companySector.findUnique.mockResolvedValue(pending);
     const first = await service.baseProducts('imp');
@@ -409,8 +414,18 @@ describe('SectorService: ativar e inativar o setor (27/11/2026)', () => {
       expect(await service.baseProducts('imp')).toEqual({
         pending: false,
         products: [],
+        papers: false,
       });
     }
+  });
+
+  it('avisa que há papéis na biblioteca só na primeira ativação da Gráfica Rápida', async () => {
+    expect((await baseOf(pending)).papers).toBe(false);
+    const grafica = { ...pending, name: 'Digital', baseName: 'Gráfica Rápida' };
+    expect((await baseOf(grafica)).papers).toBe(true);
+    expect(
+      (await baseOf({ ...grafica, baseProductsOfferedAt: new Date() })).papers,
+    ).toBe(false);
   });
 
   it('a primeira ativação cria só os escolhidos, os grupos deles e o Produto base', async () => {

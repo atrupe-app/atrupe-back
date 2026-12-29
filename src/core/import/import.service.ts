@@ -257,7 +257,7 @@ export class ImportService {
       'paymentCondition',
     ];
     if (!allowedEntities.includes(entity)) {
-      throw new BadRequestException('Invalid entity type');
+      throw new BadRequestException('Tipo de importação inválido.');
     }
 
     // Validar formato do arquivo
@@ -291,7 +291,7 @@ export class ImportService {
     } catch (error) {
       console.error('Error creating import:', error);
       throw new BadRequestException(
-        `Failed to upload file: ${error.message || 'Unknown error'}`,
+        `Não foi possível enviar o arquivo: ${error.message || 'erro desconhecido'}`,
       );
     }
   }
@@ -308,7 +308,7 @@ export class ImportService {
     });
 
     if (!importLog) {
-      throw new BadRequestException('Import not found');
+      throw new BadRequestException('Importação não encontrada.');
     }
 
     // Atualizar status
@@ -323,7 +323,7 @@ export class ImportService {
 
       if (!fileBuffer) {
         throw new BadRequestException(
-          'File not found. Please upload the file again.',
+          'Arquivo não encontrado. Envie o arquivo de novo.',
         );
       }
 
@@ -466,7 +466,7 @@ export class ImportService {
     });
 
     if (!importLog) {
-      throw new BadRequestException('Import not found');
+      throw new BadRequestException('Importação não encontrada.');
     }
 
     if (importLog.entity !== 'financial') {
@@ -479,7 +479,7 @@ export class ImportService {
 
     if (!fileBuffer) {
       throw new BadRequestException(
-        'File not found. Please upload the file again.',
+        'Arquivo não encontrado. Envie o arquivo de novo.',
       );
     }
 
@@ -1427,7 +1427,7 @@ export class ImportService {
     });
 
     if (!importLog) {
-      throw new BadRequestException('Import not found');
+      throw new BadRequestException('Importação não encontrada.');
     }
 
     const progress =
@@ -1459,12 +1459,12 @@ export class ImportService {
     });
 
     if (!importLog) {
-      throw new BadRequestException('Import not found');
+      throw new BadRequestException('Importação não encontrada.');
     }
 
     if (importLog.status !== ImportStatus.QUEUED) {
       throw new BadRequestException(
-        'Import must be validated before processing',
+        'A importação precisa ser validada antes de processar.',
       );
     }
 
@@ -1483,7 +1483,7 @@ export class ImportService {
 
       if (!fileBuffer) {
         throw new BadRequestException(
-          'File not found. Please upload the file again.',
+          'Arquivo não encontrado. Envie o arquivo de novo.',
         );
       }
 

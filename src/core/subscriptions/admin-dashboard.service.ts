@@ -13,6 +13,46 @@ import {
   currentAccountSubscription,
 } from './account-subscription';
 import { BillingMode, billingModeOf, billingModeWhere } from './billing-mode';
+import {
+  NO_ORIGIN_FILTER,
+  originFilter,
+  originForAdmin,
+} from '../user/signup-origin';
+import { AccountSort } from './account-sort';
+
+/** A migração que criou o último acesso da empresa. */
+const LAST_ACCESS_MIGRATION = '20261217110000_ultimo_acesso_da_empresa';
+/** O registro de atividade, de onde a migração leu, guarda 7 dias. */
+const ACTIVITY_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * A ordem pelo último acesso da empresa. Quem nunca acessou fica no fim da
+ * ordem "mais recente primeiro" e no começo da "mais antigo primeiro".
+ */
+function lastAccessOrder(sort: AccountSort | undefined) {
+  if (sort === 'last_access_desc') {
+    return { sort: 'desc', nulls: 'last' } as const;
+  }
+  if (sort === 'last_access_asc') {
+    return { sort: 'asc', nulls: 'first' } as const;
+  }
+  return null;
+}
+
+/** A origem do cadastro de uma empresa, como as telas do Super Admin leem. */
+function companyOrigin(company: {
+  signupOriginSource: string | null;
+  signupOriginCampaign: string | null;
+  signupOriginFirst: unknown;
+  signupOriginLast: unknown;
+}) {
+  return originForAdmin({
+    source: company.signupOriginSource,
+    campaign: company.signupOriginCampaign,
+    first: company.signupOriginFirst,
+    last: company.signupOriginLast,
+  });
+}
 
 /**
  * Contratação à espera do pagamento (regra de 20/10): registrada, ainda
@@ -33,7 +73,7 @@ export interface AccountListQuery {
   /** A aba: ativas, bloqueadas, aguardando, inativas ou canceladas. */
   status?: string;
   search?: string;
-  sort?: 'name' | 'updated_at' | 'created_at';
+  sort?: AccountSort;
   /** Chave do módulo, `any` (algum módulo) ou `none` (nenhum). */
   module?: string;
   additionalUsers?: 'with' | 'without';
@@ -41,6 +81,8 @@ export interface AccountListQuery {
   billingMode?: BillingMode;
   /** UF do endereço principal. */
   state?: string;
+  /** A fonte da origem do cadastro, ou `sem-origem`. */
+  origin?: string;
   groupBy?: 'date' | 'none';
 }
 
@@ -132,11 +174,54 @@ function accountStatus(
 export class AdminDashboardService {
   constructor(private prisma: PrismaService) {}
 
+  private lastAccessSince: Promise<Date | null> | null = null;
+
+  /**
+   * Desde quando o último acesso das empresas é conhecido: 7 dias antes da
+   * migração, que leu o que restava no registro de atividade. Conta criada
+   * antes disso e sem data pode ter acessado; a tela mostra "sem registro",
+   * não "nunca acessou". Sem a data da migração, nada é dado como conhecido.
+   */
+  private accessKnownSince(): Promise<Date | null> {
+    this.lastAccessSince ??= this.readAccessKnownSince().catch(() => {
+      this.lastAccessSince = null;
+      return null;
+    });
+    return this.lastAccessSince;
+  }
+
+  private async readAccessKnownSince(): Promise<Date | null> {
+    const rows = await this.prisma.$queryRaw<{ finished_at: Date }[]>`
+      SELECT "finished_at" FROM "_prisma_migrations"
+      WHERE "migration_name" = ${LAST_ACCESS_MIGRATION}
+        AND "finished_at" IS NOT NULL
+      ORDER BY "finished_at" ASC LIMIT 1`;
+    const finishedAt = rows[0]?.finished_at;
+    return finishedAt
+      ? new Date(new Date(finishedAt).getTime() - ACTIVITY_KEPT_MS)
+      : null;
+  }
+
+  /** O último acesso da empresa, como as listas de contas mostram. */
+  private lastAccessOf(
+    company: { createdAt: Date; lastAccessAt: Date | null },
+    knownSince: Date | null,
+  ) {
+    return {
+      lastAccessAt: company.lastAccessAt,
+      // Com data, ou criada depois de o acesso passar a ser guardado.
+      lastAccessKnown:
+        !!company.lastAccessAt ||
+        (!!knownSince && company.createdAt >= knownSince),
+    };
+  }
+
   async listIncompleteRegistrations(
     page: number = 1,
     limit: number = 10,
     sort: 'name' | 'updated_at' | 'created_at' = 'created_at',
     search?: string,
+    origin?: string,
   ) {
     const skip = (page - 1) * limit;
 
@@ -176,6 +261,11 @@ export class AdminDashboardService {
           },
         },
       ];
+    }
+
+    const originSource = originFilter(origin);
+    if (originSource !== undefined) {
+      whereCondition.originSource = originSource;
     }
 
     // Buscar todos os registros de MailVerification
@@ -220,6 +310,12 @@ export class AdminDashboardService {
           emailVerified: verification.verified,
           token: verification.token,
           expiresAt: verification.expiresAt,
+          origin: originForAdmin({
+            source: verification.originSource,
+            campaign: verification.originCampaign,
+            first: verification.originFirst,
+            last: verification.originLast,
+          }),
         });
 
         return acc;
@@ -378,7 +474,7 @@ export class AdminDashboardService {
     });
 
     if (!company) {
-      throw new NotFoundException('Company not found');
+      throw new NotFoundException('Empresa não encontrada.');
     }
 
     // Buscar último acesso do usuário (da tabela UserActivity)
@@ -521,6 +617,34 @@ export class AdminDashboardService {
       orderBy: this.accountOrderBy(query.sort),
     });
     return { data: await this.accountRows(companies) };
+  }
+
+  /**
+   * As origens de cadastro que existem, nas contas e nos cadastros
+   * incompletos, para o filtro das três listas do Super Admin.
+   */
+  async listSignupOrigins() {
+    const [companies, verifications] = await Promise.all([
+      this.prisma.company.findMany({
+        where: { signupOriginSource: { not: null } },
+        select: { signupOriginSource: true },
+        distinct: ['signupOriginSource'],
+        take: 200,
+      }),
+      this.prisma.mailVerification.findMany({
+        where: { originSource: { not: null } },
+        select: { originSource: true },
+        distinct: ['originSource'],
+        take: 200,
+      }),
+    ]);
+    const sources = new Set<string>();
+    for (const row of companies) sources.add(row.signupOriginSource);
+    for (const row of verifications) sources.add(row.originSource);
+    return {
+      data: [...sources].filter(Boolean).sort((a, b) => a.localeCompare(b)),
+      noOrigin: NO_ORIGIN_FILTER,
+    };
   }
 
   /** As opções dos filtros de Gerenciar contas: os módulos e as UFs que existem. */
@@ -792,6 +916,10 @@ export class AdminDashboardService {
         }),
       );
     }
+    const originSource = originFilter(query.origin);
+    if (originSource !== undefined) {
+      and.push({ signupOriginSource: originSource });
+    }
     if (query.plan) {
       and.push(this.onCurrentSubscription({ plan: { planType: query.plan } }));
     }
@@ -837,12 +965,15 @@ export class AdminDashboardService {
   }
 
   private accountOrderBy(
-    sort: AccountListQuery['sort'] = 'name',
+    sort: AccountListQuery['sort'] = 'created_at',
   ): Prisma.CompanyOrderByWithRelationInput[] {
     // O id desempata: sem ele, contas de mesmo nome trocam de página.
+    const lastAccess = lastAccessOrder(sort);
+    if (lastAccess) return [{ lastAccessAt: lastAccess }, { id: 'asc' }];
     if (sort === 'updated_at') return [{ updatedAt: 'desc' }, { id: 'asc' }];
-    if (sort === 'created_at') return [{ createdAt: 'desc' }, { id: 'asc' }];
-    return [{ name: 'asc' }, { id: 'asc' }];
+    if (sort === 'name') return [{ name: 'asc' }, { id: 'asc' }];
+    // Ao abrir: as contas criadas por último primeiro.
+    return [{ createdAt: 'desc' }, { id: 'asc' }];
   }
 
   /** As linhas de Gerenciar contas, com o que a cobrança precisa ver. */
@@ -858,6 +989,7 @@ export class AdminDashboardService {
       .map(({ company }) => company.ownerUserId)
       .filter((id): id is string => !!id);
 
+    const knownSince = await this.accessKnownSince();
     const [employees, usersInUse, owners, openCharges] = await Promise.all([
       // A linha segue mostrando o primeiro colaborador com acesso: é ele que
       // Editar e Redefinir senha alteram.
@@ -955,6 +1087,9 @@ export class AdminDashboardService {
           : { id: '', name: '' },
         // Titular (Usuário nº 1): quem responde pela conta perante a Atrupe.
         owner: ownersById.get(company.ownerUserId) ?? null,
+        // De qual anúncio ou canal o cadastro veio.
+        origin: companyOrigin(company),
+        ...this.lastAccessOf(company, knownSince),
         subscriptionId: subscription.id,
         cycle: subscription.cycle,
         billingMode,
@@ -999,14 +1134,21 @@ export class AdminDashboardService {
     page: number = 1,
     limit: number = 10,
     statusFilter?: string,
-    sort: 'name' | 'updated_at' | 'created_at' = 'name',
+    sort: AccountSort = 'created_at',
     search?: string,
+    origin?: string,
   ) {
     const skip = (page - 1) * limit;
 
     // Mapear o campo de ordenação para o campo do Prisma
     let orderByConfig: any;
-    if (sort === 'name') {
+    const lastAccess = lastAccessOrder(sort);
+    if (lastAccess) {
+      orderByConfig = [
+        { Company: { lastAccessAt: lastAccess } },
+        { id: 'asc' },
+      ];
+    } else if (sort === 'name') {
       orderByConfig = {
         Company: {
           name: 'asc',
@@ -1079,6 +1221,11 @@ export class AdminDashboardService {
         },
         { Company: { OR: companyByPeopleEmail(search) } },
       ];
+    }
+
+    const originSource = originFilter(origin);
+    if (originSource !== undefined) {
+      whereCondition.Company = { signupOriginSource: originSource };
     }
 
     // Buscar todas as subscriptions TRIAL
@@ -1207,14 +1354,18 @@ export class AdminDashboardService {
       }),
     );
 
+    const knownSince = await this.accessKnownSince();
+
     // Agrupar por data de criação
     const groupedByDate = companiesWithUsers
       .filter((item) => item !== null)
       .reduce(
         (acc, item) => {
-          const dateKey = new Date(item.subscription.createdAt)
-            .toISOString()
-            .split('T')[0];
+          // Pelo último acesso, a lista vem num grupo só: separar por dia
+          // de criação desfaria a ordem.
+          const dateKey = lastAccess
+            ? ''
+            : new Date(item.subscription.createdAt).toISOString().split('T')[0];
 
           if (!acc[dateKey]) {
             acc[dateKey] = [];
@@ -1241,6 +1392,8 @@ export class AdminDashboardService {
             stateId: item.address?.state || null,
             cityId: item.address?.city || null,
             createdAt: item.subscription.createdAt,
+            origin: companyOrigin(company),
+            ...this.lastAccessOf(company, knownSince),
           });
 
           return acc;

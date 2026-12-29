@@ -2,6 +2,7 @@ import { JwtService } from '@nestjs/jwt';
 import {
   DEFAULT_CONFIG,
   configOf,
+  numbersOutOfRange,
   emptyTrail,
   isBrowserDirect,
   isScreenTrap,
@@ -84,6 +85,24 @@ describe('sinais de acesso automatizado', () => {
     expect(config.modes.FAST_PAGING).toBe('block');
     expect(config.pagingCount).toBe(DEFAULT_CONFIG.pagingCount);
     expect(config.perMinute).toBe(DEFAULT_CONFIG.perMinute);
+  });
+
+  it('o número fora da faixa é apontado pelo nome, com a faixa', () => {
+    expect(
+      numbersOutOfRange({
+        ...DEFAULT_CONFIG,
+        modulesCount: 200,
+        pagingCount: 5000,
+        perMinute: 1200,
+      }),
+    ).toEqual([
+      'Páginas rápidas: quantas páginas (de 2 a 1.000)',
+      'Vários módulos: quantos módulos (de 2 a 100)',
+    ]);
+    expect(numbersOutOfRange({ ...DEFAULT_CONFIG, perMinute: 1200 })).toEqual(
+      [],
+    );
+    expect(numbersOutOfRange({ modes: {} })).toEqual([]);
   });
 
   it('10 páginas seguidas em menos de 10 segundos', () => {

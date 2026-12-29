@@ -24,6 +24,7 @@ export class ScheduledExpenseService {
       supplierId: dto.supplierId,
       natureId: dto.categoryId,
       subCategoryId: dto.subCategoryId,
+      paymentConditionId: dto.paymentConditionId,
     });
 
     try {
@@ -36,6 +37,7 @@ export class ScheduledExpenseService {
           supplierId: dto.supplierId,
           categoryId: dto.categoryId,
           subCategoryId: dto.subCategoryId,
+          paymentConditionId: dto.paymentConditionId,
           isActive: dto.isActive ?? true,
           companyId,
         },
@@ -47,7 +49,7 @@ export class ScheduledExpenseService {
       });
     } catch (error) {
       throw new BadRequestException(
-        `Error creating scheduled expense: ${error.message}`,
+        `Não foi possível criar a despesa fixa: ${error.message}`,
       );
     }
   }
@@ -164,7 +166,7 @@ export class ScheduledExpenseService {
       };
     } catch (error) {
       throw new BadRequestException(
-        `Error finding scheduled expenses: ${error.message}`,
+        `Não foi possível carregar as despesas fixas: ${error.message}`,
       );
     }
   }
@@ -184,9 +186,7 @@ export class ScheduledExpenseService {
       });
 
       if (!expense) {
-        throw new NotFoundException(
-          `Scheduled expense with ID ${id} not found`,
-        );
+        throw new NotFoundException(`Despesa fixa não encontrada.`);
       }
 
       return expense;
@@ -195,7 +195,7 @@ export class ScheduledExpenseService {
         throw error;
       }
       throw new BadRequestException(
-        `Error finding scheduled expense: ${error.message}`,
+        `Não foi possível carregar a despesa fixa: ${error.message}`,
       );
     }
   }
@@ -205,6 +205,7 @@ export class ScheduledExpenseService {
       supplierId: dto.supplierId,
       natureId: dto.categoryId,
       subCategoryId: dto.subCategoryId,
+      paymentConditionId: dto.paymentConditionId,
     });
 
     try {
@@ -222,6 +223,7 @@ export class ScheduledExpenseService {
           supplierId: dto.supplierId,
           categoryId: dto.categoryId,
           subCategoryId: dto.subCategoryId,
+          paymentConditionId: dto.paymentConditionId,
           isActive: dto.isActive,
         },
         include: {
@@ -235,7 +237,7 @@ export class ScheduledExpenseService {
         throw error;
       }
       throw new BadRequestException(
-        `Error updating scheduled expense: ${error.message}`,
+        `Não foi possível atualizar a despesa fixa: ${error.message}`,
       );
     }
   }
@@ -254,7 +256,7 @@ export class ScheduledExpenseService {
         throw error;
       }
       throw new BadRequestException(
-        `Error removing scheduled expense: ${error.message}`,
+        `Não foi possível excluir a despesa fixa: ${error.message}`,
       );
     }
   }
@@ -293,7 +295,7 @@ export class ScheduledExpenseService {
       };
     } catch (error) {
       throw new BadRequestException(
-        `Error counting scheduled expenses: ${error.message}`,
+        `Não foi possível contar as despesas fixas: ${error.message}`,
       );
     }
   }
@@ -350,7 +352,7 @@ export class ScheduledExpenseService {
       };
     } catch (error) {
       throw new BadRequestException(
-        `Error finding scheduled expenses by level1: ${error.message}`,
+        `Não foi possível carregar as despesas fixas do grupo: ${error.message}`,
       );
     }
   }
@@ -411,7 +413,7 @@ export class ScheduledExpenseService {
       };
     } catch (error) {
       throw new BadRequestException(
-        `Error finding scheduled expenses by level2: ${error.message}`,
+        `Não foi possível carregar as despesas fixas do subgrupo: ${error.message}`,
       );
     }
   }
@@ -470,7 +472,7 @@ export class ScheduledExpenseService {
       };
     } catch (error) {
       throw new BadRequestException(
-        `Error finding scheduled expenses by nature code: ${error.message}`,
+        `Não foi possível carregar as despesas fixas da natureza: ${error.message}`,
       );
     }
   }
@@ -723,7 +725,7 @@ export class ScheduledExpenseService {
       };
     } catch (error) {
       throw new BadRequestException(
-        `Error finding grouped scheduled expenses: ${error.message}`,
+        `Não foi possível carregar as despesas fixas agrupadas: ${error.message}`,
       );
     }
   }
@@ -763,6 +765,11 @@ export class ScheduledExpenseService {
       },
     });
     const defaultBankAccountId = defaultBankAccount?.id || null;
+
+    // A forma de pagamento informada no lançamento precisa ser da empresa
+    await assertFinancialRefsOfCompany(this.prisma, companyId, {
+      paymentConditionId: launchData.paymentConditionId,
+    });
 
     for (const scheduledExpenseId of launchData.scheduledExpenseIds) {
       try {
@@ -841,7 +848,12 @@ export class ScheduledExpenseService {
             dueDate: dueDate,
             amount: amount,
             additionalFee: 0,
-            paymentConditionId: null,
+            // A do lançamento, ou a do cadastro da despesa fixa: o título
+            // já nasce com forma de pagamento, que continua editável
+            paymentConditionId:
+              launchData.paymentConditionId ??
+              scheduledExpense.paymentConditionId ??
+              null,
             bankAccountId: defaultBankAccountId,
             status: isPaid ? 'PAID' : 'PENDING',
             paidDate: resolvedPaidDate,

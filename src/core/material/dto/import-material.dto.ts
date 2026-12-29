@@ -1,7 +1,7 @@
 import {
   ArrayMaxSize,
   IsArray,
-  IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
@@ -33,7 +33,13 @@ export class ImportRowDto {
   sector?: string;
 
   @IsOptional()
-  @IsInt({ message: 'O custo vai em centavos, sem casas decimais.' })
+  @IsNumber(
+    { maxDecimalPlaces: 2 },
+    {
+      message:
+        'O custo vai em centavos, com até duas casas de fração de centavo.',
+    },
+  )
   @Min(0)
   @ApiProperty({ required: false, nullable: true, example: 1900 })
   cost?: number | null;

@@ -10,7 +10,7 @@ import { chatwootClient } from "./chatwoot.mjs";
 import { silentLogger } from "./log.mjs";
 import { createMemory, createSeenSet } from "./memory.mjs";
 import { NO_PROFILE, contactProfile, conversationConfig, handoffMessage, handoffSummary, ruleHandoff } from "./conversation.mjs";
-import { callsBot, isGroupContact, normalizeConfig } from "./policy.mjs";
+import { callsBot, isGroupContact, normalizeConfig, teamAvailable } from "./policy.mjs";
 import { scrub } from "./privacy.mjs";
 import { projectClient } from "./project.mjs";
 import { buildSuggestionPrompt, buildSystemPrompt, parseSuggestions, SUGGESTION_SCHEMA, toMessages } from "./prompt.mjs";
@@ -26,6 +26,41 @@ const ROLE_LABEL = { cliente: "Cliente", robo: "Robô", equipe: "Equipe" };
 export const GROUP_LABEL = "grupo";
 /** A etiqueta da conversa que recebeu resposta pelo celular do número. */
 export const PHONE_LABEL = "celular";
+/**
+ * A etiqueta da conversa em que a pessoa espera alguém da equipe (Atrupe, 14/12/2026): o robô a põe quando
+ * chama a equipe ou quando volta a responder porque a equipe não respondeu, e a tira quando uma pessoa da
+ * equipe responde. No menu do painel, ela é a fila de quem precisa de uma pessoa agora.
+ */
+export const WAITING_LABEL = "aguardando-equipe";
+/** Quanto a equipe tem para responder a pessoa, dentro do horário, antes de o robô voltar a responder. */
+const RESUME_AFTER_MS = 600000;
+/**
+ * Resposta automática do outro lado (Atrupe, 15/12/2026): a mensagem de ausência do WhatsApp Business da pessoa
+ * responde na hora a cada mensagem nossa, e sem o teto de respostas o robô e ela conversariam sem fim. Estas
+ * frases (no texto sem acento e em minúsculas), chegando logo depois de uma fala nossa, marcam a resposta
+ * automática: o robô não responde nem conta o prazo da equipe.
+ */
+const AUTO_REPLY_PATTERNS = [
+  /\b(mensagem|resposta) automatica\b/,
+  /\bnao estamos disponiveis\b/,
+  /\bestamos (ausentes|indisponiveis)\b/,
+  /\bno momento,? nao (estamos|podemos|conseguimos)\b/,
+  /\bfora do (nosso )?(horario|expediente)\b/,
+  /\bagradece(mos)? (a |o |pela |pelo )?(sua |seu )?(mensagem|contato)\b/,
+  /\bobrigad[oa] (pela|pelo) (sua |seu )?(mensagem|contato)\b/,
+  /\b(retornaremos|responderemos)\b/,
+  /\bem breve (entraremos|retornaremos|responderemos|um de nossos|nossa equipe)\b/,
+  /\bhorario de (atendimento|funcionamento) e\b/,
+];
+/** Até quanto depois da nossa fala a frase típica ou o texto repetido contam como resposta automática. */
+const AUTO_REPLY_WINDOW_MS = 30000;
+/** Resposta rápida demais para uma pessoa: chega até 8 segundos depois da nossa fala. */
+const FAST_REPLY_MS = 8000;
+/**
+ * Tantas respostas rápidas seguidas e o robô para na conversa até alguém da equipe responder: é outra automação
+ * conversando com ele. Não é teto de respostas: quem escreve no ritmo de uma pessoa nunca chega aqui.
+ */
+const FAST_RUN_LIMIT = 6;
 /** A nota, uma vez por conversa: o celular não diz quem digitou, então alguém da equipe registra. */
 export const PHONE_NOTE = "Esta conversa recebeu resposta pelo celular do número, que não diz quem escreveu. Quem respondeu, registre aqui numa nota.";
 
@@ -63,6 +98,22 @@ function contactOf(payload) {
   };
 }
 
+/** O texto sem acento, em minúsculas e com um espaço entre as palavras, para comparar mensagens. */
+function plainText(text) {
+  return String(text ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A mensagem tem cara de resposta automática: ausência, "agradecemos sua mensagem", "retornaremos em breve". */
+export function looksAutomatic(text) {
+  const value = plainText(text);
+  return AUTO_REPLY_PATTERNS.some((pattern) => pattern.test(value));
+}
+
 const EMPTY_MEDIA = { images: [], texts: [], notes: [], skipped: [], documents: 0 };
 
 /** Depois de uma falha da rota contact, quando o robô pergunta de novo; até lá vale o perfil que se conhecia. */
@@ -73,6 +124,19 @@ const MAX_PROFILES = 2000;
  * Põe as imagens (fotos, prints e a grade do vídeo) na última mensagem da pessoa, em partes neutras
  * ({ type: "text" } e { type: "image", mime, data }) que cada adaptador de IA traduz para o seu formato.
  */
+/**
+ * A conversa mandada à IA termina sempre na fala da pessoa. A mensagem que chega enquanto o robô responde
+ * a anterior entra na memória antes dessa resposta; a leva seguinte terminava na fala do robô, e a IA
+ * recusava o pedido (http400): a pessoa mandava "?" logo depois de uma pergunta e a conversa ia para a
+ * equipe com "Tive um problema para responder agora" (Lívia, 07/12/2026). O que esta leva trouxe volta
+ * para o fim.
+ */
+export function endWithPerson(messages, heard = []) {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") messages.push({ role: "user", content: heard.join("\n") || "A pessoa mandou uma imagem." });
+  return messages;
+}
+
 export function attachImages(messages, images) {
   let index = messages.length - 1;
   while (index >= 0 && messages[index].role !== "user") index -= 1;
@@ -101,6 +165,84 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
   // O perfil de cada conversa: { info, at, ttl }. Fica guardado depois de vencer, para mandar previous_profile.
   const profiles = new Map();
   const profileTtl = Number.isFinite(env.profileTtlMs) ? env.profileTtlMs : 300000;
+  // A volta do robô à conversa que a equipe assumiu e deixou sem resposta (Atrupe, 14/12/2026). 0 desliga.
+  const resumeAfter = Number.isFinite(env.resumeAfterMs) ? env.resumeAfterMs : RESUME_AFTER_MS;
+  // Por conversa: o relógio que corre desde a primeira mensagem sem resposta, e as mensagens que chegaram.
+  const resumes = new Map();
+  // O ritmo de cada conversa (Atrupe, 15/12/2026): { run, braked }. run conta as respostas rápidas seguidas da
+  // pessoa; braked diz que o robô parou porque outra automação conversa com ele. Sai quando a equipe responde.
+  const paces = new Map();
+  const autoReplyWindow = Number.isFinite(env.autoReplyWindowMs) ? env.autoReplyWindowMs : AUTO_REPLY_WINDOW_MS;
+  const fastReply = Number.isFinite(env.fastReplyMs) ? env.fastReplyMs : FAST_REPLY_MS;
+  const fastRunLimit = Number.isFinite(env.fastRunLimit) ? env.fastRunLimit : FAST_RUN_LIMIT;
+
+  /**
+   * O ritmo da mensagem da pessoa, no modo automático, quando o robô ia responder ou contar o prazo da equipe:
+   * - "auto": resposta automática do outro lado (frase típica ou texto que a pessoa já mandou, logo depois de uma
+   *   fala nossa). O robô não responde e não conta o prazo;
+   * - "parado": o robô já parou nesta conversa e espera a equipe;
+   * - "frear": é a resposta rápida que completa a sequência, e o robô para agora;
+   * - null: segue normal.
+   * Só a primeira mensagem da pessoa depois de uma fala nossa mede o tempo de resposta. Sem a hora da nossa fala
+   * (o robô reiniciou e ainda não leu o histórico), segue normal.
+   */
+  function paceOf(key, text) {
+    const state = paces.get(key);
+    if (state?.braked) return "parado";
+    const transcript = memory.transcript(key);
+    const lastEntry = transcript[transcript.length - 1];
+    if (!lastEntry || lastEntry.role === "cliente") return null;
+    const since = now() - Date.parse(lastEntry.at);
+    if (!Number.isFinite(since)) return null;
+    const value = plainText(text);
+    const repeated = value.length >= 15 && transcript.some((entry) => entry.role === "cliente" && plainText(entry.text) === value);
+    if (since <= autoReplyWindow && (repeated || looksAutomatic(value))) return "auto";
+    const run = since <= fastReply ? (state?.run ?? 0) + 1 : 0;
+    paces.delete(key);
+    if (run >= fastRunLimit) {
+      paces.set(key, { run, braked: true });
+      return "frear";
+    }
+    if (run) {
+      paces.set(key, { run, braked: false });
+      // A lista não cresce sem fim: as conversas mais antigas saem primeiro.
+      if (paces.size > MAX_PROFILES) paces.delete(paces.keys().next().value);
+    }
+    return null;
+  }
+
+  function cancelResume(key) {
+    const waiting = resumes.get(key);
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    resumes.delete(key);
+  }
+
+  /**
+   * A pessoa escreveu numa conversa que está com a equipe. Se ninguém da equipe responder no prazo, o robô
+   * volta a responder; fora do horário de atendimento, volta na hora. A mensagem seguinte não reinicia o
+   * relógio: conta o tempo desde a primeira sem resposta.
+   */
+  function watchResume(key, item) {
+    if (resumeAfter <= 0) return;
+    const waiting = resumes.get(key);
+    if (waiting) {
+      waiting.items.push(item);
+      return;
+    }
+    // Fora do horário o robô volta na hora, a não ser que alguém da equipe tenha falado há pouco: aí a
+    // pessoa da equipe está na conversa, e vale o prazo de dentro do horário.
+    const teamIsHere = memory.transcript(key).some((entry) => entry.role === "equipe" && now() - Date.parse(entry.at) < resumeAfter);
+    const outOfHours = !teamIsHere && !teamAvailable(item.config.hours, new Date(now()));
+    const entry = { items: [item], outOfHours, timer: null };
+    resumes.set(key, entry);
+    entry.timer = setTimeout(() => {
+      resumes.delete(key);
+      for (const waited of entry.items) queue.push(key, { ...waited, resume: { outOfHours } });
+    }, outOfHours ? 0 : resumeAfter);
+    // O relógio não segura o processo de pé no desligamento.
+    entry.timer.unref?.();
+  }
 
   function rememberProfile(key, info, ttl) {
     profiles.delete(key);
@@ -220,8 +362,10 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       // Uma pessoa respondeu: a conversa é dela (invariante 15). O Chatwoot -ce não abre sozinho a conversa
       // pendente nessa hora (message.rb: captain_pending_conversation? é false fora do enterprise).
       const phone = config.chatwoot.relay_user_id !== null && Number(payload.sender?.id) === config.chatwoot.relay_user_id;
-      if (!phone && conversation.status !== "pending") return { key, record };
-      return { key, record, takeover: { phone } };
+      // A pessoa deixou de esperar a equipe: o relógio da volta do robô para, e a etiqueta da espera sai.
+      const answered = (conversation.labels ?? []).includes(WAITING_LABEL);
+      if (!phone && conversation.status !== "pending" && !answered) return { key, record, teamReplied: true };
+      return { key, record, teamReplied: true, takeover: { phone } };
     }
     if (payload.message_type !== "incoming") return {};
     const status = conversation.status;
@@ -240,7 +384,20 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     const handedOff = (conversation.labels ?? []).some((label) => config.handoff.labels.includes(label));
     const waiting = mode === "auto" && handedOff && lastOurs(key) !== "equipe";
     const act = status === "pending" || (status === "open" && (drafting || waiting));
-    return { key, record: text.trim() ? { id: payload.id, role: "cliente", text } : null, act };
+    // A conversa está com a equipe (alguém da equipe falou por último, ou foi a equipe que abriu): o robô não
+    // responde, mas conta o tempo. Sem resposta da equipe no prazo, ele volta (watchResume).
+    const watch = status === "open" && mode === "auto" && !waiting;
+    const record = text.trim() ? { id: payload.id, role: "cliente", text } : null;
+    // A resposta automática do outro lado e a conversa com outra automação (Atrupe, 15/12/2026): sem o teto de
+    // respostas na espera, são elas que fariam o robô conversar sem fim. A resposta automática nem entra na
+    // memória, para a IA não responder a ela depois.
+    if (mode === "auto" && (act || watch)) {
+      const pace = paceOf(key, text);
+      if (pace === "auto") return { key, record: null, autoReply: true };
+      if (pace === "parado") return { key, record };
+      if (pace === "frear") return { key, record, brake: true };
+    }
+    return { key, record, act, watch };
   }
 
   async function report(config, ids, { category, topic, reason, excerpt }) {
@@ -280,14 +437,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       await cw.send(account, conversation, { content: note, privateNote: true });
     }
     if (pending) await cw.handoff(account, conversation);
-    if (config.handoff.labels.length) {
-      try {
-        const current = await cw.labels(account, conversation);
-        await cw.setLabels(account, conversation, [...new Set([...current, ...config.handoff.labels])]);
-      } catch {
-        // etiqueta é ajuda para a equipe; a passagem já aconteceu
-      }
-    }
+    await markWaiting(cw, ids, config);
     if (config.handoff.team_id) {
       try {
         await cw.assignTeam(account, conversation, config.handoff.team_id);
@@ -296,6 +446,21 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       }
     }
     await report(config, ids, { category, topic, reason, excerpt });
+  }
+
+  /**
+   * Marca a conversa como esperando a equipe: a etiqueta da passagem (com ela o robô segue atendendo até uma
+   * pessoa responder) e a da espera, que é a fila da equipe no menu do painel.
+   */
+  async function markWaiting(cw, ids, config) {
+    if (!config.handoff.labels.length) return;
+    try {
+      const current = await cw.labels(ids.account, ids.conversation);
+      const wanted = [...new Set([...current, ...config.handoff.labels, WAITING_LABEL])];
+      if (wanted.length !== current.length) await cw.setLabels(ids.account, ids.conversation, wanted);
+    } catch {
+      // etiqueta é ajuda para a equipe; a passagem já aconteceu
+    }
   }
 
   /** Conversa de grupo pendente: abre para a equipe sem escrever nada no grupo, com a etiqueta e o time. */
@@ -329,6 +494,9 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
     let afterTakeover = false;
     // A conversa que o robô passou e a equipe ainda não respondeu: o robô segue atendendo (waitingForTeam).
     let waitingTeam = false;
+    // A conversa que a equipe assumiu e deixou sem resposta: o robô volta a responder (watchResume).
+    const resume = items.find((item) => item.resume)?.resume ?? null;
+    let resuming = false;
     const log = (fields) =>
       logger.info({ account: accountId, conversation: conversationId, mode: cfg.mode, ...(cfg.profile?.key ? { profile: cfg.profile.key } : {}), ...fields });
     let pending = last.payload.conversation.status === "pending";
@@ -366,6 +534,12 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         cfg = conversationConfig(config, await profileFor(key, { accountId, conversationId, inboxId, contact }));
         const draftingOnOpen = status === "open" && cfg.mode === "sugestao" && cfg.suggest_on_open;
         waitingTeam = status === "open" && !pending && cfg.mode === "auto" && (await waitingForTeam(cw, key, ids, cfg));
+        // A volta só vale se a pessoa continua sem resposta: a última fala da conversa ainda é dela.
+        if (resume && status === "open" && !waitingTeam && cfg.mode === "auto") {
+          const transcript = memory.transcript(key);
+          resuming = transcript.length > 0 && transcript[transcript.length - 1].role === "cliente";
+          waitingTeam = resuming;
+        }
         // D32: no automático, a conversa que a equipe assumiu recebe só sugestões, como no modo sugestão.
         const draftingAfterTakeover = status === "open" && !pending && !waitingTeam && cfg.mode === "auto" && cfg.suggest_after_takeover;
         if (!pending && !draftingOnOpen && !draftingAfterTakeover && !waitingTeam) {
@@ -376,11 +550,8 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
           cfg = { ...cfg, mode: "sugestao" };
           afterTakeover = true;
         }
-        // Na espera pela equipe, um teto para o robô não seguir sozinho sem fim: o dobro do limite de respostas.
-        if (waitingTeam && memory.turns(key) >= cfg.handoff.max_bot_turns * 2) {
-          log({ event: "skipped", status, code: "waiting_limit" });
-          return;
-        }
+        // Na espera pela equipe não há teto de respostas (Atrupe, 14/12/2026): o robô segue até uma pessoa
+        // da equipe responder, para a pessoa nunca ficar sem resposta.
 
         if (cfg.mode === "desligado") {
           if (pending) {
@@ -455,10 +626,10 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
         group,
         media: media.images.length > 0,
         documents: media.documents > 0,
-        waiting: waitingTeam,
+        waiting: waitingTeam && !resuming,
+        resumed: resuming ? { outOfHours: resume.outOfHours } : null,
       });
-      const messages = toMessages(memory.transcript(key));
-      if (!messages.length) messages.push({ role: "user", content: heard.join("\n") || "A pessoa mandou uma imagem." });
+      const messages = endWithPerson(toMessages(memory.transcript(key)), heard);
       if (media.images.length) attachImages(messages, media.images);
       const providerGenerate = providerFor(cfg.ai.provider);
       const generate = ({ system: prompt, messages: history, schema }) =>
@@ -487,6 +658,15 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
           const sent = await cw.send(accountId, conversationId, { content: action.text });
           memory.add(key, { id: sent?.id, role: "robo", text: action.text });
           memory.countTurn(key);
+          // O robô voltou: a equipe fica sabendo por uma nota, e a conversa entra na fila de quem espera uma pessoa.
+          if (resuming) {
+            const why = resume.outOfHours ? "a pessoa escreveu fora do horário de atendimento" : `ninguém da equipe respondeu em ${Math.round(resumeAfter / 60000)} minutos`;
+            await cw.send(accountId, conversationId, { content: `O robô voltou a responder nesta conversa: ${why}. Ele para assim que alguém da equipe responder.`, privateNote: true }).catch(() => {});
+            await markWaiting(cw, ids, cfg);
+            // A volta vai à rota events como uma passagem (Atrupe, 15/12/2026): o projeto avisa a equipe no
+            // WhatsApp, como quando o robô passa a conversa, e ela entra no relatório das passagens.
+            await report(cfg, ids, { category: "volta", topic: action.topic, reason: `o robô voltou: ${why}`, excerpt });
+          }
           // A resposta não estava no conhecimento e o robô ofereceu a equipe: entra nas lacunas, como uma passagem.
           if (action.category === "nao_sei") {
             await report(cfg, ids, { category: "nao_sei", topic: action.topic, reason: "o robô não sabia e ofereceu a equipe", excerpt });
@@ -537,6 +717,40 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
    * cliente que chegaram junto ficam com ela. Resposta pelo celular do número: a etiqueta "celular" e, uma vez
    * por conversa, a nota que pede para registrar quem respondeu.
    */
+  /**
+   * O robô para nesta conversa (Atrupe, 15/12/2026): a pessoa respondeu rápido demais muitas vezes seguidas, como
+   * outra automação faria. Nada vai à pessoa, para não alimentar a conversa: a equipe recebe a nota, a fila e o
+   * aviso. Uma resposta de alguém da equipe solta o robô de novo.
+   */
+  async function processBrake(items) {
+    const last = items[items.length - 1];
+    const { accountId, config } = last;
+    const conversationId = Number(last.payload.conversation.id);
+    const ids = { account: accountId, conversation: conversationId };
+    const cw = chatwootFactory({ baseUrl: env.chatwootUrl, token: config.chatwoot.bot_token, fetchImpl });
+    const excerpt = items.map((item) => String(item.payload.content ?? "").trim()).filter(Boolean).join(" ");
+    const seconds = Math.round(fastReply / 1000);
+    try {
+      const fresh = await cw.show(accountId, conversationId).catch(() => null);
+      const status = fresh?.status ?? last.payload.conversation.status;
+      await cw.send(accountId, conversationId, {
+        content: `O robô parou de responder nesta conversa: do outro lado vieram ${fastRunLimit} respostas seguidas em até ${seconds} segundos, rápido demais para uma pessoa (resposta automática ou outro robô). Ele volta depois que alguém da equipe responder.`,
+        privateNote: true,
+      });
+      if (status === "pending") await cw.handoff(accountId, conversationId);
+      await markWaiting(cw, ids, config);
+      await report(config, ids, {
+        category: "limite",
+        topic: "resposta automática do outro lado",
+        reason: `o robô parou: ${fastRunLimit} respostas seguidas em até ${seconds} segundos`,
+        excerpt,
+      });
+      logger.info({ event: "handled", account: accountId, conversation: conversationId, action: "brake", status });
+    } catch (error) {
+      logger.error({ event: "brake_failed", account: accountId, conversation: conversationId, code: error?.code ?? "unexpected" });
+    }
+  }
+
   async function processTakeover(items) {
     const last = items[items.length - 1];
     const { accountId, config } = last;
@@ -547,6 +761,13 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       const fresh = await cw.show(accountId, conversationId).catch(() => null);
       const status = fresh?.status ?? last.payload.conversation.status;
       if (status === "pending") await cw.handoff(accountId, conversationId);
+      // Uma pessoa respondeu: a conversa sai da fila de quem espera a equipe.
+      try {
+        const labels = await cw.labels(accountId, conversationId);
+        if (labels.includes(WAITING_LABEL)) await cw.setLabels(accountId, conversationId, labels.filter((label) => label !== WAITING_LABEL));
+      } catch {
+        // a etiqueta sai na próxima resposta da equipe
+      }
       if (phone) {
         const current = await cw.labels(accountId, conversationId);
         if (!current.includes(PHONE_LABEL)) {
@@ -608,6 +829,7 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
       if (last.learn) return processLearning(last);
       // Uma resposta de pessoa no meio das mensagens vence: o robô não responde por cima dela.
       if (items.some((item) => item.takeover)) return processTakeover(items);
+      if (items.some((item) => item.brake)) return processBrake(items);
       return processConversation(key, items);
     },
     onError: (error) => logger.error({ event: "queue_error", code: error?.code ?? "unexpected" }),
@@ -647,10 +869,21 @@ export function createBot({ env, fetchImpl = fetch, now = () => Date.now(), logg
 
     const decision = classify(payload, config);
     if (decision.record) memory.add(decision.key, decision.record);
+    if (decision.teamReplied) {
+      cancelResume(decision.key);
+      // Uma pessoa da equipe respondeu: o ritmo recomeça, e o robô parado pela outra automação fica livre.
+      paces.delete(decision.key);
+    }
+    if (payload.event === "conversation_resolved") paces.delete(`${accountId}:${Number(payload.id)}`);
+    if (decision.autoReply) {
+      logger.info({ event: "skipped", account: accountId, conversation: Number(payload.conversation?.id), code: "auto_reply" });
+    }
+    if (decision.brake) queue.push(decision.key, { payload, accountId, config, brake: true });
+    if (decision.watch) watchResume(decision.key, { payload, accountId, config });
     if (decision.act) queue.push(decision.key, { payload, accountId, config });
     if (decision.takeover) queue.push(decision.key, { payload, accountId, config, takeover: decision.takeover });
     if (decision.learn) queue.push(decision.key, { payload, accountId, config, learn: true });
-    return { status: 200, body: { ok: true, queued: Boolean(decision.act || decision.takeover || decision.learn) } };
+    return { status: 200, body: { ok: true, queued: Boolean(decision.act || decision.brake || decision.takeover || decision.learn) } };
   }
 
   return {

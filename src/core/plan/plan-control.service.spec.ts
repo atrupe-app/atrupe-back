@@ -772,3 +772,25 @@ describe('A frente de caixa ligada pela empresa (11/12/2026)', () => {
     expect(turnedOffByCompany({ cash_control: true }, {})).toEqual([]);
   });
 });
+
+describe('O limite de crédito ligado pela empresa (22/12/2026)', () => {
+  const plan = () => ({
+    credit_limit_enforcement: true,
+    credit_limit_configuration: true,
+  });
+
+  it('desligado, a conferência do limite sai e a configuração fica', () => {
+    expect(applyBusinessLines(plan(), {})).toEqual({
+      credit_limit_configuration: true,
+    });
+    expect(turnedOffByCompany(plan(), {})).toEqual([
+      'credit_limit_enforcement',
+    ]);
+  });
+
+  it('ligado, o limite confere como antes', () => {
+    expect(applyBusinessLines(plan(), { usesCreditLimit: true })).toEqual(
+      plan(),
+    );
+  });
+});

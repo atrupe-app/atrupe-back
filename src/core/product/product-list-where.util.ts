@@ -20,6 +20,8 @@ export interface ProductListFilter {
   hasComposition?: boolean;
   /** A lista do orçamento: sem o inativo, o em edição e a parte (IP-14) */
   forSale?: boolean;
+  /** Só os complementos (20/12/2026); ausente, a lista não os mostra */
+  complement?: boolean;
 }
 
 /** A composição padrão com ao menos uma etapa. */
@@ -45,6 +47,9 @@ export function buildProductListWhere(
   if (filter.companyId) {
     where = { ...where, companyId: filter.companyId };
   }
+
+  // O complemento não é produto de lista: aparece só quando pedido
+  where = { ...where, isComplement: filter.complement === true };
 
   if (filter.categoryId) {
     where = { ...where, categoryId: filter.categoryId };

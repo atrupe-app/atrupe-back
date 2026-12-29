@@ -337,7 +337,7 @@ export class SalaryTemplatesService {
       where: { id: templateId },
     });
 
-    if (!template) throw new NotFoundException('Template not found');
+    if (!template) throw new NotFoundException('Modelo não encontrado.');
 
     const employees = await this.prisma.employee.findMany({
       where: { companyId: template.companyId },

@@ -1,5 +1,6 @@
 import { AssetUnit } from '@prisma/client';
 import { UNIT_SYMBOL, normalizeText } from '../../material/material-text';
+import { parseGroupRef } from '../../asset/group-cost';
 
 /**
  * O comparativo da base de custos (§10), sem banco: o previsto de cada
@@ -184,7 +185,11 @@ export const soldVolumesOf = (
       if (setup && units) add(bySetup, setup.id, units);
       continue;
     }
-    const group = prefix === 'machine-group' ? groupOf.get(id) : undefined;
+    // O modo do grupo (`<grupo>~<modo>`) conta no grupo dele
+    const group =
+      prefix === 'machine-group'
+        ? groupOf.get(parseGroupRef(id).groupId)
+        : undefined;
     if (!group) continue;
     if (!slotsOf.has(group.id)) {
       slotsOf.set(

@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { SalaryExpenseService } from '../salary-sheets/salary-expense.service';
 import {
   CreatePayableDto,
   UpdatePayableInstallmentsDto,
@@ -45,6 +46,7 @@ import {
   reverseTransaction,
 } from '../cash-control/cash-ledger';
 import {
+  resolveStatusAfterUndo,
   resolveTitleStatus,
   parcelasComPagamento,
 } from '../utils/title-status.util';
@@ -59,6 +61,12 @@ export class PayableService {
     // O armazenamento dos arquivos do lançamento (ARQ-1)
     @Optional() private readonly fileStorage?: ProductionStorageService,
   ) {}
+
+  // A regra do vale da folha mora no serviço da folha; ele só precisa do
+  // banco, então é montado aqui, sem ligar os dois módulos
+  private get advances(): SalaryExpenseService {
+    return new SalaryExpenseService(this.prisma as any);
+  }
 
   private getActualStatus(installment: InstallmentStatusCheck): string {
     return this.baseService.getActualStatus(installment);
@@ -283,7 +291,7 @@ export class PayableService {
   async findAll(paginationDto: PayableFilterDto) {
     try {
       if (!paginationDto.companyId) {
-        throw new BadRequestException('companyId is required');
+        throw new BadRequestException('Empresa não identificada.');
       }
 
       const {
@@ -418,6 +426,7 @@ export class PayableService {
               subCategory: { select: { id: true, description: true } },
               nature: { select: { id: true, description: true } },
               expenseSource: true,
+              financialType: true,
               installments: {
                 select: {
                   id: true,
@@ -487,6 +496,7 @@ export class PayableService {
                 }
               : null,
             expenseSource: inst.payable?.expenseSource || null,
+            financialType: inst.payable?.financialType || null,
             installmentsQuantity: inst.payable?.installments?.length || 0,
             period: inst.payable?.referenceDate || null,
             notes: inst.payable?.notes || '',
@@ -858,12 +868,11 @@ export class PayableService {
     const {
       paymentConditionId,
       bankAccountId,
-      amount,
       paidDate,
-      difference,
       differenceNatureId,
       differenceCategoryId,
     } = payInstallmentDto;
+    let { amount, difference } = payInstallmentDto;
 
     // Buscar parcela e título associado para validar natureza e categoria
     const installmentData = await this.prisma.payableInstallment.findFirst({
@@ -876,6 +885,11 @@ export class PayableService {
             natureId: true,
             subCategoryId: true,
             companyId: true,
+            // Para o vale da folha pago por outro valor
+            financialType: true,
+            expenseSource: true,
+            employeeId: true,
+            description: true,
           },
         },
       },
@@ -924,6 +938,27 @@ export class PayableService {
       throw new BadRequestException(
         'Parcela deve estar pendente ou provisionada para ser paga.',
       );
+    }
+
+    // O vale da folha pago por outro valor (Maicol, 15/12/2026): não há
+    // diferença a lançar, o valor pago passa a ser o valor do vale na folha.
+    // Conferido aqui, antes de qualquer escrita; gravado depois da baixa.
+    let advanceResize: Awaited<
+      ReturnType<SalaryExpenseService['checkAdvanceResize']>
+    > | null = null;
+    if (
+      installmentData.payable.financialType === 'ADVANCE' &&
+      installmentData.payable.expenseSource === 'EMPLOYEE'
+    ) {
+      amount = amount + (Number(difference) || 0);
+      difference = 0;
+      if (amount !== installmentData.amount) {
+        advanceResize = await this.advances.checkAdvanceResize(
+          installmentData.payable,
+          installmentData.amount,
+          amount,
+        );
+      }
     }
 
     // Validação dos campos de diferença
@@ -1178,6 +1213,17 @@ export class PayableService {
         return installment;
       });
 
+      // O vale pago por outro valor: o vale, a despesa dele e o salário da
+      // folha passam ao valor pago
+      if (advanceResize) {
+        await this.advances.applyAdvanceResize(
+          advanceResize,
+          result.payableId,
+          installmentId,
+          amount,
+        );
+      }
+
       await this.updatePayableStatus(result.payableId);
 
       // Chama compensateInstallment após atualizar a parcela
@@ -1381,11 +1427,16 @@ export class PayableService {
       const previousPaidDate = installmentData.paidDate;
       const previousPaidAmount = installmentData.paidAmount;
 
-      await this.prisma.$transaction(async (tx) => {
+      const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
         // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalPayable = await tx.payable.findUnique({
           where: { id: installmentData.payableId },
-          select: { description: true, companyId: true },
+          select: {
+            description: true,
+            companyId: true,
+            cancelReason: true,
+            quotation: { select: { order: { select: { status: true } } } },
+          },
         });
 
         const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalPayable?.description || 'Sem descrição'}`;
@@ -1413,12 +1464,14 @@ export class PayableService {
           data: { status: 'CANCELED' },
         });
 
+        const nextStatus = resolveStatusAfterUndo(originalPayable);
+
         // Reverte o status da parcela e remove os dados de pagamento/provisionamento
         // MANTÉM paymentConditionId e bankAccountId para facilitar novo pagamento
         await tx.payableInstallment.update({
           where: { id: installmentId },
           data: {
-            status: 'PENDING',
+            status: nextStatus,
             paidAmount: null,
             paidDate: null,
             provisionDate: null,
@@ -1460,6 +1513,8 @@ export class PayableService {
             );
           }
         }
+
+        return nextStatus;
       });
 
       await this.updatePayableStatus(installmentData.payableId);
@@ -1479,7 +1534,7 @@ export class PayableService {
               paidDate: previousPaidDate,
             },
             after: {
-              status: 'PENDING',
+              status: statusAfterUndo,
               paidAmount: null,
               paidDate: null,
             },

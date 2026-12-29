@@ -99,6 +99,11 @@ import {
   isPendingPayment,
 } from '../quick-sale/quick-sale.rules';
 import { PENDING_PAYMENT_LOCKED } from './quotation-workflow.service';
+import {
+  CREATE_FOR_OTHER_SELLER,
+  NOT_A_SELLER,
+  otherSellerDenied,
+} from './other-seller';
 import { ReceiptDto } from '../../financial/cash-control/dto/receipt-part.dto';
 
 const RESOURCE = 'quotation';
@@ -120,12 +125,15 @@ const CREDIT_MONEY_FIELDS = [
   'amount',
 ];
 
-// O terceirizado avulso (LOOSE) existe já no START (T-5); processo e produto
-// do catálogo dentro do item pedem a composição
-const lineFeatures = (dto: ItemLineDto) =>
+// O terceirizado avulso (LOOSE) existe já no START (T-5). O produto do
+// catálogo dentro do item (PART) vale em todos os planos, o START inclusive
+// (Maicol, 21/12/2026). O processo dentro do item pede a composição
+const lineFeatures = (dto: ItemLineDto): string | string[] | null =>
   dto.kind === 'LOOSE'
     ? ['outsourced_item', 'product_composition']
-    : 'product_composition';
+    : dto.kind === 'PART'
+      ? null
+      : 'product_composition';
 
 @ApiTags('Orçamentos')
 @UseGuards(JwtAuthGuard, BlockLevelGuard, PermissionsGuard)
@@ -256,11 +264,29 @@ export class QuotationController {
     }
 
     if (sellerFilter && quotation.sellerId !== sellerFilter) {
-      throw new ForbiddenException(
-        'Você não tem permissão para editar orçamentos de outros vendedores',
-      );
+      throw otherSellerDenied(action);
     }
   }
+
+  /**
+   * Quem não acessa as vendas dos outros só cria orçamento no próprio nome.
+   * Antes o orçamento era criado no nome de outro vendedor e a tela seguinte
+   * recusava a abertura, sem dizer o motivo.
+   */
+  private async assertCanCreateFor(user, sellerId?: string) {
+    const own = await this.resolveSellerFilter(user, 'edit');
+    if (!own || !sellerId || sellerId === own) return;
+
+    const seller = await this.prisma.employee.findFirst({
+      where: { id: own, sellerProfile: { isNot: null } },
+      select: { id: true },
+    });
+    throw otherSellerDenied(
+      'edit',
+      seller ? CREATE_FOR_OTHER_SELLER : NOT_A_SELLER,
+    );
+  }
+
   @Post()
   @HasPermission('create', 'sale:quotation')
   @RequireUnblocked()
@@ -281,6 +307,7 @@ export class QuotationController {
         'quotation_quick_sale',
       );
     }
+    await this.assertCanCreateFor(req.user, createQuotationDto.sellerId);
     return this.quotationService.create(
       createQuotationDto,
       req.user?.userId,
@@ -374,7 +401,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateItemEdit(id, req.user);
     return this.quotationService.addMaterialItem(id, dto);
@@ -412,7 +439,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateItemEdit(id, req.user);
     await this.planControlService.enforceFeature(
@@ -741,10 +768,10 @@ export class QuotationController {
     @Req() req,
   ) {
     await this.validateOwnership(id, req.user, 'edit');
-    await this.planControlService.enforceFeature(
-      req.user.companyId,
-      lineFeatures(dto),
-    );
+    const needed = lineFeatures(dto);
+    if (needed) {
+      await this.planControlService.enforceFeature(req.user.companyId, needed);
+    }
     return this.lines.preview(
       id,
       itemId,
@@ -763,10 +790,10 @@ export class QuotationController {
     @Req() req,
   ) {
     await this.validateItemEdit(id, req.user);
-    await this.planControlService.enforceFeature(
-      req.user.companyId,
-      lineFeatures(dto),
-    );
+    const needed = lineFeatures(dto);
+    if (needed) {
+      await this.planControlService.enforceFeature(req.user.companyId, needed);
+    }
     return this.lines.add(
       id,
       itemId,
@@ -1049,7 +1076,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
 
@@ -1080,7 +1107,7 @@ export class QuotationController {
     @Body() body?: { approvedAt?: string },
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     const approvedAt =
@@ -1139,7 +1166,7 @@ export class QuotationController {
   })
   async reprocessApproval(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return this.quotationService.reprocessApproval(id, req.user?.userId);
@@ -1163,7 +1190,7 @@ export class QuotationController {
   })
   async bill(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return this.quotationService.billQuotation(id);
@@ -1181,7 +1208,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     // O acompanhamento comercial é do LITE (CRM-7, 29/10/2026)
@@ -1203,7 +1230,7 @@ export class QuotationController {
   @ApiParam({ name: 'id', description: 'ID do orçamento' })
   async contacts(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     await this.planControlService.enforceFeature(
@@ -1234,7 +1261,7 @@ export class QuotationController {
     @Req() req,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     // O cadastro de motivos é recurso de plano (LITE). Com ele, o motivo é
@@ -1276,7 +1303,7 @@ export class QuotationController {
   })
   async finish(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return await this.quotationService.finish(id, req.user?.userId);
@@ -1296,7 +1323,7 @@ export class QuotationController {
   })
   async open(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'edit');
     return this.quotationService.open(id, req.user?.userId);
@@ -1311,7 +1338,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Pagamento antecipado da venda pendente' })
   async paymentHold(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     return this.quotationService.paymentHold(id, req.user?.userId);
@@ -1329,7 +1356,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Conferência de crédito do orçamento' })
   async credit(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     const credit = await this.creditCheck.quotationCredit(id);
@@ -1346,7 +1373,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Situação de crédito do cliente' })
   async clientCredit(@Param('clientId') clientId: string, @Req() req) {
     if (!isUUID(clientId, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     const credit = await this.creditCheck.clientCredit(
       req.user.companyId,
@@ -1381,7 +1408,7 @@ export class QuotationController {
   })
   async findOne(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
 
     const quotation = await this.quotationService.findOne(id);
@@ -1549,7 +1576,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'Por que o preço mudou desde a última venda' })
   async priceExplanation(@Param('itemId') itemId: string, @Req() req) {
     if (!isUUID(itemId, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     // O custo de cada recurso é da Base de custos: a tela só mostra o link
     // com ela, e a rota confere o mesmo
@@ -1646,7 +1673,7 @@ export class QuotationController {
   @ApiOperation({ summary: 'As peças a cortar de cada item da venda' })
   async cutPlan(@Param('id') id: string, @Req() req) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     // O plano de corte sai da composição, que é do plano
     await this.planControlService.enforceFeature(
@@ -1865,7 +1892,7 @@ export class QuotationController {
     @Query('detailLevel') detailLevel?: string,
   ) {
     if (!isUUID(id, '4')) {
-      throw new BadRequestException('Invalid id');
+      throw new BadRequestException('Identificador inválido.');
     }
     await this.validateOwnership(id, req.user, 'view');
     const values = await canViewValues(req, this.abacService);

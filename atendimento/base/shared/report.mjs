@@ -10,6 +10,8 @@ export const GAP_CATEGORIES = {
   limite: "o robô chegou ao limite de respostas",
   anexo: "a pessoa mandou um arquivo",
   falha: "o robô falhou",
+  // Atrupe, 15/12/2026: a equipe não respondeu a pessoa a tempo e o robô voltou à conversa.
+  volta: "a equipe não respondeu e o robô voltou",
   outro: "outro motivo",
 };
 

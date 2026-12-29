@@ -129,6 +129,19 @@ describe('PermissionsGuard', () => {
       expect(body.message).toBe('Você não tem permissão para esta ação.');
     });
 
+    it('avisa que o usuário está sem cargo, em vez de só apontar a permissão', async () => {
+      reflector.get
+        .mockReturnValueOnce(undefined)
+        .mockReturnValueOnce({ action: 'create', resource: 'sale:quotation' });
+
+      abacService.hasPermission.mockResolvedValue(false);
+
+      const body = await denial(guard.canActivate(makeCtx({ id: 'u-1' })));
+      expect(body.code).toBe(PERMISSION_DENIED);
+      expect(body.permissions).toEqual(['sale:quotation:create']);
+      expect(body.noRole).toBe(true);
+    });
+
     it('deve chamar hasAnyPermission quando @HasAnyPermission está presente', async () => {
       const anyPerms = [
         { action: 'view', resource: 'receivable' },

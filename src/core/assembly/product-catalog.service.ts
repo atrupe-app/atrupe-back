@@ -124,9 +124,15 @@ export class ProductCatalogService {
         stRules: true,
         variations: { orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] },
         priceTiers: true,
+        complements: { select: { complementId: true, position: true } },
       },
     });
     if (!source) throw new NotFoundException(PRODUCT_NOT_FOUND);
+    // O produto de gráfica (21/12/2026): a cópia continua de gráfica, com a
+    // sangria, as folhas de acerto, o tamanho da peça e as cores de cada
+    // combinação. Sem isso ela nascia Padrão, com a tabela sem cores
+    const printed =
+      source.structure === 'SHEET' || source.structure === 'OFFSET';
 
     const [withCosts, withTiers] = await Promise.all([
       this.planControl.hasFeature(companyId, 'cost_base'),
@@ -157,6 +163,15 @@ export class ProductCatalogService {
             technicalDescription: source.technicalDescription,
             productionStages: source.productionStages ?? Prisma.DbNull,
             status: source.status,
+            minQuantity: source.minQuantity,
+            ...(printed
+              ? {
+                  structure: source.structure,
+                  bleedMm: source.bleedMm,
+                  setupSheets: source.setupSheets,
+                  freePieceSize: source.freePieceSize,
+                }
+              : {}),
             items: {
               create: source.items.map((item) => ({
                 name: item.name,
@@ -209,10 +224,23 @@ export class ProductCatalogService {
               position: variation.position,
               // O papel é da mesma empresa: a cópia sai no mesmo papel
               paperId: variation.paperId,
+              colors: variation.colors,
             },
             select: { id: true },
           });
           variationIds.set(variation.id, copy.id);
+        }
+
+        // Os complementos do produto vão com a cópia (o complemento em si
+        // não é copiado: é o mesmo registro, reaproveitado)
+        if (!source.isComplement && source.complements.length) {
+          await tx.productComplement.createMany({
+            data: source.complements.map((link) => ({
+              productId: product.id,
+              complementId: link.complementId,
+              position: link.position,
+            })),
+          });
         }
 
         if (withTiers && source.priceTiers.length) {

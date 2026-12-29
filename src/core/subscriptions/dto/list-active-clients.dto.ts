@@ -9,6 +9,7 @@ import {
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ACCOUNT_TABS } from '../account-subscription';
+import { ACCOUNT_SORT_VALUES, AccountSort } from '../account-sort';
 
 const ACCOUNT_TAB_VALUES = [...ACCOUNT_TABS];
 const PAID_PLAN_TYPES = ['START', 'LITE', 'PRO', 'ELITE', 'FULL'] as const;
@@ -57,13 +58,13 @@ export class ListActiveClientsDto {
 
   @ApiPropertyOptional({
     description: 'Ordenação dos resultados',
-    enum: ['name', 'updated_at', 'created_at'],
-    default: 'name',
+    enum: ACCOUNT_SORT_VALUES,
+    default: 'created_at',
   })
   @IsOptional()
   @IsString()
-  @IsIn(['name', 'updated_at', 'created_at'])
-  sort?: 'name' | 'updated_at' | 'created_at' = 'name';
+  @IsIn(ACCOUNT_SORT_VALUES)
+  sort?: AccountSort = 'created_at';
 
   @ApiPropertyOptional({
     description:
@@ -108,6 +109,16 @@ export class ListActiveClientsDto {
   @IsString()
   @MaxLength(50)
   state?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Origem do cadastro (fonte da visita mais recente); `sem-origem` lista os que não têm',
+    example: 'google',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  origin?: string;
 
   @ApiPropertyOptional({
     description:

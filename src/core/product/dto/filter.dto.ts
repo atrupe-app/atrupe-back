@@ -101,4 +101,10 @@ export class ProductFilterDTO extends BaseFilterDTO {
     required: false,
   })
   forSale?: boolean;
+
+  // Só os complementos (20/12/2026); sem ele, a lista não os mostra
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @ApiProperty({ description: 'Só os complementos', required: false })
+  complement?: boolean;
 }

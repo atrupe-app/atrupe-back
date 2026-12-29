@@ -133,6 +133,9 @@ export class ConciliationService {
         kind: true,
         settlementAccountId: true,
         creditLimit: true,
+        cashControl: true,
+        openingBalance: true,
+        openingDate: true,
       },
     });
     if (!account) throw new NotFoundException('Conta não encontrada');
@@ -557,7 +560,14 @@ export class ConciliationService {
       openingSet = true;
     }
 
-    const importId = randomUUID();
+    // A fatura importada de novo continua a mesma: as linhas novas entram
+    // na importação dela, e não numa solta (25/12/2026)
+    const closingDate = new Date(`${invoice.closingDate}T00:00:00Z`);
+    const existing = await this.prisma.creditCardInvoice.findFirst({
+      where: { bankAccountId, closingDate },
+      select: { importId: true },
+    });
+    const importId = existing?.importId ?? randomUUID();
     const result = await this.store(
       companyId,
       bankAccountId,
@@ -578,7 +588,6 @@ export class ConciliationService {
       minimumPayment: invoice.minimumPayment,
       issuer: invoice.issuer,
     };
-    const closingDate = new Date(`${invoice.closingDate}T00:00:00Z`);
     await this.prisma.creditCardInvoice.upsert({
       where: { bankAccountId_closingDate: { bankAccountId, closingDate } },
       create: {
@@ -590,7 +599,6 @@ export class ConciliationService {
         fileName,
         importedByName: actor.name,
       },
-      // Importada de novo: as linhas novas ficam na importação nova
       update: summary,
     });
     await this.placeOnInvoice(bankAccountId, importId);
@@ -727,43 +735,92 @@ export class ConciliationService {
    */
   async list(companyId: string, filter: ConciliationFilterDto) {
     const account = await this.account(companyId, filter.bankAccountId);
-    const last = await this.prisma.bankStatementLine.findFirst({
-      where: { bankAccountId: account.id },
-      orderBy: { date: 'desc' },
-      select: { date: true },
-    });
-    const to = filter.to ?? (last ? lineDay(last.date) : dayOf(new Date()));
-    // No cartão de crédito, a fatura inteira: a última importada começa na
-    // linha mais antiga dela, que pode ter mais de um mês (CX-7)
-    const invoiceStart =
-      account.kind === 'CREDIT' && !filter.from
-        ? await this.lastInvoiceStart(account.id)
+    // No cartão de crédito, uma fatura por vez (CX-7): a escolhida ou, sem
+    // escolha nem período, a última importada. As linhas são as da
+    // importação dela, que podem ter mais de um mês
+    const shown =
+      account.kind === 'CREDIT' && !filter.from && !filter.to
+        ? await this.prisma.creditCardInvoice.findFirst({
+            where: {
+              bankAccountId: account.id,
+              ...(filter.invoiceId ? { id: filter.invoiceId } : {}),
+            },
+            orderBy: { closingDate: 'desc' },
+            select: { id: true, importId: true },
+          })
         : null;
-    const from =
-      filter.from ??
-      (invoiceStart && invoiceStart < to
-        ? invoiceStart
-        : lineDay(addDays(to, -30)));
-    const lines = await this.prisma.bankStatementLine.findMany({
-      where: {
-        bankAccountId: account.id,
-        date: {
-          gte: new Date(`${from}T00:00:00Z`),
-          lte: new Date(`${to}T00:00:00Z`),
-        },
-      },
-      orderBy: [{ date: 'asc' }, { importedAt: 'asc' }],
-    });
+    if (filter.invoiceId && !shown) {
+      throw new NotFoundException('Fatura não encontrada');
+    }
+    const invoiceLines = shown
+      ? await this.prisma.bankStatementLine.findMany({
+          where: { bankAccountId: account.id, importId: shown.importId },
+          orderBy: [{ date: 'asc' }, { importedAt: 'asc' }],
+        })
+      : [];
+    const byInvoice = invoiceLines.length > 0;
+    const last = byInvoice
+      ? null
+      : await this.prisma.bankStatementLine.findFirst({
+          where: { bankAccountId: account.id },
+          orderBy: { date: 'desc' },
+          select: { date: true },
+        });
+    const to = byInvoice
+      ? lineDay(invoiceLines[invoiceLines.length - 1].date)
+      : (filter.to ?? (last ? lineDay(last.date) : dayOf(new Date())));
+    const from = byInvoice
+      ? lineDay(invoiceLines[0].date)
+      : (filter.from ?? lineDay(addDays(to, -30)));
+    const lines = byInvoice
+      ? invoiceLines
+      : await this.prisma.bankStatementLine.findMany({
+          where: {
+            bankAccountId: account.id,
+            date: {
+              gte: new Date(`${from}T00:00:00Z`),
+              lte: new Date(`${to}T00:00:00Z`),
+            },
+          },
+          orderBy: [{ date: 'asc' }, { importedAt: 'asc' }],
+        });
     const transactionIds = lines
       .map((line) => line.transactionId)
       .filter((id): id is string => !!id);
     const linkedRows = transactionIds.length
       ? await this.prisma.transaction.findMany({
           where: { id: { in: transactionIds } },
-          select: { id: true, description: true },
+          select: { id: true, description: true, subCategoryId: true },
         })
       : [];
     const names = new Map(linkedRows.map((row) => [row.id, row.description]));
+    // No cartão de crédito: as compras da fatura somadas por categoria
+    // (25/12/2026), só das linhas já casadas ou lançadas
+    const categoryOf = new Map(
+      linkedRows.map((row) => [row.id, row.subCategoryId]),
+    );
+    const spent = new Map<string, number>();
+    if (account.kind === 'CREDIT') {
+      for (const line of lines) {
+        if (line.amount >= 0 || !line.transactionId) continue;
+        if (line.status !== 'MATCHED' && line.status !== 'CREATED') continue;
+        const key = categoryOf.get(line.transactionId) ?? '';
+        spent.set(key, (spent.get(key) ?? 0) - line.amount);
+      }
+    }
+    const spentNames = spent.size
+      ? await this.prisma.subCategory.findMany({
+          where: { companyId, id: { in: [...spent.keys()].filter(Boolean) } },
+          select: { id: true, description: true },
+        })
+      : [];
+    const byCategory = [...spent.entries()]
+      .map(([id, value]) => ({
+        id: id || null,
+        name: spentNames.find((row) => row.id === id)?.description ?? null,
+        value,
+      }))
+      .sort((a, b) => b.value - a.value);
     // A parcela reconhecida ou sugerida, ainda não baixada: o nome dela na
     // linha, para a pessoa saber o que vai confirmar
     const receivableIds = lines
@@ -837,6 +894,34 @@ export class ConciliationService {
       ),
     );
     // No cartão de crédito: as faturas importadas e a conta que paga
+    const invoices =
+      account.kind === 'CREDIT'
+        ? await this.prisma.creditCardInvoice.findMany({
+            where: { bankAccountId: account.id },
+            orderBy: { closingDate: 'desc' },
+            take: 12,
+          })
+        : [];
+    // Quantas linhas de cada fatura ainda pedem uma decisão (25/12/2026):
+    // sem nenhuma, a fatura está conferida
+    const counted = invoices.length
+      ? await this.prisma.bankStatementLine.groupBy({
+          by: ['importId', 'status'],
+          where: {
+            bankAccountId: account.id,
+            importId: { in: invoices.map((invoice) => invoice.importId) },
+          },
+          _count: { _all: true },
+        })
+      : [];
+    const countOf = (importId: string, open: boolean) =>
+      counted
+        .filter(
+          (row) =>
+            row.importId === importId &&
+            (!open || row.status === 'UNMATCHED' || row.status === 'SUGGESTED'),
+        )
+        .reduce((sum, row) => sum + row._count._all, 0);
     const credit =
       account.kind === 'CREDIT'
         ? {
@@ -847,13 +932,14 @@ export class ConciliationService {
                 })
               : null,
             creditLimit: account.creditLimit,
-            invoices: (
-              await this.prisma.creditCardInvoice.findMany({
-                where: { bankAccountId: account.id },
-                orderBy: { closingDate: 'desc' },
-                take: 6,
-              })
-            ).map((invoice) => ({
+            // O que a empresa deve no cartão hoje, em centavos: o saldo da
+            // conta com o sinal trocado, como no Controle de caixa
+            debt: -(await this.cashDay.accountBalance(account)),
+            // A fatura na tela; nula quando a pessoa escolheu um período
+            shownInvoiceId: byInvoice ? shown!.id : null,
+            // As compras na tela por categoria, em centavos, da maior à menor
+            byCategory,
+            invoices: invoices.map((invoice) => ({
               id: invoice.id,
               closingDate: lineDay(invoice.closingDate),
               dueDate: lineDay(invoice.dueDate),
@@ -866,6 +952,8 @@ export class ConciliationService {
               total: invoice.total,
               minimumPayment: invoice.minimumPayment,
               importId: invoice.importId,
+              lineCount: countOf(invoice.importId, false),
+              openCount: countOf(invoice.importId, true),
             })),
           }
         : null;
@@ -903,22 +991,6 @@ export class ConciliationService {
       // No sistema e não no extrato (CX-6.4): o que não caiu
       systemOnly: pool.sort((a, b) => a.day.localeCompare(b.day)),
     };
-  }
-
-  /** O primeiro dia da última fatura importada no cartão (CX-7). */
-  private async lastInvoiceStart(bankAccountId: string) {
-    const invoice = await this.prisma.creditCardInvoice.findFirst({
-      where: { bankAccountId },
-      orderBy: { closingDate: 'desc' },
-      select: { importId: true },
-    });
-    if (!invoice) return null;
-    const first = await this.prisma.bankStatementLine.findFirst({
-      where: { bankAccountId, importId: invoice.importId },
-      orderBy: { date: 'asc' },
-      select: { date: true },
-    });
-    return first ? lineDay(first.date) : null;
   }
 
   /**

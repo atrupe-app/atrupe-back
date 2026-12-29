@@ -4,6 +4,7 @@ import { PrismaService } from 'src/config/prisma/prisma.service';
 import { EncryptionService } from '../../shared/services/encryption.service';
 import { MailService } from '../mail/mail.service';
 
+import type { AvisosEquipe, RegistroAvisos } from './atendimento-avisos';
 import type { GapEventPayload } from '../../../atendimento/base/server/bot-contract.mjs';
 import type { WhatsappAlert } from '../../../atendimento/base/server/health.mjs';
 import type { SupportState } from '../../../atendimento/base/server/provision.mjs';
@@ -15,6 +16,10 @@ export const PLATFORM_TENANT = 'plataforma';
 const STATE_KEY = (tenantId: string) => `atendimento.estado.${tenantId}`;
 const PLATFORM_SETTINGS_KEY = 'atendimento.robo.plataforma';
 const CUSTOMER_CONTACT_KEY = 'atendimento.contato.cliente';
+/** Os números da equipe avisados quando o robô passa uma conversa. */
+const TEAM_ALERTS_KEY = 'atendimento.avisos.equipe';
+/** As conversas avisadas que esperam resposta, e o último envio. */
+const ALERT_LOG_KEY = 'atendimento.avisos.registro';
 
 /**
  * O número que os clientes chamam pelo sistema: a caixa escolhida pelo
@@ -167,6 +172,46 @@ export class AtendimentoStore {
       update: { value },
     });
     return next;
+  }
+
+  async loadTeamAlerts(): Promise<AvisosEquipe> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { key: TEAM_ALERTS_KEY },
+    });
+    const value = (row?.value ?? {}) as Partial<AvisosEquipe>;
+    return { numeros: Array.isArray(value.numeros) ? value.numeros : [] };
+  }
+
+  async saveTeamAlerts(value: AvisosEquipe): Promise<void> {
+    const json = value as unknown as Prisma.InputJsonValue;
+    await this.prisma.systemSetting.upsert({
+      where: { key: TEAM_ALERTS_KEY },
+      create: { key: TEAM_ALERTS_KEY, value: json },
+      update: { value: json },
+    });
+  }
+
+  async loadAlertLog(): Promise<RegistroAvisos> {
+    const row = await this.prisma.systemSetting.findUnique({
+      where: { key: ALERT_LOG_KEY },
+    });
+    const value = (row?.value ?? {}) as Partial<RegistroAvisos>;
+    return {
+      pendentes:
+        value.pendentes && typeof value.pendentes === 'object'
+          ? value.pendentes
+          : {},
+      ultimo: value.ultimo ?? null,
+    };
+  }
+
+  async saveAlertLog(value: RegistroAvisos): Promise<void> {
+    const json = value as unknown as Prisma.InputJsonValue;
+    await this.prisma.systemSetting.upsert({
+      where: { key: ALERT_LOG_KEY },
+      create: { key: ALERT_LOG_KEY, value: json },
+      update: { value: json },
+    });
   }
 
   /**

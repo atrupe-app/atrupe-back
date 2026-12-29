@@ -597,6 +597,107 @@ describe('PayableService', () => {
     });
   });
 
+  describe('undoPaymentInstallment de venda cancelada', () => {
+    const motivo =
+      'Cancelado automaticamente pelo cancelamento da ordem de serviço';
+
+    // Desfaz o pagamento da única parcela e devolve o que ficou gravado
+    const desfazer = async (titulo: Record<string, unknown>) => {
+      let gravado = 'PAID';
+      const parcela = {
+        id: mockInstallmentId,
+        payableId: mockPayableId,
+        installmentNumber: 1,
+        amount: 10500,
+        paidAmount: 10500,
+        dueDate: new Date('2026-12-22'),
+        paidDate: new Date('2026-12-18'),
+      };
+      prisma.payableInstallment.findFirst.mockResolvedValue({
+        ...parcela,
+        status: 'PAID',
+      });
+      prisma.payableInstallment.findUnique.mockImplementation(async () => ({
+        ...parcela,
+        status: gravado,
+      }));
+      prisma.payableInstallment.findMany.mockImplementation(async () => [
+        { status: gravado, dueDate: parcela.dueDate },
+      ]);
+      const findUnique = jest.fn().mockResolvedValue({
+        description: 'Venda 374-V1',
+        companyId: mockCompanyId,
+        ...titulo,
+      });
+      prisma.$transaction.mockImplementation((cb: any) =>
+        cb({
+          payable: { findUnique, updateMany: jest.fn() },
+          receivable: { findUnique, updateMany: jest.fn() },
+          payableInstallment: {
+            update: jest.fn(async ({ data }) => {
+              gravado = data.status;
+            }),
+          },
+          transaction: { findFirst: jest.fn().mockResolvedValue(null) },
+        }),
+      );
+
+      const { installment } = await service.undoPaymentInstallment(
+        mockInstallmentId,
+        mockUserId,
+        mockUserName,
+        true,
+      );
+
+      return {
+        parcela: installment.status,
+        titulo: prisma.payable.update.mock.calls.at(-1)[0].data.status,
+        historico:
+          historyService.createPayableHistory.mock.calls.at(-1)[0].changes.after
+            .status,
+      };
+    };
+
+    it('a parcela é cancelada, e não volta a ficar em aberto', async () => {
+      await expect(
+        desfazer({
+          cancelReason: motivo,
+          quotation: { order: { status: 'CANCELED' } },
+        }),
+      ).resolves.toEqual({
+        parcela: 'CANCELED',
+        titulo: 'CANCELED',
+        historico: 'CANCELED',
+      });
+    });
+
+    it('a do título reativado depois do cancelamento reabre', async () => {
+      await expect(
+        desfazer({
+          cancelReason: null,
+          quotation: { order: { status: 'CANCELED' } },
+        }),
+      ).resolves.toEqual({
+        parcela: 'PENDING',
+        titulo: 'PENDING',
+        historico: 'PENDING',
+      });
+    });
+
+    it('a da O.S. que segue de pé reabre', async () => {
+      await expect(
+        desfazer({
+          cancelReason: null,
+          quotation: { order: { status: 'IN_PRODUCTION' } },
+        }),
+      ).resolves.toEqual({
+        parcela: 'PENDING',
+        titulo: 'PENDING',
+        historico: 'PENDING',
+      });
+    });
+  });
+
   // ─── undoCancel ───────────────────────────────────────────────────
 
   describe('undoCancel', () => {

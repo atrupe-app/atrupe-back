@@ -81,6 +81,9 @@ const SEM_VALOR: Record<string, string> = {
   'AssetController.accounts': APOIO,
   // O contador do bem (km, horas, m²) e quem leu: medida, não dinheiro
   'AssetController.readings': 'leituras do contador do bem, sem valor',
+  // Os equipamentos ligados e os que dá para ligar (24/12/2026): só id e
+  // nome
+  'AssetController.links': 'equipamentos ligados: só id e nome',
   'ReportController.findAll':
     'menu de relatórios conforme as permissões da sessão',
   'ReportController.getSalesPermissions':

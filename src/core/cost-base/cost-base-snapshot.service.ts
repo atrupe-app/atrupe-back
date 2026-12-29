@@ -1,10 +1,21 @@
 import { Injectable } from '@nestjs/common';
-import { CostCriterion, Prisma } from '@prisma/client';
+import {
+  AssetUnit,
+  CostCriterion,
+  MaterialPriceRule,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { ASSET_INCLUDE, computeAsset } from '../asset/asset.service';
 import { chargesTotalOf } from '../pricing/pricing-math';
 import { PricingParametersService } from '../pricing/pricing-parameters.service';
 import { activityHoursOf } from '../asset/asset-math';
+import {
+  GroupMember,
+  groupModeRef,
+  groupModes,
+  groupUnitCost,
+} from '../asset/group-cost';
 import {
   employeeTotalsOf,
   PayrollLine,
@@ -15,24 +26,19 @@ import {
   ExpenseShare,
   criterionValueOf,
   defaultCriterionOf,
+  movementsOf,
   shareValueOf,
   sharesOf,
   statsOf,
 } from './engine/expenses';
 import { laborOf } from './engine/labor';
-import {
-  monthOfDate,
-  monthStart,
-  monthsUpTo,
-  referenceMonthOf,
-  shiftMonth,
-} from './engine/months';
+import { monthsUpTo, referenceMonthOf } from './engine/months';
 import { SectorCostItem, SectorInput, sectorCostsOf } from './engine/sectors';
 import { accountCodeOf } from '../financial/nature/account-code';
 
 export { accountCodeOf };
 
-// O realizado: lançado no contas a pagar, fora o cancelado e o provisionado,
+// O realizado do Comparativo: lançado no contas a pagar, fora o cancelado e o provisionado,
 // e fora a folha (o custo dela entra pela mão de obra)
 export const REALIZED_PAYABLE: Prisma.PayableWhereInput = {
   status: { notIn: ['CANCELED', 'PROVISIONED'] },
@@ -90,6 +96,44 @@ export const manualSharesOf = (value: unknown) =>
  * entre equipamentos e a mão de obra. Todas as rotas leem daqui, para cada
  * número ter uma fonte só (SEG-1).
  */
+/** A máquina como a precificação e a composição leem. */
+export type MachineLine = {
+  /** `setup:<id>`, `group:<id>` ou `groupmode:<grupo>~<modo>` */
+  id: string;
+  kind: 'setup' | 'group' | 'groupmode';
+  refId: string;
+  name: string;
+  code: string | null;
+  sector: string | null;
+  unit: AssetUnit;
+  cost: number | null;
+  rule: MaterialPriceRule;
+  price: number | null;
+  profit: number | null;
+};
+
+export type ModePrice = {
+  rule: MaterialPriceRule;
+  price: number | null;
+  profit: number | null;
+};
+
+/** O preço gravado de cada modo do grupo; o que não for preço é descartado. */
+export const modePricesOf = (raw: unknown): Record<string, ModePrice> => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, ModePrice> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const item = value as Record<string, unknown>;
+    out[key] = {
+      rule: item.rule === 'VARIABLE' ? 'VARIABLE' : 'FIXED',
+      price: typeof item.price === 'number' ? item.price : null,
+      profit: typeof item.profit === 'number' ? item.profit : null,
+    };
+  }
+  return out;
+};
+
 @Injectable()
 export class CostBaseSnapshotService {
   constructor(
@@ -99,8 +143,6 @@ export class CostBaseSnapshotService {
 
   async load(companyId: string, today = new Date()) {
     const reference = referenceMonthOf(today);
-    const windowStart = monthStart(shiftMonth(reference, -11));
-    const windowEnd = monthStart(shiftMonth(reference, 1));
 
     const [sectorRows, employees, assetRows, accountRows, settings, workloads] =
       await Promise.all([
@@ -168,8 +210,7 @@ export class CostBaseSnapshotService {
       adminAccounts,
       settings,
       reference,
-      windowStart,
-      windowEnd,
+      today,
       sectorRows,
     );
 
@@ -382,24 +423,45 @@ export class CostBaseSnapshotService {
         priceRule: true,
         salePrice: true,
         profit: true,
+        modePrices: true,
         sector: { select: { name: true } },
       },
     });
-    const byGroup = new Map<string, number[]>();
-    const lines = [];
+    const byGroup = new Map<string, GroupMember[]>();
+    const lines: MachineLine[] = [];
+    // Grupo de uma máquina só não é grupo (18/12/2026): a máquina aparece
+    // com o nome dela, e o grupo passa a valer com a segunda
+    const machinesIn = new Map<string, number>();
+    for (const { row } of snapshot.assets) {
+      if (row.groupId && row.detailed && row.setups.length) {
+        machinesIn.set(row.groupId, (machinesIn.get(row.groupId) ?? 0) + 1);
+      }
+    }
+    const alone = (groupId: string | null) =>
+      !!groupId && machinesIn.get(groupId) === 1;
     for (const { row } of snapshot.assets) {
       const computed = computeAsset(
         row,
         snapshot.today,
         poolShare.get(row.id) ?? 0,
       );
-      if (row.groupId) {
-        if (computed.unitCost !== null) {
-          byGroup.set(row.groupId, [
-            ...(byGroup.get(row.groupId) ?? []),
-            computed.unitCost,
-          ]);
-        }
+      if (row.groupId && !(alone(row.groupId) && row.setups.length)) {
+        byGroup.set(row.groupId, [
+          ...(byGroup.get(row.groupId) ?? []),
+          {
+            unitCost: computed.unitCost,
+            productivity: computed.productivity,
+            // Só o bem detalhado trabalha por configuração
+            setups: row.detailed
+              ? row.setups.map((setup) => ({
+                  name: setup.name,
+                  unit: setup.unit,
+                  unitCost: computed.setupUnitCosts.get(setup.id) ?? null,
+                  productivity: setup.monthlyProductivity,
+                }))
+              : [],
+          },
+        ]);
         continue;
       }
       if (!row.detailed) continue;
@@ -419,25 +481,47 @@ export class CostBaseSnapshotService {
         });
       }
     }
-    const groupLines = groups.map((group) => {
-      const costs = byGroup.get(group.id) ?? [];
-      return {
-        id: `group:${group.id}`,
-        kind: 'group' as const,
-        refId: group.id,
-        name: group.name,
-        code: null as string | null,
-        sector: group.sector?.name ?? null,
-        unit: group.unit,
-        cost: costs.length
-          ? Math.round(
-              costs.reduce((sum, value) => sum + value, 0) / costs.length,
-            )
-          : null,
-        rule: group.priceRule,
-        price: group.salePrice ?? null,
-        profit: group.profit ?? null,
-      };
+    // O grupo: o custo somado dividido pelo volume somado (18/12/2026). O
+    // grupo de máquinas com configuração responde por modo de trabalho; o
+    // de bens sem configuração (veículos), com uma linha só
+    const groupLines = groups.flatMap((group): MachineLine[] => {
+      const members = byGroup.get(group.id) ?? [];
+      const modes = groupModes(members);
+      if (modes.length) {
+        const prices = modePricesOf(group.modePrices);
+        return modes.map((mode) => {
+          const ref = groupModeRef(group.id, mode.key);
+          const saved = prices[mode.key];
+          return {
+            id: `groupmode:${ref}`,
+            kind: 'groupmode' as const,
+            refId: ref,
+            name: `${group.name} · ${mode.name}`,
+            code: null,
+            sector: group.sector?.name ?? null,
+            unit: mode.unit as AssetUnit,
+            cost: mode.cost,
+            rule: saved?.rule ?? 'FIXED',
+            price: saved?.price ?? null,
+            profit: saved?.profit ?? null,
+          };
+        });
+      }
+      return [
+        {
+          id: `group:${group.id}`,
+          kind: 'group' as const,
+          refId: group.id,
+          name: group.name,
+          code: null,
+          sector: group.sector?.name ?? null,
+          unit: group.unit,
+          cost: groupUnitCost(members),
+          rule: group.priceRule,
+          price: group.salePrice ?? null,
+          profit: group.profit ?? null,
+        },
+      ];
     });
     return [...lines, ...groupLines];
   }
@@ -504,57 +588,42 @@ export class CostBaseSnapshotService {
       allocations: Prisma.JsonValue;
     }[],
     reference: string,
-    windowStart: Date,
-    windowEnd: Date,
+    today: Date,
     sectors: SectorRow[],
   ) {
     const ids = accounts.map((account) => account.id);
-    const [payables, firsts] = ids.length
-      ? await Promise.all([
-          this.prisma.payable.findMany({
-            where: {
+    // A média usa o pago, parcela por parcela, no mês do pagamento; o
+    // vencido e não pago vai só como aviso (Maicol, 24/12/2026)
+    const installments = ids.length
+      ? await this.prisma.payableInstallment.findMany({
+          where: {
+            status: { in: ['PAID', 'PROVISIONED', 'PENDING', 'OVERDUE'] },
+            payable: {
               companyId,
               subCategoryId: { in: ids },
-              referenceDate: { gte: windowStart, lt: windowEnd },
-              ...REALIZED_PAYABLE,
+              status: { not: 'CANCELED' },
+              expenseSource: { not: 'EMPLOYEE' },
             },
-            select: {
-              subCategoryId: true,
-              referenceDate: true,
-              totalAmount: true,
-            },
-          }),
-          this.prisma.payable.groupBy({
-            by: ['subCategoryId'],
-            where: {
-              companyId,
-              subCategoryId: { in: ids },
-              referenceDate: { lt: windowEnd },
-              ...REALIZED_PAYABLE,
-            },
-            _min: { referenceDate: true },
-          }),
-        ])
-      : [[], []];
-
-    const byAccount = new Map<string, Map<string, number>>();
-    for (const payable of payables) {
-      const months = byAccount.get(payable.subCategoryId!) ?? new Map();
-      const month = monthOfDate(payable.referenceDate);
-      // O contas a pagar guarda centavos (Float), como a base de custos
-      // calcula. O "× 100" de 20/10 partia de "reais" e deixava a despesa
-      // administrativa 100 vezes maior (corrigido em 17/11/2026)
-      months.set(
-        month,
-        (months.get(month) ?? 0) + Math.round(payable.totalAmount),
-      );
-      byAccount.set(payable.subCategoryId!, months);
-    }
-    const firstMonth = new Map(
-      firsts.map((row) => [
-        row.subCategoryId,
-        row._min.referenceDate ? monthOfDate(row._min.referenceDate) : null,
-      ]),
+          },
+          select: {
+            status: true,
+            dueDate: true,
+            paidDate: true,
+            provisionDate: true,
+            amount: true,
+            paidAmount: true,
+            additionalFee: true,
+            payable: { select: { subCategoryId: true } },
+          },
+        })
+      : [];
+    const movements = movementsOf(
+      installments.map(({ payable, ...row }) => ({
+        ...row,
+        accountId: payable.subCategoryId!,
+      })),
+      today,
+      reference,
     );
     const settingOf = new Map(settings.map((row) => [row.subCategoryId, row]));
     const productive = new Map(
@@ -564,9 +633,10 @@ export class CostBaseSnapshotService {
     );
 
     const list = accounts.map((account) => {
+      const movement = movements.get(account.id);
       const stats = statsOf(
-        byAccount.get(account.id) ?? new Map(),
-        firstMonth.get(account.id) ?? null,
+        movement?.byMonth ?? new Map(),
+        movement?.firstMonth ?? null,
         reference,
       );
       const setting = settingOf.get(account.id);
@@ -593,6 +663,12 @@ export class CostBaseSnapshotService {
         name: account.description ?? '',
         chartAccount: accountCodeOf(account.nature, account.code),
         ...stats,
+        overdue: movement?.overdue ?? 0,
+        // O pago em cada um dos doze meses até o de referência, do mais
+        // antigo ao mais novo: a linha do tempo da conta (25/12/2026)
+        months: monthsUpTo(reference, 12)
+          .reverse()
+          .map((month) => movement?.byMonth.get(month) ?? 0),
         criterion,
         manualValue,
         referenceValue,

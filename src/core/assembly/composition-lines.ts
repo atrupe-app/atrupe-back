@@ -55,6 +55,60 @@ export const resourceIdsOf = (lines: Pick<LineRow, 'options'>[]) => [
 ];
 
 /**
+ * Uma linha só de impressão (18/12/2026): a linha de print acerta a fórmula
+ * pela configuração escolhida e, quando a impressora tem a outra (cor ou
+ * preto), devolve também a linha irmã para criar junto.
+ */
+export const PRINT_FORMULAS: FormulaKey[] = ['PRINT_COLOR', 'PRINT_BLACK'];
+
+/** Só o produto do tipo Gráfica tem impressão (Maicol, 19/12/2026). */
+export const PRINT_ONLY_SHEET =
+  'A impressão só entra em Produto de gráfica. Troque o tipo do produto em Informações gerais.';
+
+export type PrintPair = {
+  formula: 'PRINT_COLOR' | 'PRINT_BLACK';
+  sibling: {
+    formula: 'PRINT_COLOR' | 'PRINT_BLACK';
+    resourceId: string;
+  } | null;
+} | null;
+
+export const isPrintLine = (dto: CreateLineDto) =>
+  !!dto.formula &&
+  PRINT_FORMULAS.includes(dto.formula) &&
+  dto.resourceIds.length === 1;
+
+export const printLineDtos = <T extends CreateLineDto>(
+  dto: T,
+  pair: PrintPair,
+  hasFormula: (formula: FormulaKey) => boolean,
+): { main: T; sibling: T | null } => {
+  if (!pair) return { main: dto, sibling: null };
+  const base = dto.name.trim();
+  const label = (formula: FormulaKey) =>
+    formula === 'PRINT_BLACK' ? `${base} · preto` : `${base} · cor`;
+  const wanted = pair.sibling && !hasFormula(pair.sibling.formula);
+  return {
+    main: {
+      ...dto,
+      formula: pair.formula,
+      name: wanted ? label(pair.formula) : dto.name,
+    },
+    sibling:
+      wanted && pair.sibling
+        ? {
+            ...dto,
+            formula: pair.sibling.formula,
+            resourceIds: [pair.sibling.resourceId],
+            name: label(pair.sibling.formula),
+            fieldName: undefined,
+            fieldDefault: undefined,
+          }
+        : null,
+  };
+};
+
+/**
  * A linha nova (IP-31), pronta para gravar com o dono. Em LIST nasce sem
  * escolhida, com o vendedor informando, sem perda e sem mínimo (IP-8); nos
  * outros modos, a primeira opção é a escolhida.

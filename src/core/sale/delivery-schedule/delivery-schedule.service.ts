@@ -17,6 +17,10 @@ import { DeliveryScheduleFitlerDto } from './dto/filter.dto';
 import { consumeSale } from '../../stock/stock-consumption';
 import { compositionMeasure } from '../quotation/quotation-items.service';
 import {
+  billedInOldSystem,
+  oldSystemTitleIds,
+} from '../quotation/old-system-title';
+import {
   parseProjectDayBoundary,
   toProjectDateKey,
 } from '../../fiscal/utils/project-date.util';
@@ -54,6 +58,10 @@ const itemsOf = (
     description: string | null;
     quantity: number;
     items: { quantity: number; width: number | null; height: number | null }[];
+    lines?: {
+      name: string;
+      product: { items: { sectorId: string | null }[] } | null;
+    }[];
   }[],
   tasks: {
     id: string;
@@ -82,6 +90,15 @@ const itemsOf = (
         status: task.status,
         notes: task.notes ?? null,
         prevStatus: task.prevStatus ?? null,
+        // O que este setor faz a mais neste item: os complementos da etapa
+        // dele (20/12/2026). Dois do mesmo setor ficam no mesmo ícone
+        complements: (product.lines ?? [])
+          .filter(
+            (line) =>
+              !!task.sectorId &&
+              line.product?.items[0]?.sectorId === task.sectorId,
+          )
+          .map((line) => line.name),
         // A etapa do item que se troca na agenda (LITE): a rota é
         // sale/production-stage/item/:id
         editable,
@@ -236,6 +253,23 @@ export class DeliveryScheduleService {
                             createdAt: 'asc',
                           },
                         },
+                        // Os complementos do item e a etapa de cada um
+                        lines: {
+                          where: { product: { isComplement: true } },
+                          orderBy: { createdAt: 'asc' },
+                          select: {
+                            name: true,
+                            product: {
+                              select: {
+                                items: {
+                                  orderBy: { position: 'asc' },
+                                  take: 1,
+                                  select: { sectorId: true },
+                                },
+                              },
+                            },
+                          },
+                        },
                       },
                       orderBy: {
                         createdAt: 'asc',
@@ -302,13 +336,21 @@ export class DeliveryScheduleService {
       const deliveriesWithFinancial = await Promise.all(
         deliveries.map(async (delivery) => {
           let getData = null;
+          const sale = delivery.order?.quotation;
+          // Já cobrada no sistema antigo: as parcelas são as do título de lá,
+          // mesmo com uma cobrança repetida aqui, e a agenda não oferece
+          // "Faturar" (24/12/2026)
+          const oldTitles =
+            sale && delivery.order.isImported
+              ? await oldSystemTitleIds(this.prisma, sale.id)
+              : [];
           // Pelo orçamento: a busca é por `quotationId`. Ia o id do título, a
           // busca não achava nada e o "Editar parcelas" da agenda não abria
           // (Start atualizado 01/12/2026, item 1)
-          if (delivery.order?.quotation?.receivable?.[0]) {
-            getData = await this.getFinancialDataById(
-              delivery.order.quotation.id,
-            );
+          if (oldTitles.length) {
+            getData = await this.getFinancialDataById(sale.id, oldTitles);
+          } else if (sale?.receivable?.[0]) {
+            getData = await this.getFinancialDataById(sale.id);
           }
           // O dia da entrega marcada, no horário de São Paulo (a agenda
           // grava a data com horário); sem ela, o dia em que a venda entrou
@@ -346,7 +388,7 @@ export class DeliveryScheduleService {
 
             financial: {
               billed: delivery.order?.quotation
-                ? delivery.order.quotation.receivable.length > 0
+                ? delivery.order.quotation.receivable.length > 0 || !!getData
                 : false,
               data: getData,
             },
@@ -502,11 +544,10 @@ export class DeliveryScheduleService {
     });
   }
 
-  async getFinancialDataById(quotationId: string) {
+  /** As parcelas da venda; com `titleIds`, as desses títulos. */
+  async getFinancialDataById(quotationId: string, titleIds?: string[]) {
     const receivables = await this.prisma.receivable.findMany({
-      where: {
-        quotationId: quotationId,
-      },
+      where: titleIds ? { id: { in: titleIds } } : { quotationId },
       select: {
         id: true,
         totalAmount: true,
@@ -644,14 +685,17 @@ export class DeliveryScheduleService {
       });
 
       if (!deliverySchedule) {
-        throw new NotFoundException('Delivery Schedule not found');
+        throw new NotFoundException('Agendamento de entrega não encontrado.');
       }
 
+      // Já cobrada, aqui ou no sistema antigo, vai a Finalizados; senão, a
+      // "A faturar", que o Start não tem
+      const billed =
+        deliverySchedule.quotation.receivable.length > 0 ||
+        (await billedInOldSystem(this.prisma, deliverySchedule.quotation.id));
+
       const finished = await this.prisma.$transaction(async (prisma) => {
-        const status =
-          deliverySchedule.quotation.receivable.length > 0
-            ? 'DONE'
-            : 'FINISHED';
+        const status = billed ? 'DONE' : 'FINISHED';
         try {
           await prisma.deliverySchedule.update({
             where: { id },
@@ -667,7 +711,7 @@ export class DeliveryScheduleService {
           });
         } catch (error) {
           throw new InternalServerErrorException(
-            'Failed to update delivery schedule and order status',
+            'Não foi possível atualizar o agendamento de entrega e a situação da ordem.',
             {
               cause: error,
             },
@@ -690,7 +734,7 @@ export class DeliveryScheduleService {
         throw error;
       }
       throw new InternalServerErrorException(
-        'An unexpected error occurred while finishing delivery schedule',
+        'Não foi possível concluir o agendamento de entrega.',
         {
           cause: error,
         },

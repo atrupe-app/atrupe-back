@@ -304,6 +304,30 @@ export class CreateProductDto {
   })
   minQuantity?: number | null;
 
+  // Gráfica rápida (20/12/2026): o tamanho da peça muda a cada pedido
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({
+    description:
+      'Impressão personalizada sem tamanho fixo: o vendedor informa a medida da peça no orçamento',
+  })
+  freePieceSize?: boolean;
+
+  // Complemento (20/12/2026): o que se acrescenta a um item depois de
+  // lançado; fica fora da lista de produtos e da busca do orçamento
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({ description: 'É um complemento de outros produtos' })
+  isComplement?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({
+    description:
+      'O complemento usa a medida e a quantidade do item em que entra',
+  })
+  complementFollowsItem?: boolean;
+
   @IsBoolean()
   @ApiPropertyOptional({
     description: 'Indica se é possível editar descrição',

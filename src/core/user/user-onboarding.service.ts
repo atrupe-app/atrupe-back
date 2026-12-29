@@ -10,9 +10,11 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { CompleteRegistrationDto } from './dto/complete-registration.dto';
 import { EditClientDto } from './dto/edit-client.dto';
 import * as argon2 from 'argon2';
+import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { MailerService } from '@nestjs-modules/mailer';
 import { CompanyService } from '../company/company.service';
+import { originOfVerification, saveCompanyOrigin } from './signup-origin';
 import { CreateCompanyDto } from '../company/dto/create-company.dto';
 
 @Injectable()
@@ -127,6 +129,15 @@ export class UserOnboardingService {
       );
       createdCompanyId = company.id;
       this.logger.log('Company created successfully');
+
+      // A origem do cadastro incompleto acompanha a conta efetivada.
+      await saveCompanyOrigin(
+        this.prisma,
+        company.id,
+        originOfVerification(mailVerification),
+      ).catch((error) =>
+        this.logger.warn(`Origem do cadastro não gravada: ${error}`),
+      );
 
       // O usuário foi gravado com o e-mail normalizado, e o primeiro acesso o
       // procura pelo e-mail exato.
@@ -375,12 +386,34 @@ export class UserOnboardingService {
         });
 
         if (customer.user && customer.user.length > 0) {
+          const owner = customer.user[0];
+          const emailChanged =
+            owner.email.trim().toLowerCase() !==
+            editClientDto.email.trim().toLowerCase();
           await this.prisma.user.update({
-            where: { id: customer.user[0].id },
+            where: { id: owner.id },
             data: {
               name: editClientDto.userName,
               email: editClientDto.email,
               phone: editClientDto.phone,
+              // A troca do e-mail de entrada pelo suporte (17/12/2026), de
+              // quem perdeu o e-mail ou a conta do Google ou da Microsoft: o
+              // provedor do e-mail antigo deixa de entrar nesta conta. Na
+              // conta que ainda não tem senha, a senha aleatória é trocada
+              // por outra, e isso encerra as sessões abertas: a pessoa cria
+              // a senha pelo "Esqueci minha senha", com o e-mail novo.
+              ...(emailChanged
+                ? {
+                    identities: { deleteMany: {} },
+                    ...(owner.passwordSetAt
+                      ? {}
+                      : {
+                          password: await argon2.hash(
+                            randomBytes(32).toString('base64url'),
+                          ),
+                        }),
+                  }
+                : {}),
             },
           });
         }

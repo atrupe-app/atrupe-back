@@ -1,12 +1,14 @@
 import { HasAnyPermission } from 'src/core/auth/abac/has-any-permission.decorator';
 import { HasPermission } from 'src/core/auth/abac/has-permission.decorator';
 import { PermissionsGuard } from 'src/core/auth/abac/permissions.guard';
+import { AbacService } from 'src/core/auth/abac/abac.service';
 import {
   Controller,
   Get,
   Body,
   Patch,
   Post,
+  Put,
   Param,
   Delete,
   UseGuards,
@@ -14,7 +16,11 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { ProductionStageService, StageActor } from './production-stage.service';
+import {
+  ProductionStageService,
+  SectorViewer,
+  StageActor,
+} from './production-stage.service';
 import { UpdateProductionStageDto } from './dto/update-production-stage.dto';
 import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { FeatureGuard } from 'src/core/plan/guards/feature.guard';
@@ -24,6 +30,7 @@ import {
   FinishAllStagesDto,
   AddScheduleStageDto,
   WorkListQueryDto,
+  SectorManagerDto,
 } from './dto/item-stage.dto';
 
 const RESOURCE = 'production-stage';
@@ -34,6 +41,15 @@ const actorOf = (req: any): StageActor => ({
   userId: req.user?.userId ?? null,
 });
 
+// Quem pede, para o acesso por setor (26/12/2026)
+const viewerOf = (req: any): SectorViewer => ({
+  companyId: req.user.companyId,
+  userId: req.user?.userId ?? null,
+  role: req.user?.role ?? null,
+  isAdmin: !!req.user?.isAdmin,
+  isSystemAdmin: !!req.user?.isSystemAdmin,
+});
+
 @ApiTags('Estágios de produção - Agenda de entrega')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
@@ -41,7 +57,21 @@ const actorOf = (req: any): StageActor => ({
 export class ProductionStageController {
   constructor(
     private readonly productionStageService: ProductionStageService,
+    private readonly abac: AbacService,
   ) {}
+
+  // Quem pede, com a permissão do cargo de ver todos os gerenciadores
+  // (como "ver vendas de outros vendedores" no comercial; 26/12/2026)
+  private async viewer(req: any): Promise<SectorViewer> {
+    return {
+      ...viewerOf(req),
+      seesAll: await this.abac.hasPermission(
+        req.user,
+        'view',
+        'production:all_managers',
+      ),
+    };
+  }
 
   // @Post()
   // @ApiOperation({ summary: 'Criar um estágio de produção' })
@@ -63,8 +93,43 @@ export class ProductionStageController {
   @UseGuards(FeatureGuard)
   @RequiresFeature('delivery_production_stages')
   @ApiOperation({ summary: 'Os trabalhos dos setores (lista do LITE)' })
-  workList(@Req() req, @Query() query: WorkListQueryDto) {
-    return this.productionStageService.workList(req.user.companyId, query);
+  async workList(@Req() req, @Query() query: WorkListQueryDto) {
+    return this.productionStageService.workList(
+      req.user.companyId,
+      query,
+      await this.viewer(req),
+    );
+  }
+
+  // Os gerenciadores do LITE (26/12/2026), em Configurações: um por setor,
+  // com quem acessa. Antes de ':id'
+  @Get('managers')
+  @HasPermission('view', 'company_settings:sectors')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('delivery_production_stages')
+  @ApiOperation({ summary: 'Os gerenciadores de produção e quem acessa' })
+  accessConfig(@Req() req) {
+    return this.productionStageService.accessConfig(req.user.companyId);
+  }
+
+  @Put('managers/:id')
+  @HasPermission('edit', 'company_settings:sectors')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('delivery_production_stages')
+  @ApiOperation({ summary: 'Grava o nome, a situação e quem acessa' })
+  saveManager(
+    @Req() req,
+    @Param('id') id: string,
+    @Body() dto: SectorManagerDto,
+  ) {
+    return this.productionStageService.saveManager(req.user.companyId, id, dto);
+  }
+
+  @Get('item/:id/history')
+  @HasPermission('view', 'production:delivery_schedule')
+  @ApiOperation({ summary: 'O histórico das ações na etapa do item' })
+  itemHistory(@Req() req, @Param('id') id: string) {
+    return this.productionStageService.itemHistory(id, req.user.companyId);
   }
 
   @Get(':id')
@@ -100,7 +165,7 @@ export class ProductionStageController {
   @ApiOperation({
     summary: 'Trocar o estado da etapa de um item na agenda (§4.7)',
   })
-  updateItem(
+  async updateItem(
     @Req() req,
     @Param('id') id: string,
     @Body() dto: UpdateItemStageDto,
@@ -110,6 +175,7 @@ export class ProductionStageController {
       dto,
       req.user.companyId,
       actorOf(req),
+      await this.viewer(req),
     );
   }
 

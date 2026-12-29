@@ -33,7 +33,11 @@ describe('ProductVariationController', () => {
         granted.has(`${resource}:${action}`),
       ),
     };
-    controller = new ProductVariationController(service as any, abac as any);
+    controller = new ProductVariationController(
+      service as any,
+      abac as any,
+      { syncLine: jest.fn().mockResolvedValue(undefined) } as any,
+    );
   });
 
   const handler = (name: keyof ProductVariationController) =>

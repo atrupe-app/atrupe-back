@@ -1,4 +1,4 @@
-import { PaymentStatus } from '@prisma/client';
+import { OrderStatus, PaymentStatus } from '@prisma/client';
 
 type ParcelaComPagamento = {
   status: PaymentStatus | string;
@@ -51,4 +51,32 @@ export function resolveTitleStatus(
   }
 
   return null;
+}
+
+/** O que é preciso ler do título para saber se ele caiu junto com a O.S. */
+type TituloDaVenda = {
+  cancelReason: string | null;
+  quotation: { order: { status: OrderStatus } | null } | null;
+};
+
+/**
+ * Status da parcela depois de desfeito o pagamento dela.
+ *
+ * Cancelar a O.S. mantém paga a parcela já recebida e grava o motivo no
+ * título (ALT-7). Desfeito o pagamento, não sobra venda para receber: a
+ * parcela é cancelada. Devolvê-la a PENDING deixava em aberto, e depois em
+ * atraso, a conta de uma O.S. que não existe mais.
+ *
+ * O motivo separa esse título do que alguém reativou depois do cancelamento
+ * ("Desfazer cancelamento" apaga o motivo): ali a conta continua valendo, e
+ * desfazer o pagamento só reabre a parcela.
+ */
+export function resolveStatusAfterUndo(
+  titulo: TituloDaVenda | null | undefined,
+): PaymentStatus {
+  const canceladoComAOrdem =
+    titulo?.quotation?.order?.status === OrderStatus.CANCELED &&
+    !!titulo.cancelReason;
+
+  return canceladoComAOrdem ? PaymentStatus.CANCELED : PaymentStatus.PENDING;
 }

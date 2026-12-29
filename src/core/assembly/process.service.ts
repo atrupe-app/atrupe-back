@@ -31,6 +31,8 @@ import {
   integerCheck,
   lineUpdateData,
   newLineData,
+  isPrintLine,
+  printLineDtos,
   newOptionData,
   removeOptionData,
   resourceIdsOf,
@@ -51,6 +53,7 @@ import {
   ProcessSimulationDto,
   UpdateProcessDto,
   UsualNextDto,
+  ClosedPriceDto,
 } from './dto/process.dto';
 import {
   computeAssembly,
@@ -63,6 +66,8 @@ import {
   normalizeName,
 } from './engine/formula';
 import { EngineAssembly, EngineBlock } from './engine/types';
+import { ClosedPrice, closedPriceOf } from './closed-price';
+import { ensureComplementProcesses } from './complement-process';
 import { BASE_RULES, mergeRules, rulesByPosition, rulesOf } from './sale-rules';
 
 export const PROCESS_NOT_FOUND = 'Processo não encontrado';
@@ -109,6 +114,20 @@ const LIST_INCLUDE = {
 } satisfies Prisma.ProcessInclude;
 
 type Measure = { quantity: number; width: number; height: number };
+
+/** A marca de complemento do processo: o produto e se já vende por ele. */
+const complementOf = (row: {
+  complementProductId: string | null;
+  complementApprovedAt: Date | null;
+  closedPrice: unknown;
+}) =>
+  row.complementProductId
+    ? {
+        productId: row.complementProductId,
+        approved: !!row.complementApprovedAt,
+        closedPrice: closedPriceOf(row.closedPrice),
+      }
+    : null;
 
 const bad = (message: string): never => {
   throw new BadRequestException(message);
@@ -243,6 +262,11 @@ export class ProcessService {
     filter: ProcessFilterDto,
     options: { onlyActive: boolean },
   ) {
+    // Todo complemento tem o processo dele (23/12/2026): o criado depois da
+    // subida para o PRO ganha o seu aqui, na leitura do cadastro
+    if (!options.onlyActive) {
+      await ensureComplementProcesses(this.prisma, companyId);
+    }
     const page = filter.page ?? 1;
     const limit = Math.min(filter.limit ?? 50, PROCESS_PAGE_LIMIT);
     const inactive = !options.onlyActive && filter.status === 'inativos';
@@ -286,6 +310,7 @@ export class ProcessService {
         incomplete:
           !row.lines.length || row.lines.some((line) => !line._count.options),
         isActive: row.isActive,
+        complement: complementOf(row),
         usedIn: linked.get(row.id)?.size ?? 0,
       })),
       page,
@@ -621,6 +646,97 @@ export class ProcessService {
     return { id, isActive };
   }
 
+  /**
+   * Aprova o processo do complemento para a venda, ou volta atrás (Maicol,
+   * 23/12/2026). Aprovado, o complemento vende pela conta do processo; sem
+   * aprovar, pelo preço e pelas tabelas do cadastro, como o produto com a
+   * composição em montagem. Só aprova o processo completo.
+   */
+  async setComplementApproval(
+    companyId: string,
+    id: string,
+    approved: boolean,
+  ) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: {
+        id: true,
+        complementProductId: true,
+        lines: { select: { _count: { select: { options: true } } } },
+      },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (!row.complementProductId) {
+      bad('Este processo não é de um complemento');
+    }
+    if (
+      approved &&
+      (!row.lines.length || row.lines.some((line) => !line._count.options))
+    ) {
+      bad(
+        'Monte o processo antes de aprovar: ele precisa de pelo menos uma linha, e toda linha com recurso',
+      );
+    }
+    const updated = await this.prisma.process.update({
+      where: { id },
+      data: { complementApprovedAt: approved ? new Date() : null },
+      select: { id: true, complementApprovedAt: true },
+    });
+    return { id, approved: !!updated.complementApprovedAt };
+  }
+
+  /**
+   * Grava o valor fechado por faixa do complemento (23/12/2026); sem
+   * faixas, a tabela sai e o complemento volta ao preço de antes.
+   */
+  async setClosedPrice(companyId: string, id: string, dto: ClosedPriceDto) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: { id: true, complementProductId: true },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (!row.complementProductId) {
+      bad('Este processo não é de um complemento');
+    }
+    const fieldName = dto.fieldName.trim();
+    const froms = dto.tiers.map((tier) => tier.from);
+    if (new Set(froms).size !== froms.length) {
+      bad('Duas faixas começam no mesmo número');
+    }
+    if (dto.tiers.length && !fieldName) {
+      bad('Informe o nome do campo que o vendedor preenche');
+    }
+    if (dto.limit && dto.tiers.some((tier) => tier.from > dto.limit!)) {
+      bad('Há faixa começando acima do limite');
+    }
+    const closedPrice: ClosedPrice | null = dto.tiers.length
+      ? {
+          fieldName,
+          limit: dto.limit ?? null,
+          tiers: [...dto.tiers]
+            .sort((a, b) => a.from - b.from)
+            .map((tier) => ({ from: tier.from, price: tier.price })),
+        }
+      : null;
+    // Com a tabela, a quantidade é a informada na venda (as apostilas), e
+    // não a do item (as folhas impressas)
+    await this.prisma.$transaction([
+      this.prisma.process.update({
+        where: { id },
+        data: { closedPrice: closedPrice ?? Prisma.DbNull },
+      }),
+      ...(closedPrice
+        ? [
+            this.prisma.product.update({
+              where: { id: row.complementProductId! },
+              data: { complementFollowsItem: false },
+            }),
+          ]
+        : []),
+    ]);
+    return { id, closedPrice };
+  }
+
   /** O par "vem depois de" (FL-7), guardado uma vez. */
   async setUsualNext(companyId: string, dto: UsualNextDto) {
     if (dto.fromProcessId === dto.toProcessId) {
@@ -649,19 +765,35 @@ export class ProcessService {
 
   /* ----------------------------------------------------------------- linhas */
 
-  async addLine(companyId: string, id: string, dto: CreateLineDto) {
+  async addLine(companyId: string, id: string, input: CreateLineDto) {
     const process = await this.processForWrite(companyId, id);
-    const { line, options } = newLineData(dto, {
-      resources: await this.resources.resolve(companyId, dto.resourceIds),
+    // A impressão entra uma vez: a cor e o preto da impressora vêm juntos
+    const pair = isPrintLine(input)
+      ? await this.resources.printPair(companyId, input.resourceIds[0])
+      : null;
+    const taken = pair?.sibling
+      ? await this.prisma.assemblyLine.count({
+          where: { processId: id, formula: pair.sibling.formula },
+        })
+      : 0;
+    const { main: dto, sibling } = printLineDtos(input, pair, () => taken > 0);
+    const ctx = {
+      resources: await this.resources.resolve(companyId, [
+        ...dto.resourceIds,
+        ...(sibling?.resourceIds ?? []),
+      ]),
       sectorSaleUnit: process.sector.saleUnit,
       formulaIds: new Set(process.formulas.map((formula) => formula.id)),
-    });
+    };
+    const { line, options } = newLineData(dto, ctx);
+    const extra = sibling ? newLineData(sibling, ctx) : null;
 
     await this.prisma.$transaction(async (tx) => {
       const last = await tx.assemblyLine.aggregate({
         where: { processId: id },
         _max: { position: true },
       });
+      const position = (last._max.position ?? -1) + 1;
       const fieldName = line.fieldName
         ? await this.ensureField(tx, process, line.fieldName, dto.fieldDefault)
         : null;
@@ -670,10 +802,21 @@ export class ProcessService {
           ...line,
           fieldName,
           processId: id,
-          position: (last._max.position ?? -1) + 1,
+          position,
           options: { create: options },
         },
       });
+      if (extra) {
+        await tx.assemblyLine.create({
+          data: {
+            ...extra.line,
+            fieldName: null,
+            processId: id,
+            position: position + 1,
+            options: { create: extra.options },
+          },
+        });
+      }
     });
     return {
       id: line.id,
@@ -1028,6 +1171,7 @@ export class ProcessService {
       taskType: row.taskType,
       sellerInstructions: row.sellerInstructions,
       isActive: row.isActive,
+      complement: complementOf(row),
       category: categoryOf(row),
       rules: rulesOf(row.rules),
     };

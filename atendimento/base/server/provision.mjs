@@ -41,6 +41,7 @@ export const ADAPTER_SUBSCRIPTIONS = ["message_created", "conversation_updated",
  */
 export const KIT_LABELS = [
   { title: "robo-passou", description: "O robô passou a conversa para a equipe", color: "#64748B" },
+  { title: "aguardando-equipe", description: "A pessoa espera alguém da equipe: responda para sair da fila", color: "#DC2626" },
   { title: "grupo", description: "Conversa de um grupo do WhatsApp", color: "#0EA5E9" },
   { title: "celular", description: "Alguém respondeu pelo celular do número", color: "#F59E0B" },
 ];

@@ -34,7 +34,7 @@ export class FilesController {
     if (file) {
       return await this.filesService.uploadFilesS3(file);
     } else {
-      throw new BadRequestException('file not found');
+      throw new BadRequestException('Arquivo não encontrado.');
     }
   }
 }

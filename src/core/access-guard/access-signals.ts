@@ -105,11 +105,66 @@ export const DEFAULT_CONFIG: GuardConfig = {
   exportsMinutes: 10,
 };
 
-const whole = (value: unknown, fallback: number, min: number, max: number) => {
+type NumberKey = Exclude<keyof GuardConfig, 'modes'>;
+
+/**
+ * A faixa aceita de cada número e o nome dele na tela do Super Admin. Fora
+ * da faixa, o salvar é recusado dizendo qual campo e qual faixa (antes o
+ * número voltava ao padrão em silêncio e a tela dizia "salva", 21/12/2026).
+ */
+export const NUMBER_RANGES: Record<
+  NumberKey,
+  { min: number; max: number; label: string }
+> = {
+  pagingCount: { min: 2, max: 1000, label: 'Páginas rápidas: quantas páginas' },
+  pagingSeconds: {
+    min: 1,
+    max: 600,
+    label: 'Páginas rápidas: em quantos segundos',
+  },
+  perMinute: { min: 30, max: 100000, label: 'Requisições por minuto' },
+  pageLimit: {
+    min: 10,
+    max: 100000,
+    label: 'Registros por página, no máximo',
+  },
+  modulesCount: { min: 2, max: 100, label: 'Vários módulos: quantos módulos' },
+  modulesSeconds: {
+    min: 5,
+    max: 3600,
+    label: 'Vários módulos: em quantos segundos',
+  },
+  exportsCount: { min: 1, max: 1000, label: 'Exportações: mais de quantas' },
+  exportsMinutes: {
+    min: 1,
+    max: 1440,
+    label: 'Exportações: em quantos minutos',
+  },
+};
+
+const NUMBER_KEYS = Object.keys(NUMBER_RANGES) as NumberKey[];
+
+const inRange = (value: unknown, key: NumberKey) => {
   const number = Number(value);
-  return Number.isInteger(number) && number >= min && number <= max
-    ? number
-    : fallback;
+  const { min, max } = NUMBER_RANGES[key];
+  return Number.isInteger(number) && number >= min && number <= max;
+};
+
+/**
+ * Os números enviados fora da faixa, já escritos para o aviso: "Vários
+ * módulos: quantos módulos (de 2 a 100)". Campo que não veio não conta.
+ */
+export const numbersOutOfRange = (raw: unknown): string[] => {
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  return NUMBER_KEYS.filter(
+    (key) => value[key] !== undefined && !inRange(value[key], key),
+  ).map((key) => {
+    const { min, max, label } = NUMBER_RANGES[key];
+    return `${label} (de ${min.toLocaleString('pt-BR')} a ${max.toLocaleString('pt-BR')})`;
+  });
 };
 
 /** A configuração salva, com o padrão no que faltar ou estiver fora do formato. */
@@ -126,18 +181,13 @@ export const configOf = (raw: unknown): GuardConfig => {
     const mode = savedModes[signal];
     if (MODES.includes(mode as Mode)) modes[signal] = mode as Mode;
   }
-  const d = DEFAULT_CONFIG;
-  return {
-    modes,
-    pagingCount: whole(value.pagingCount, d.pagingCount, 2, 1000),
-    pagingSeconds: whole(value.pagingSeconds, d.pagingSeconds, 1, 600),
-    perMinute: whole(value.perMinute, d.perMinute, 30, 100000),
-    pageLimit: whole(value.pageLimit, d.pageLimit, 10, 100000),
-    modulesCount: whole(value.modulesCount, d.modulesCount, 2, 100),
-    modulesSeconds: whole(value.modulesSeconds, d.modulesSeconds, 5, 3600),
-    exportsCount: whole(value.exportsCount, d.exportsCount, 1, 1000),
-    exportsMinutes: whole(value.exportsMinutes, d.exportsMinutes, 1, 1440),
-  };
+  const numbers = Object.fromEntries(
+    NUMBER_KEYS.map((key) => [
+      key,
+      inRange(value[key], key) ? Number(value[key]) : DEFAULT_CONFIG[key],
+    ]),
+  ) as Record<NumberKey, number>;
+  return { modes, ...numbers };
 };
 
 /* --------------------------------------------------------------- a rota */

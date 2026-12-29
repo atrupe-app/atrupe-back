@@ -15,7 +15,7 @@ describe('base de suporte → contexto do robô', () => {
   it('lê a base que acompanha o código', () => {
     expect(parsed).not.toBeNull();
     expect(parsed.version).toBe(
-      'Versão de 29/10/2026. Conferida com o sistema nesta data.',
+      'Versão de 08/12/2026. Conferida com o sistema em 29/10/2026; a contratação (adesão e fidelidade) foi acrescentada em 08/12/2026.',
     );
   });
 
@@ -35,7 +35,7 @@ describe('base de suporte → contexto do robô', () => {
 
   it('as regras gerais vão para as instruções, sem os tópicos', () => {
     expect(parsed.instructions).toMatch(
-      /^Base de suporte do Atrupe \(Versão de 29\/10\/2026/,
+      /^Base de suporte do Atrupe \(Versão de 08\/12\/2026/,
     );
     for (const section of [
       'Instruções para o atendente:',

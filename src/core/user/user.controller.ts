@@ -140,7 +140,7 @@ export class UserController {
   async me(@Req() req): Promise<UserResponseDto | null> {
     const user = await this.userService.findOne(req.user.userId);
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException('Usuário não encontrado.');
     }
     return user;
   }
@@ -170,7 +170,7 @@ export class UserController {
     const user = await this.userService.check(doc);
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException('Usuário não encontrado.');
     }
 
     return user;
@@ -362,7 +362,7 @@ export class UserController {
     const user = await this.userService.findOneForActor(id, req.user);
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException('Usuário não encontrado.');
     }
 
     return user;

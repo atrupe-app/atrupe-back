@@ -45,7 +45,7 @@ export class SellersService {
       return data;
     } catch (error) {
       console.error('Error fetching employees:', error);
-      throw new BadRequestException('Error fetching employees');
+      throw new BadRequestException('Não foi possível carregar os vendedores.');
     }
   }
   // findOne(id: number) {

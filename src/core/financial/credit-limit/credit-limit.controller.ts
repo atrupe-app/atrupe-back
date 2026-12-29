@@ -44,7 +44,9 @@ export class CreditLimitController {
       await this.creditLimitService.findOne(companyId);
 
     if (!creditLimitDefaults) {
-      throw new NotFoundException('Credit limit defaults not found');
+      throw new NotFoundException(
+        'Padrões de limite de crédito não encontrados.',
+      );
     }
 
     return creditLimitDefaults;

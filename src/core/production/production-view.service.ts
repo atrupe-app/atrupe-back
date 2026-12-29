@@ -73,6 +73,7 @@ const DETAIL_SELECT = {
   code: true,
   projectId: true,
   quotationProductId: true,
+  stageKey: true,
   itemName: true,
   itemImage: true,
   stageName: true,
@@ -481,13 +482,123 @@ export class ProductionViewService {
       select: DETAIL_SELECT,
     });
     const byId = new Map(details.map((row) => [row.id, row]));
+    // A abreviatura da qualidade vendida (o cadastro da configuração do bem):
+    // a fila mostra ela no lugar do nome inteiro (27/12/2026)
+    const setupIds = [
+      ...new Set(
+        details
+          .map((row) => row.machineSetupId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const setups = setupIds.length
+      ? await this.prisma.assetSetup.findMany({
+          where: { id: { in: setupIds } },
+          select: { id: true, abbreviation: true },
+        })
+      : [];
+    const shortOf = new Map(
+      setups.map((setup) => [setup.id, setup.abbreviation.trim()]),
+    );
+    const imagesOf = await this.stageImages(details);
     return ids
       .map((id) => byId.get(id))
       .filter((row): row is DetailRow => !!row)
-      .map((row) => this.view(ctx, row));
+      .map((row) => ({
+        ...this.view(ctx, row, shortOf),
+        ...imagesOf(row),
+      }));
   }
 
-  private view(ctx: ProductionContext, row: DetailRow) {
+  /**
+   * As imagens de produção por etapa (Maicol, 28/12/2026): o orçamento
+   * guarda, em cada etapa do item, as imagens do que aquele setor deve
+   * produzir. A tarefa leva as da etapa dela e, à parte, as das outras
+   * etapas do mesmo item, para abrir se precisar. Lidas do orçamento a cada
+   * consulta: a imagem acrescentada depois da aprovação aparece.
+   */
+  private async stageImages(details: DetailRow[]) {
+    const itemIds = [
+      ...new Set(
+        details
+          .map((row) => row.quotationProductId)
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    type StageImage = { url: string; name: string };
+    const none = () => ({
+      stageImages: [] as StageImage[],
+      otherStageImages: [] as {
+        stageName: string;
+        sectorName: string;
+        images: StageImage[];
+      }[],
+    });
+    if (!itemIds.length) return none;
+    const items = await this.prisma.quotationProduct.findMany({
+      where: { id: { in: itemIds } },
+      select: { id: true, composition: true },
+    });
+    const byItem = new Map<string, Map<string, StageImage[]>>();
+    for (const item of items) {
+      const images =
+        (
+          item.composition as {
+            images?: { blockId?: string; url?: string; name?: string }[];
+          } | null
+        )?.images ?? [];
+      const byStage = new Map<string, StageImage[]>();
+      for (const image of Array.isArray(images) ? images : []) {
+        if (!image?.blockId || !image.url) continue;
+        const list = byStage.get(image.blockId) ?? [];
+        list.push({ url: image.url, name: image.name?.trim() || 'Imagem' });
+        byStage.set(image.blockId, list);
+      }
+      if (byStage.size) byItem.set(item.id, byStage);
+    }
+    if (!byItem.size) return none;
+    // O nome e o setor das outras etapas vêm das tarefas irmãs do item
+    const siblings = await this.prisma.productionTask.findMany({
+      where: { quotationProductId: { in: [...byItem.keys()] } },
+      select: {
+        quotationProductId: true,
+        stageKey: true,
+        stageName: true,
+        sectorName: true,
+      },
+    });
+    const stageOf = new Map(
+      siblings.map((task) => [
+        `${task.quotationProductId}|${task.stageKey}`,
+        task,
+      ]),
+    );
+    return (row: DetailRow) => {
+      const byStage = row.quotationProductId
+        ? byItem.get(row.quotationProductId)
+        : undefined;
+      if (!byStage) return none();
+      return {
+        stageImages: byStage.get(row.stageKey) ?? [],
+        otherStageImages: [...byStage.entries()]
+          .filter(([blockId]) => blockId !== row.stageKey)
+          .map(([blockId, images]) => {
+            const stage = stageOf.get(`${row.quotationProductId}|${blockId}`);
+            return {
+              stageName: stage?.stageName || 'Outra etapa',
+              sectorName: stage?.sectorName || '',
+              images,
+            };
+          }),
+      };
+    };
+  }
+
+  private view(
+    ctx: ProductionContext,
+    row: DetailRow,
+    shortOf: Map<string, string>,
+  ) {
     const chainRow = ctx.rowsById.get(row.id)!;
     const chainTask = ctx.chain.task(row.id)!;
     const project = ctx.projects.get(row.projectId)!;
@@ -528,6 +639,8 @@ export class ProductionViewService {
       // A configuração vendida: a manutenção da máquina casa por ela
       machineSetupId: row.machineSetupId,
       machineQuality: row.machineQuality,
+      machineQualityShort:
+        (row.machineSetupId && shortOf.get(row.machineSetupId)) || null,
       baseTaskId: row.baseTaskId,
       dependsOn: row.dependsOn,
       releasedNext,

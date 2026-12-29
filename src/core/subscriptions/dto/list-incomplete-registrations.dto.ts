@@ -1,4 +1,11 @@
-import { IsOptional, IsNumber, Min, IsIn, IsString } from 'class-validator';
+import {
+  IsOptional,
+  IsNumber,
+  Min,
+  IsIn,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -36,4 +43,14 @@ export class ListIncompleteRegistrationsDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Origem do cadastro (fonte da visita mais recente); `sem-origem` lista os que não têm',
+    example: 'google',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  origin?: string;
 }

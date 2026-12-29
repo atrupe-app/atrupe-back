@@ -32,6 +32,43 @@ export const SHEET_FORMAT_LABELS: Record<SheetFormat, string> = {
 export const sheetSizeOf = (format: SheetFormat | null | undefined) =>
   format && format !== 'CUSTOM' ? SHEET_FORMAT_SIZES[format] : null;
 
+type SheetOf = {
+  sheetFormat: SheetFormat | null;
+  sheetWidth: number | null;
+  sheetHeight: number | null;
+};
+
+/**
+ * O tamanho da folha como chave (preço do complemento por tamanho,
+ * 23/12/2026): o formato padrão, ou a medida em mm no personalizado, com o
+ * lado menor primeiro ("330x480"). A medida igual à de um padrão vale o
+ * padrão. Nulo sem folha.
+ */
+export const sheetFormatKey = (paper: SheetOf | null | undefined) => {
+  if (!paper) return null;
+  if (paper.sheetFormat && paper.sheetFormat !== 'CUSTOM') {
+    return paper.sheetFormat as string;
+  }
+  const width = Math.round(paper.sheetWidth ?? 0);
+  const height = Math.round(paper.sheetHeight ?? 0);
+  if (!(width > 0 && height > 0)) return null;
+  const [small, large] = [Math.min(width, height), Math.max(width, height)];
+  const standard = Object.entries(SHEET_FORMAT_SIZES).find(
+    ([, size]) => size.width === small && size.height === large,
+  );
+  return standard ? standard[0] : `${small}x${large}`;
+};
+
+/** A chave do tamanho como a tela escreve: "A4", "A3+", "33 × 48 cm". */
+export const sheetFormatKeyLabel = (key: string) => {
+  if (key in SHEET_FORMAT_LABELS)
+    return SHEET_FORMAT_LABELS[key as SheetFormat];
+  const cm = (mm: string) =>
+    (Number(mm) / 10).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+  const [small, large] = key.split('x');
+  return `${cm(small)} × ${cm(large)} cm`;
+};
+
 /** O papel como a variação do produto e o item leem: sem custo nem preço. */
 export const PAPER_SELECT = {
   id: true,

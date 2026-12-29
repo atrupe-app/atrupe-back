@@ -35,9 +35,13 @@ export class TrialService {
     private readonly session: CompanySessionService,
   ) {}
 
-  /** O teste em curso; null quando a empresa não está no teste. */
+  /**
+   * O teste da empresa ainda sem plano contratado; null para as demais. O
+   * teste que já acabou continua vindo, com `ended`: a contratação parte do
+   * plano e dos usuários experimentados nele.
+   */
   async view(companyId: string, now: Date = new Date()) {
-    const trial = await this.activeTrial(companyId, now);
+    const trial = await this.lastTrial(companyId, now);
     if (!trial) return null;
     const planType = await this.planTypeOf(trial.trialPlanId);
     const [includedUsers, usersInUse] = await Promise.all([
@@ -51,6 +55,7 @@ export class TrialService {
       includedUsers,
       usersInUse,
       endsAt: trial.nextDueDate.toISOString(),
+      ended: trial.status !== 'ACTIVE' || trial.nextDueDate <= now,
     };
   }
 
@@ -142,15 +147,19 @@ export class TrialService {
 
   /** O teste ativo e no prazo, de empresa ainda sem plano contratado. */
   private async activeTrial(companyId: string, now: Date) {
+    const trial = await this.lastTrial(companyId, now);
+    if (!trial || trial.status !== 'ACTIVE' || trial.nextDueDate <= now) {
+      return null;
+    }
+    return trial;
+  }
+
+  /** O último teste, no prazo ou não, de empresa sem plano contratado. */
+  private async lastTrial(companyId: string, now: Date) {
     const ctx = await this.quoteService.getBillingContext(companyId, now);
     if (ctx.current) return null;
     return this.prisma.subscription.findFirst({
-      where: {
-        companyId,
-        status: 'ACTIVE',
-        plan: { planType: 'TRIAL' },
-        nextDueDate: { gt: now },
-      },
+      where: { companyId, plan: { planType: 'TRIAL' } },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -158,6 +167,7 @@ export class TrialService {
         trialPlanId: true,
         additionalUsers: true,
         nextDueDate: true,
+        status: true,
         updatedAt: true,
       },
     });

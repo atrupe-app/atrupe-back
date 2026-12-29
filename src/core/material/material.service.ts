@@ -34,6 +34,7 @@ import {
   toVariationResponse,
 } from './material.presenter';
 import { materialCode, normalizeText, variationKey } from './material-text';
+import { PAPER_LIBRARY } from 'src/seeds/paper-library-base';
 import {
   NOT_A_PAPER,
   NO_PAPER,
@@ -45,7 +46,14 @@ import {
   paperColumnsOf,
   paperInputOf,
   resolvePaper,
+  sheetSizeOf,
 } from './paper';
+
+/** O nome para comparar com a biblioteca: só letras e números. */
+const nameKey = (name: string) =>
+  normalizeText(name)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
 const NOT_FOUND = 'Material não encontrado';
 
@@ -428,6 +436,72 @@ export class MaterialService {
   }
 
   /**
+   * A biblioteca de papéis (23/12/2026): os papéis prontos, cada um marcado
+   * se a empresa já tem um material com o mesmo nome (sem diferença de
+   * acento, maiúsculas e pontuação: "Couché 115 g · A4" é o "Couché 115 g
+   * A4"; ativo ou inativo).
+   */
+  async paperLibrary(companyId: string) {
+    const taken = await this.takenNames(companyId);
+    return PAPER_LIBRARY.map((paper) => {
+      const size = sheetSizeOf(paper.sheetFormat);
+      return {
+        code: paper.code,
+        name: paper.name,
+        sector: paper.sector,
+        grammage: paper.grammage,
+        sheetFormat: paper.sheetFormat,
+        sheetWidth: size?.width ?? paper.sheetWidth ?? null,
+        sheetHeight: size?.height ?? paper.sheetHeight ?? null,
+        taken: taken.has(nameKey(paper.name)),
+      };
+    });
+  }
+
+  /**
+   * Importa os papéis escolhidos da biblioteca. O que a empresa já tem (pelo
+   * nome) fica de fora, sem erro. Cada papel vai para o setor de fábrica
+   * dele (mesmo renomeado ou inativo); sem esse setor, para o primeiro setor
+   * de produção ativo, como o cadastro do papel.
+   */
+  async importPaperLibrary(companyId: string, codes: string[]) {
+    const wanted = new Set(codes);
+    const taken = await this.takenNames(companyId);
+    const papers = PAPER_LIBRARY.filter(
+      (paper) => wanted.has(paper.code) && !taken.has(nameKey(paper.name)),
+    );
+    const sectors = await this.prisma.companySector.findMany({
+      where: { companyId },
+      select: { id: true, name: true, baseName: true },
+    });
+
+    for (const paper of papers) {
+      const sector = sectors.find(
+        (item) => (item.baseName ?? item.name) === paper.sector,
+      );
+      await this.createPaper(companyId, {
+        name: paper.name,
+        sectorId: sector?.id,
+        grammage: paper.grammage,
+        sheetFormat: paper.sheetFormat,
+        ...(paper.sheetFormat === 'CUSTOM'
+          ? { sheetWidth: paper.sheetWidth, sheetHeight: paper.sheetHeight }
+          : {}),
+      } as CreateMaterialDto);
+    }
+    return { created: papers.length };
+  }
+
+  /** Os nomes dos materiais da empresa, normalizados. */
+  private async takenNames(companyId: string) {
+    const rows = await this.prisma.material.findMany({
+      where: { companyId },
+      select: { name: true },
+    });
+    return new Set(rows.map((row) => nameKey(row.name)));
+  }
+
+  /**
    * A edição do papel do LITE: nome, setor, ativo e os campos do papel. O
    * material que não é papel não se edita por aqui (o controller responde o
    * 403 da base de custos antes).
@@ -704,7 +778,8 @@ export class MaterialService {
   /**
    * Os produtos e processos cuja composição usa o material (qualquer
    * variação), com a etapa. O produto cuja etapa acompanha um processo que
-   * usa o material também entra (CP-21).
+   * usa o material também entra (CP-21). `alone` marca onde ele é a única
+   * opção da linha: ao inativar, essa etapa fica sem o material (18/12/2026).
    */
   async usage(companyId: string, id: string) {
     await this.find(companyId, id);
@@ -722,8 +797,19 @@ export class MaterialService {
           select: { id: true, name: true, sector: { select: { name: true } } },
         },
         block: { select: USAGE_BLOCK },
+        options: { select: { resourceId: true } },
       },
     });
+    const isMaterial = (resourceId: string) =>
+      resourceId === `material:${id}` ||
+      resourceId.startsWith(`material:${id}:`);
+    const aloneIn = (line: (typeof lines)[number]) =>
+      line.options.every((option) => isMaterial(option.resourceId));
+    const aloneProcesses = new Set(
+      lines.flatMap((line) =>
+        line.process && aloneIn(line) ? [line.process.id] : [],
+      ),
+    );
     const processIds = [
       ...new Set(
         lines.flatMap((line) => (line.process ? [line.process.id] : [])),
@@ -735,26 +821,38 @@ export class MaterialService {
             processId: { in: processIds },
             assembly: { companyId, productId: { not: null } },
           },
-          select: USAGE_BLOCK,
+          select: { ...USAGE_BLOCK, processId: true },
         })
       : [];
 
     const data = new Map<
       string,
-      { kind: 'PRODUCT' | 'PROCESS'; id: string; name: string; stage: string }
+      {
+        kind: 'PRODUCT' | 'PROCESS';
+        id: string;
+        name: string;
+        stage: string;
+        alone: boolean;
+      }
     >();
     const add = (entry: {
       kind: 'PRODUCT' | 'PROCESS';
       id: string;
       name: string;
       stage: string;
-    }) => data.set(`${entry.kind}:${entry.id}:${entry.stage}`, entry);
-    const addBlock = (block: UsageBlock) =>
+      alone: boolean;
+    }) => {
+      const key = `${entry.kind}:${entry.id}:${entry.stage}`;
+      const alone = entry.alone || !!data.get(key)?.alone;
+      data.set(key, { ...entry, alone });
+    };
+    const addBlock = (block: UsageBlock, alone: boolean) =>
       add({
         kind: 'PRODUCT',
         id: block.assembly.product.id,
         name: block.assembly.product.name,
         stage: block.localName || block.process?.name || block.name,
+        alone,
       });
     for (const line of lines) {
       if (line.process) {
@@ -763,11 +861,14 @@ export class MaterialService {
           id: line.process.id,
           name: line.process.name,
           stage: line.process.sector.name,
+          alone: aloneIn(line),
         });
       }
-      if (line.block) addBlock(line.block);
+      if (line.block) addBlock(line.block, aloneIn(line));
     }
-    linked.forEach(addBlock);
+    linked.forEach((block) =>
+      addBlock(block, !!block.processId && aloneProcesses.has(block.processId)),
+    );
     return { data: [...data.values()] };
   }
 

@@ -52,6 +52,7 @@ export class ActivityTrackingInterceptor implements NestInterceptor {
           method,
           ipAddress,
           userAgent,
+          isSystemAdmin: !!user.isSystemAdmin,
         })
         .catch((error) => {
           // Log do erro mas não falhar a requisição

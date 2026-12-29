@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { resolveCardFee } from './card-fee';
 import {
   installmentListWhere,
   titleCompanyWhere,
@@ -56,6 +57,7 @@ import {
   releaseHeldSales,
 } from 'src/core/sale/quotation/payment-hold';
 import {
+  resolveStatusAfterUndo,
   resolveTitleStatus,
   parcelasComPagamento,
 } from '../utils/title-status.util';
@@ -361,7 +363,7 @@ export class ReceivableService {
 
   async findAll(paginationDto: ReceivableFilterDto) {
     if (!paginationDto.companyId) {
-      throw new BadRequestException('companyId is required');
+      throw new BadRequestException('Empresa não identificada.');
     }
 
     const {
@@ -1072,6 +1074,28 @@ export class ReceivableService {
       );
     }
 
+    // A taxa da operadora na baixa em uma etapa (Maicol, 15/12/2026): quem
+    // não concilia informa na baixa o valor que caiu na conta. Conferida aqui,
+    // antes de qualquer escrita; lançada na compensação, logo abaixo. Na conta
+    // que provisiona, a taxa fica para a compensação, quando o dinheiro cai.
+    const cardFee =
+      payInstallmentDto.deposited != null &&
+      bankAccountData.incomeType !== 'PROVISION'
+        ? await resolveCardFee(this.prisma, {
+            received: amount,
+            deposited: payInstallmentDto.deposited,
+            feeSupplierId:
+              payInstallmentDto.feeSupplierId ??
+              (
+                await this.prisma.paymentCondition.findFirst({
+                  where: { id: paymentConditionId },
+                  select: { feeSupplierId: true },
+                })
+              )?.feeSupplierId,
+            companyId: installmentData.receivable.companyId,
+          })
+        : null;
+
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         // O caixa antes de tudo (Lista Lite 24/11, itens 5 e 6): sem caixa
@@ -1300,10 +1324,17 @@ export class ReceivableService {
 
       await this.updateReceivableStatus(result.receivableId);
 
-      // Chama compensateInstallment após atualizar a parcela
+      // Chama compensateInstallment após atualizar a parcela. A taxa da
+      // operadora informada na baixa sai junto, pela mesma regra
       if (bankAccountData.incomeType !== 'PROVISION') {
         await this.compensateInstallment(installmentId, {
           paidDate,
+          ...(cardFee
+            ? {
+                amount: payInstallmentDto.deposited,
+                feeSupplierId: cardFee.supplierId,
+              }
+            : {}),
         });
       }
 
@@ -1384,7 +1415,12 @@ export class ReceivableService {
     await this.prisma.$transaction(async (tx) => {
       const installment = await tx.receivableInstallment.findFirst({
         where: { id: installmentId },
-        include: { receivable: { select: { description: true } } },
+        include: {
+          receivable: { select: { description: true, companyId: true } },
+          paymentCondition: {
+            select: { id: true, name: true, feeSupplierId: true },
+          },
+        },
       });
       if (!installment) {
         throw new BadRequestException('Parcela não encontrada.');
@@ -1392,6 +1428,19 @@ export class ReceivableService {
 
       const amount = installment.paidAmount || 0;
       const bankAccountId = installment.bankAccountId;
+
+      // A taxa da operadora (Maicol, 15/12/2026): o valor que caiu na conta é
+      // menor que o recebido, e a diferença vira despesa do fornecedor que
+      // fica com ela. O recebimento entra cheio e a taxa sai ao lado: a conta
+      // fica com o líquido, e a taxa aparece no fluxo.
+      const fee = await resolveCardFee(tx, {
+        received: amount,
+        deposited: compensateDto.amount,
+        feeSupplierId:
+          compensateDto.feeSupplierId ??
+          installment.paymentCondition?.feeSupplierId,
+        companyId: installment.receivable?.companyId,
+      });
 
       // Compensar e a baixa de um pagamento que ja existe. Sem valor
       // registrado, a parcela virava PAGA com paidAmount zerado e o caixa
@@ -1442,6 +1491,68 @@ export class ReceivableService {
           where: { id: openCashRegister.id },
           data: { totalIncomes: { increment: amount } },
         });
+
+      if (fee) {
+        const description = `Taxa ${installment.paymentCondition?.name ?? 'da operadora'} - ${installment.receivable?.description || 'Sem descrição'}`;
+        const feePayable = await tx.payable.create({
+          data: {
+            referenceDate: new Date(paidDateFormatted),
+            description,
+            companyId: installment.receivable.companyId,
+            supplierId: fee.supplierId,
+            natureId: fee.natureId,
+            subCategoryId: fee.subCategoryId,
+            totalAmount: fee.amount,
+            totalValue: fee.amount,
+            installmentQty: 1,
+            status: 'PAID',
+          },
+        });
+        const feeInstallment = await tx.payableInstallment.create({
+          data: {
+            payableId: feePayable.id,
+            installmentNumber: 1,
+            dueDate: new Date(paidDateFormatted),
+            amount: fee.amount,
+            paidAmount: fee.amount,
+            status: 'PAID',
+            paidDate: new Date(paidDateFormatted),
+            paymentConditionId: installment.paymentConditionId,
+            bankAccountId,
+          },
+        });
+        await tx.transaction.create({
+          data: {
+            type: TransactionType.OUTCOME,
+            amount: fee.amount,
+            description,
+            transactionDate: new Date(paidDateFormatted),
+            payableInstallment: { connect: { id: feeInstallment.id } },
+            ...(openCashRegister.id
+              ? { cashRegister: { connect: { id: openCashRegister.id } } }
+              : {}),
+            bankAccount: { connect: { id: openCashRegister.bankAccountId } },
+            retroactive: openCashRegister.retroactive,
+            operationDate: openCashRegister.operationDate,
+          },
+        });
+        if (openCashRegister.id)
+          await tx.cashRegister.update({
+            where: { id: openCashRegister.id },
+            data: { totalOutcomes: { increment: fee.amount } },
+          });
+        // O fornecedor informado na hora vira o padrão da forma que ainda
+        // não tinha um
+        if (
+          installment.paymentCondition &&
+          !installment.paymentCondition.feeSupplierId
+        ) {
+          await tx.paymentCondition.update({
+            where: { id: installment.paymentCondition.id },
+            data: { feeSupplierId: fee.supplierId },
+          });
+        }
+      }
 
       await tx.receivableInstallment.update({
         where: { id: installmentId },
@@ -1532,11 +1643,16 @@ export class ReceivableService {
       const previousPaidDate = installmentData.paidDate;
       const previousPaidAmount = installmentData.paidAmount;
 
-      await this.prisma.$transaction(async (tx) => {
+      const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
         // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalReceivable = await tx.receivable.findUnique({
           where: { id: installmentData.receivableId },
-          select: { description: true, companyId: true },
+          select: {
+            description: true,
+            companyId: true,
+            cancelReason: true,
+            quotation: { select: { order: { select: { status: true } } } },
+          },
         });
 
         const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalReceivable?.description || 'Sem descrição'}`;
@@ -1564,12 +1680,14 @@ export class ReceivableService {
           data: { status: 'CANCELED' },
         });
 
+        const nextStatus = resolveStatusAfterUndo(originalReceivable);
+
         // Reverte o status da parcela e remove os dados de pagamento/provisionamento
         // MANTÉM paymentConditionId e bankAccountId para facilitar novo pagamento
         await tx.receivableInstallment.update({
           where: { id: installmentId },
           data: {
-            status: 'PENDING',
+            status: nextStatus,
             paidAmount: null,
             paidDate: null,
             provisionDate: null,
@@ -1611,6 +1729,8 @@ export class ReceivableService {
             );
           }
         }
+
+        return nextStatus;
       });
 
       await this.updateReceivableStatus(installmentData.receivableId);
@@ -1630,7 +1750,7 @@ export class ReceivableService {
               paidDate: previousPaidDate,
             },
             after: {
-              status: 'PENDING',
+              status: statusAfterUndo,
               paidAmount: null,
               paidDate: null,
             },
@@ -2057,6 +2177,7 @@ export class ReceivableService {
         phone: true,
         siteUrl: true,
         logoUrl: true,
+        headerImageUrl: true,
         instagram: true,
         facebook: true,
         linkedin: true,
@@ -2142,6 +2263,7 @@ export class ReceivableService {
               zipCode: '',
             },
         logo: company.logoUrl || undefined,
+        headerImageUrl: company.headerImageUrl || undefined,
         socialNetworks: {
           instagram: company.instagram || undefined,
           facebook: company.facebook || undefined,
@@ -2228,6 +2350,7 @@ export class ReceivableService {
         phone: true,
         siteUrl: true,
         logoUrl: true,
+        headerImageUrl: true,
         instagram: true,
         facebook: true,
         linkedin: true,
@@ -2325,6 +2448,7 @@ export class ReceivableService {
               zipCode: '',
             },
         logo: company.logoUrl || undefined,
+        headerImageUrl: company.headerImageUrl || undefined,
         socialNetworks: {
           instagram: company.instagram || undefined,
           facebook: company.facebook || undefined,

@@ -44,11 +44,17 @@ const ROTAS_LIVRES: Record<string, string> = {
   'CompanyController.findAll': APOIO,
   'ConditionController.findInUse': APOIO,
   'ConditionController.findAvailable': APOIO,
+  'DashboardController.suspicious':
+    'ações a conferir: só o administrador da empresa, conferido na rota',
+  'DashboardController.reviewSuspicious':
+    'ações a conferir: só o administrador da empresa, conferido na rota',
   'ConditionController.findAll': APOIO,
   'ConditionController.findDownPayment': APOIO,
   'ConditionController.findOne': APOIO,
   'ContactSourceController.findAll': APOIO,
   'CreditLimitController.findOne': APOIO,
+  'CreditLimitUsageController.get':
+    'só diz se o limite de crédito está ligado; a sessão já leva o mesmo',
   'EmployeeController.findAllQuantity': 'contagem da cota de usuários do plano',
   'EmployeeController.findAllFlat': APOIO,
   'FiscalOnboardingController.getStatus':

@@ -155,8 +155,11 @@ const machineOf = (
     return setup ? { setup, timePerUnit: setup.timePerUnit } : null;
   }
   if (prefix === 'machine-group') {
+    // O modo do grupo vem como `<grupo>~<modo>` (18/12/2026)
+    const groupId = id.split('~')[0];
     const same = setups.filter(
-      (item) => item.groupId === id && item.unit === unit && item.timePerUnit,
+      (item) =>
+        item.groupId === groupId && item.unit === unit && item.timePerUnit,
     );
     if (!same.length) return null;
     return {

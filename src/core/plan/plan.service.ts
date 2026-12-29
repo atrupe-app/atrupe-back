@@ -22,7 +22,9 @@ export class PlanService {
         data: createPlanDTO,
       });
     } catch (error) {
-      throw new BadRequestException('Error creating plan: ' + error.message);
+      throw new BadRequestException(
+        'Não foi possível criar o plano: ' + error.message,
+      );
     }
   }
 
@@ -45,7 +47,9 @@ export class PlanService {
 
       return plans;
     } catch (error) {
-      throw new BadRequestException('Error fetching plans: ' + error.message);
+      throw new BadRequestException(
+        'Não foi possível carregar os planos: ' + error.message,
+      );
     }
   }
 
@@ -108,7 +112,7 @@ export class PlanService {
       }));
     } catch (error) {
       throw new BadRequestException(
-        'Error fetching public plans: ' + error.message,
+        'Não foi possível carregar os planos: ' + error.message,
       );
     }
   }
@@ -159,7 +163,9 @@ export class PlanService {
 
       return features;
     } catch (error) {
-      throw new BadRequestException('Error fetching modules: ' + error.message);
+      throw new BadRequestException(
+        'Não foi possível carregar os módulos: ' + error.message,
+      );
     }
   }
 
@@ -192,7 +198,7 @@ export class PlanService {
       });
     } catch (error) {
       throw new BadRequestException(
-        'Error fetching manageable plans: ' + error.message,
+        'Não foi possível carregar os planos: ' + error.message,
       );
     }
   }
@@ -216,7 +222,7 @@ export class PlanService {
       });
 
       if (!plan) {
-        throw new NotFoundException('Plan not found');
+        throw new NotFoundException('Plano não encontrado.');
       }
 
       return plan;
@@ -224,7 +230,9 @@ export class PlanService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new BadRequestException('Error fetching plan: ' + error.message);
+      throw new BadRequestException(
+        'Não foi possível carregar o plano: ' + error.message,
+      );
     }
   }
 
@@ -240,7 +248,9 @@ export class PlanService {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      throw new BadRequestException('Error updating plan: ' + error.message);
+      throw new BadRequestException(
+        'Não foi possível atualizar o plano: ' + error.message,
+      );
     }
   }
 
@@ -266,7 +276,7 @@ export class PlanService {
     });
 
     if (!plan) {
-      throw new NotFoundException('Plan not found');
+      throw new NotFoundException('Plano não encontrado.');
     }
 
     if (isActive && (!plan.basePrice || plan.basePrice <= 0)) {

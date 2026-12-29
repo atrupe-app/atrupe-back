@@ -171,7 +171,8 @@ export class SalariesService {
     } catch (error) {
       this.logger.error('Erro ao listar salários', error.stack);
       throw new BadRequestException(
-        'Error fetching employees with payroll setups: ' + error.message,
+        'Não foi possível carregar os colaboradores com folha: ' +
+          error.message,
       );
     }
   }
@@ -295,15 +296,15 @@ export class SalariesService {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         if (error.code === 'P2002') {
           throw new BadRequestException(
-            'A payroll setup with this name already exists for some employees',
+            'Já existe uma folha com este nome para alguns colaboradores.',
           );
         }
         if (error.code === 'P2003') {
-          throw new BadRequestException('Invalid company reference');
+          throw new BadRequestException('Empresa inválida.');
         }
       }
       throw new BadRequestException(
-        'Error creating payroll setup: ' + error.message,
+        'Não foi possível criar a folha: ' + error.message,
       );
     }
   }
@@ -397,15 +398,15 @@ export class SalariesService {
       if (error instanceof Prisma.PrismaClientKnownRequestError) {
         if (error.code === 'P2002') {
           throw new BadRequestException(
-            'A payroll setup with this reference already exists',
+            'Já existe uma folha com esta referência.',
           );
         }
         if (error.code === 'P2003') {
-          throw new BadRequestException('Invalid employee reference');
+          throw new BadRequestException('Colaborador inválido.');
         }
       }
       throw new BadRequestException(
-        'Error updating payroll setup: ' + error.message,
+        'Não foi possível atualizar a folha: ' + error.message,
       );
     }
   }
@@ -451,7 +452,7 @@ export class SalariesService {
         throw error;
       }
       throw new BadRequestException(
-        'Error fetching salary details: ' + error.message,
+        'Não foi possível carregar os dados do salário: ' + error.message,
       );
     }
   }
@@ -473,7 +474,7 @@ export class SalariesService {
         throw error;
       }
       throw new BadRequestException(
-        'Error deleting payroll setup: ' + error.message,
+        'Não foi possível excluir a folha: ' + error.message,
       );
     }
   }

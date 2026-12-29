@@ -7,6 +7,8 @@ import {
   paperColumnsOf,
   paperInputOf,
   resolvePaper,
+  sheetFormatKey,
+  sheetFormatKeyLabel,
   sheetSizeOf,
 } from './paper';
 
@@ -164,5 +166,40 @@ describe('papel', () => {
     expect(fitsIn({ width: 90, height: 50 }, { width: 50, height: 90 })).toBe(
       true,
     );
+  });
+});
+
+// O tamanho da folha como chave do preço do complemento (23/12/2026)
+describe('tamanho da folha como chave', () => {
+  const sheet = (
+    sheetFormat: any,
+    sheetWidth: number | null = null,
+    sheetHeight: number | null = null,
+  ) => ({ sheetFormat, sheetWidth, sheetHeight });
+
+  it('o formato padrão é a própria chave', () => {
+    expect(sheetFormatKey(sheet('A4', 210, 297))).toBe('A4');
+    expect(sheetFormatKey(sheet('A3_PLUS'))).toBe('A3_PLUS');
+  });
+
+  it('o personalizado vale a medida, com o lado menor primeiro', () => {
+    expect(sheetFormatKey(sheet('CUSTOM', 330, 480))).toBe('330x480');
+    expect(sheetFormatKey(sheet('CUSTOM', 480, 330))).toBe('330x480');
+  });
+
+  it('a medida igual à de um padrão vale o padrão', () => {
+    expect(sheetFormatKey(sheet('CUSTOM', 297, 210))).toBe('A4');
+  });
+
+  it('sem papel ou sem medida, não há tamanho', () => {
+    expect(sheetFormatKey(null)).toBeNull();
+    expect(sheetFormatKey(sheet('CUSTOM'))).toBeNull();
+    expect(sheetFormatKey(sheet(null))).toBeNull();
+  });
+
+  it('a tela escreve o padrão pelo nome e a medida em centímetros', () => {
+    expect(sheetFormatKeyLabel('A3_PLUS')).toBe('A3+');
+    expect(sheetFormatKeyLabel('330x480')).toBe('33 × 48 cm');
+    expect(sheetFormatKeyLabel('325x475')).toBe('32,5 × 47,5 cm');
   });
 });

@@ -38,6 +38,7 @@ import {
   soldMeasureOf,
 } from './item-base-price';
 import { PlanControlService } from '../../plan/plan-control.service';
+import { atMiddayUtc } from '../../import/import-references';
 import { companyWithoutKeys } from 'src/shared/company/company-keys';
 import { ProductSaleService } from '../../assembly/product-sale.service';
 import { SaleChoicesDto } from '../../assembly/dto/sale.dto';
@@ -56,6 +57,7 @@ import {
 } from './payment-hold';
 import { ProductionProjectService } from '../../production/production-project.service';
 import { snapshotStages } from './item-origin';
+import { billedInOldSystem } from './old-system-title';
 import {
   addProjectDays,
   daysBetweenProjectDays,
@@ -491,7 +493,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
 
   /**
    * Cria o agendamento de entrega para o orçamento aprovado. A venda que já
-   * tem agenda fica como está: o reprocesso passa por aqui de novo.
+   * tem agenda fica como está: o reprocesso passa por aqui de novo. A O.S.
+   * que veio do sistema antigo mantém o prazo combinado lá: contar da
+   * aprovação trocava esse prazo pela data da venda (24/12/2026).
    */
   private async createDeliveryScheduleForApproval(
     quotation: {
@@ -500,6 +504,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       approvedAt: Date | null;
       deliveryInfo: {
         id: string;
+        estimatedDate: Date | null;
         daysAfterApproval: number | null;
       } | null;
     },
@@ -523,11 +528,18 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     const deliveryStatus = startsInProduction ? 'IN_PRODUCTION' : 'DELIVERING';
     const approvedAt = quotation.approvedAt ?? new Date();
 
-    const estimatedDate = quotation.deliveryInfo.daysAfterApproval
-      ? add(approvedAt, {
-          days: quotation.deliveryInfo.daysAfterApproval,
-        })
-      : approvedAt;
+    const agreedDate = order.isImported
+      ? quotation.deliveryInfo.estimatedDate
+      : null;
+
+    let estimatedDate = approvedAt;
+    if (agreedDate) {
+      estimatedDate = atMiddayUtc(agreedDate);
+    } else if (quotation.deliveryInfo.daysAfterApproval) {
+      estimatedDate = add(approvedAt, {
+        days: quotation.deliveryInfo.daysAfterApproval,
+      });
+    }
 
     await prisma.deliveryInfo.update({
       where: { id: quotation.deliveryInfo.id },
@@ -685,9 +697,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     });
 
     if (!current) {
-      throw new NotFoundException(
-        `Quotation with ID '${quotationId}' not found.`,
-      );
+      throw new NotFoundException(`Orçamento não encontrado.`);
     }
     // Frente de caixa ou "Cobrar na venda": aprova sem condição de pagamento
     // e sem título (VR-10, 14/11/2026)
@@ -934,13 +944,14 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
    * O.S., agenda e financeiro da venda aprovada. Cada passo confere o que já
    * existe: o reprocesso completa uma aprovação antiga sem duplicar nada.
    * A venda da série da frente de caixa recebe no caixa ou no "Cobrar": a
-   * condição de pagamento dela não gera título.
+   * condição de pagamento dela não gera título. A que veio do sistema antigo
+   * já cobrada também não.
    */
   private async completeApproval(
     quotation: ApprovalQuotation,
     startsInProduction: boolean,
     prisma: Prisma.TransactionClient,
-    atCheckout = false,
+    withoutFinancials = false,
   ): Promise<Order> {
     const order = await this.createOrUpdateOrder(quotation, prisma);
     await this.createDeliveryScheduleForApproval(
@@ -949,7 +960,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       startsInProduction,
       prisma,
     );
-    if (!atCheckout) {
+    if (!withoutFinancials) {
       await this.handleApprovalFinancials(quotation.id, quotation, prisma);
     }
     return order;
@@ -993,7 +1004,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     }
 
     const startsInProduction = await this.startsInProduction(current.companyId);
-    const atCheckout = receivesOutsideOrder(current.quotationPayment?.billing);
+    const withoutFinancials =
+      receivesOutsideOrder(current.quotationPayment?.billing) ||
+      (await billedInOldSystem(this.prisma, quotationId));
     const before = await this.approvalState(quotationId);
 
     const order = await this.prisma.$transaction(
@@ -1006,7 +1019,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
           quotation,
           startsInProduction,
           prisma,
-          atCheckout,
+          withoutFinancials,
         );
       },
       { timeout: 20000 },
@@ -1256,6 +1269,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     if (!quotation) return;
     const entries = await this.outsourcedCosts(quotationId);
     if (!entries.length) return;
+    if (await billedInOldSystem(this.prisma, quotationId)) return;
     const sale = [quotation.quotationNumber, quotation.series?.code]
       .filter(Boolean)
       .join('-');
@@ -1432,7 +1446,8 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
 
     if (
       existingFinancials.receivables.length > 0 ||
-      existingFinancials.payables.length > 0
+      existingFinancials.payables.length > 0 ||
+      (await billedInOldSystem(this.prisma, quotationId))
     ) {
       // Já faturada: o serviço entregue ("A faturar") vai a Finalizados. A
       // agenda só reconhece a venda faturada pelo título, e a série "Sem
@@ -1491,9 +1506,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     });
 
     if (!quotation) {
-      throw new NotFoundException(
-        `Quotation with ID '${quotationId}' not found.`,
-      );
+      throw new NotFoundException(`Orçamento não encontrado.`);
     }
 
     if (quotation.status !== QuotationStatus.APPROVED) {
@@ -1604,8 +1617,33 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     const quotation = await this.prisma.quotation.findUnique({
       where: { id: quotationId },
       include: {
-        // As unidades de venda do item: a etapa zerada tira o ícone fixo
-        quotationProduct: { include: { items: true } },
+        // As unidades de venda do item: a etapa zerada tira o ícone fixo.
+        // E o que foi acrescentado dentro do item (o acabamento): o setor
+        // do produto ou do processo entra no fluxo do item
+        quotationProduct: {
+          include: {
+            items: true,
+            lines: {
+              orderBy: { createdAt: 'asc' },
+              select: {
+                // O complemento diz a etapa de produção dele na unidade de
+                // venda; vazia, não passa pela produção (20/12/2026)
+                product: {
+                  select: {
+                    sectorId: true,
+                    isComplement: true,
+                    items: {
+                      orderBy: { position: 'asc' },
+                      take: 1,
+                      select: { sectorId: true },
+                    },
+                  },
+                },
+                process: { select: { sectorId: true } },
+              },
+            },
+          },
+        },
         deliveryInfo: {
           include: {
             deliverySchedule: true,
@@ -1757,6 +1795,27 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         composedSectorIds.indexOf(a.id) - composedSectorIds.indexOf(b.id),
     );
 
+    // O que foi acrescentado dentro do item (Maicol, 15/12/2026): o
+    // acabamento escolhido no orçamento passa pelo setor dele, depois do
+    // fluxo do item. É cobrado no item, então o ícone é fixo
+    const lineSectors = new Map(
+      quotation.quotationProduct.map((item) => [
+        item.id,
+        [
+          ...new Set(
+            (item.lines ?? [])
+              .map((line) =>
+                line.product?.isComplement
+                  ? // O complemento sem etapa (um pedágio) não vai à produção
+                    (line.product.items[0]?.sectorId ?? null)
+                  : (line.product?.sectorId ?? line.process?.sectorId),
+              )
+              .filter((id): id is string => !!id && activeSectors.has(id)),
+          ),
+        ],
+      ]),
+    );
+
     const allStages: ProductionStageJson[] = [
       ...[...flowOf.values()].flatMap((flow) =>
         flow.map((stage) => ({ id: stage.stageId, isActive: true })),
@@ -1769,6 +1828,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         id: sector.id,
         isActive: true,
       })),
+      ...[...lineSectors.values()].flatMap((sectors) =>
+        sectors.map((id) => ({ id, isActive: true })),
+      ),
     ];
 
     const uniqueStages = Array.from(
@@ -1798,10 +1860,12 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
           : item.materialId && materialSector.get(item.materialId)
             ? [materialSector.get(item.materialId) as string]
             : [];
-      const fixed = new Set(
-        (flow ?? []).filter((stage) => stage.fixed).map((s) => s.stageId),
-      );
-      return [...new Set(sectors)]
+      const added = lineSectors.get(item.id) ?? [];
+      const fixed = new Set([
+        ...(flow ?? []).filter((stage) => stage.fixed).map((s) => s.stageId),
+        ...added,
+      ]);
+      return [...new Set([...sectors, ...added])]
         .filter((sectorId) => orderSectors.has(sectorId))
         .map((stageId, index) => ({
           scheduleId,

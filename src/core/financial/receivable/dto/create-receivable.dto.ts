@@ -264,4 +264,21 @@ export class CompensateDto {
   @ApiProperty()
   @IsDateString()
   paidDate: string;
+
+  // O valor que caiu na conta, em centavos, quando é menor que o recebido
+  // (cartão: a operadora desconta a taxa). A diferença vira despesa da taxa.
+  @ApiProperty({
+    description:
+      'Valor que caiu na conta (centavos); a diferença para o recebido é a taxa',
+    required: false,
+  })
+  @IsOptional()
+  @IsNumber()
+  amount?: number;
+
+  // O fornecedor que fica com a taxa; sem ele, vale o da condição de pagamento
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsUUID()
+  feeSupplierId?: string;
 }

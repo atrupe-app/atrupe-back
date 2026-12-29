@@ -409,7 +409,9 @@ export class AccountService {
       };
     } catch (e) {
       console.error(e);
-      throw new BadRequestException('Error on find bank accounts');
+      throw new BadRequestException(
+        'Não foi possível carregar as contas bancárias.',
+      );
     }
   }
 
@@ -642,7 +644,9 @@ export class AccountService {
         throw error;
       }
       console.error(error);
-      throw new BadRequestException('Error updating bank account');
+      throw new BadRequestException(
+        'Não foi possível atualizar a conta bancária.',
+      );
     }
   }
 

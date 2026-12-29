@@ -89,6 +89,7 @@ describe('UserService (Facade)', () => {
         'John',
         'Acme',
         '11999',
+        undefined,
       );
     });
   });

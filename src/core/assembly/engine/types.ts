@@ -33,6 +33,10 @@ export const FORMULA_KEYS = [
   'AREA_EXTRA',
   'PER_AREA_EXTRA',
   'SHEET_YIELD',
+  // Gráfica rápida no PRO (18/12/2026): os prints da folha, pelos lados
+  // coloridos e pelos lados pretos da variação
+  'PRINT_COLOR',
+  'PRINT_BLACK',
   'CUSTOM',
 ] as const;
 export type FormulaKey = (typeof FORMULA_KEYS)[number];
@@ -174,6 +178,20 @@ export type EngineVariation = {
   unitPrice: number | null;
   /** Tabela própria da variação (FQ-4); sem ela, vale a do produto */
   priceTiers?: PriceTier[] | null;
+  /**
+   * O impresso da variação (gráfica rápida no PRO, 18/12/2026): o papel dela
+   * entra na linha que escolhe a folha, e as cores dizem quantos lados são
+   * impressos em cor e quantos em preto.
+   */
+  print?: VariationPrint | null;
+};
+
+export type VariationPrint = {
+  /** O papel da variação, já como opção de linha (folha em metros) */
+  paper?: EngineOption | null;
+  /** Cores da frente e do verso: 4x4 é { 4, 4 }, 1x0 é { 1, 0 } */
+  frontColors: number;
+  backColors: number;
 };
 
 export type EngineAssembly = {
@@ -190,6 +208,13 @@ export type EngineAssembly = {
   formulas?: ProductFormula[];
   /** Produto inativado no cadastro: segue como parte, marcado (PAD-7) */
   inactive?: boolean;
+  /**
+   * O impresso (produto do tipo Gráfica, 19/12/2026): o padrão da gráfica
+   * entra na contagem de folhas. A peça cresce a sangria de cada lado e o
+   * trabalho leva as folhas de acerto. Sem tamanho no cadastro, a peça é a
+   * folha inteira.
+   */
+  print?: { bleedMm: number; setupSheets: number; pieceIsSheet: boolean };
 };
 
 export type SheetYield = {
@@ -202,6 +227,9 @@ export type SheetYield = {
   charged: number;
   marginMm: number;
   gapMm: number;
+  /** Sangria usada por lado e folhas de acerto somadas (impresso) */
+  bleedMm?: number;
+  setupSheets?: number;
 };
 
 export type ComputedLine = EngineLine & {

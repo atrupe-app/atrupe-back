@@ -24,6 +24,7 @@ import {
 import { JwtAuthGuard } from 'src/core/auth/guards/jwt.guard';
 import { PrismaService } from 'nestjs-prisma';
 import { AbacService } from 'src/core/auth/abac/abac.service';
+import { otherSellerDenied } from '../other-seller';
 const RESOURCE = 'delivery';
 const GROUP = 'quotation';
 
@@ -58,9 +59,7 @@ export class DeliveryController {
       user.employeeId &&
       quotation.sellerId !== user.employeeId
     ) {
-      throw new ForbiddenException(
-        'Você não tem permissão para editar informações de entrega de orçamentos de outros vendedores',
-      );
+      throw otherSellerDenied('edit');
     }
   }
 

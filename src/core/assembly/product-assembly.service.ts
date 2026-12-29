@@ -50,6 +50,10 @@ import {
   integerCheck,
   lineUpdateData,
   newLineData,
+  isPrintLine,
+  PRINT_FORMULAS,
+  PRINT_ONLY_SHEET,
+  printLineDtos,
   newOptionData,
   removeOptionData,
 } from './composition-lines';
@@ -108,6 +112,9 @@ const FORMULA_FROM_PROCESS =
 const MAX_PART_LEVELS = 3;
 /** Teto de itens por página (SEG-2) */
 const PAGE_LIMIT = 100;
+
+/** Teto de quantidades numa leitura da grade de custos da tabela de preço. */
+export const PRICE_GRID_MAX_QUANTITIES = 12;
 
 type Ctx = {
   companyId: string;
@@ -327,6 +334,73 @@ export class ProductAssemblyService {
     delete (hidden as Partial<typeof view>).tierSummary;
     delete (hidden as Partial<typeof view>).variationSummary;
     return hidden;
+  }
+
+  /**
+   * A grade de custos da tabela de preço (gráfica rápida no PRO, 18/12/2026):
+   * para cada variação e cada quantidade, o custo e o preço sugerido por
+   * unidade comercial, na medida padrão do produto. É a referência de quem
+   * acerta os preços da tabela; quem grava o preço é a própria tabela.
+   */
+  async priceGrid(ctx: Ctx, quantities: number[]) {
+    const product = await this.product(ctx);
+    const all = await this.prisma.productAssembly.findMany({
+      where: { ...ownerWhere(product), companyId: ctx.companyId },
+      include: ASSEMBLY_INCLUDE,
+    });
+    const assemblyOf = (variationId: string | null) =>
+      all.find((item) => item.variationKey === (variationId ?? '')) ?? null;
+    const pricing = productPricing(product);
+    const froms = [
+      ...new Set(
+        quantities
+          .filter((quantity) => Number.isFinite(quantity) && quantity > 0)
+          .map((quantity) => Math.round(quantity * 1000) / 1000),
+      ),
+    ]
+      .sort((a, b) => a - b)
+      .slice(0, PRICE_GRID_MAX_QUANTITIES);
+    // Sem etapa nenhuma não há custo a mostrar
+    const available = all.some((assembly) => assembly.blocks.length > 0);
+    if (!available || !froms.length) {
+      return { available, measure: pricing.measure, rows: [] };
+    }
+
+    const graph = await this.loadGraph(ctx.companyId, all);
+    const markup = await this.pricing.referenceMarkupOf(ctx.companyId);
+    const builder = new EngineBuilder(graph);
+    const cents = (value: number) => Math.round(value * 100) / 100;
+    const targets: (ProductRow['variations'][number] | null)[] = product
+      .variations.length
+      ? product.variations
+      : [null];
+    const rows = targets.map((item) => {
+      const target = item?.assemblies.length
+        ? assemblyOf(item.id)
+        : assemblyOf(null);
+      return {
+        variationId: item?.id ?? null,
+        cells: froms.map((from) => {
+          const at = this.compute(
+            builder,
+            graph,
+            markup,
+            product,
+            target,
+            engineVariation(item ?? undefined),
+            { ...pricing.measure, quantity: from },
+            {},
+          );
+          const amount = Math.max(at.saleAmount, 0.0001);
+          return {
+            from,
+            unitCost: cents(at.cost / amount),
+            suggestedUnitPrice: cents(at.suggestedPrice / amount),
+          };
+        }),
+      };
+    });
+    return { available, measure: pricing.measure, rows };
   }
 
   /** Os processos para "nova etapa depois de…" (FL-7): os usuais primeiro. */
@@ -635,10 +709,21 @@ export class ProductAssemblyService {
               companyId: ctx.companyId,
               isActive: true,
             },
-            select: { id: true },
+            select: {
+              id: true,
+              lines: {
+                where: { formula: { in: PRINT_FORMULAS } },
+                select: { id: true },
+                take: 1,
+              },
+            },
           })
         : null;
       if (!process) throw new NotFoundException(PROCESS_NOT_FOUND);
+      // O processo com impressão só entra no produto do tipo Gráfica
+      if (process.lines.length && product.structure !== 'SHEET') {
+        bad(PRINT_ONLY_SHEET);
+      }
       data = { ...base, type: 'PROCESS', processId: process.id };
     } else if (dto.type === 'OWN') {
       const name = dto.name?.trim();
@@ -922,17 +1007,41 @@ export class ProductAssemblyService {
 
   /* ================================================================ linhas */
 
-  async addLine(ctx: Ctx, blockId: string, dto: ProductCreateLineDto) {
-    const { assembly } = await this.writable(ctx);
+  async addLine(ctx: Ctx, blockId: string, input: ProductCreateLineDto) {
+    const { product, assembly } = await this.writable(ctx);
     const block = this.findBlock(assembly, blockId);
     if (block.type === 'PART') {
       bad('A parte não tem linhas próprias: ajuste a composição dela');
     }
-    const { line, options } = newLineData(dto, {
-      resources: await this.resources.resolve(ctx.companyId, dto.resourceIds),
+    // Só o produto do tipo Gráfica tem impressão (Maicol, 19/12/2026)
+    if (
+      input.formula &&
+      PRINT_FORMULAS.includes(input.formula) &&
+      product.structure !== 'SHEET'
+    ) {
+      bad(PRINT_ONLY_SHEET);
+    }
+    // A impressão entra uma vez: a cor e o preto da impressora vêm juntos
+    const pair = isPrintLine(input)
+      ? await this.resources.printPair(ctx.companyId, input.resourceIds[0])
+      : null;
+    const { main: dto, sibling } = printLineDtos(input, pair, (formula) =>
+      block.lines.some((row) => row.formula === formula),
+    );
+    const lineCtx = {
+      resources: await this.resources.resolve(ctx.companyId, [
+        ...dto.resourceIds,
+        ...(sibling?.resourceIds ?? []),
+      ]),
       sectorSaleUnit: blockSector(block)?.saleUnit ?? 'HOUR',
       formulaIds: this.formulaIds(assembly),
-    });
+    };
+    const { line, options } = newLineData(dto, lineCtx);
+    const extra = sibling ? newLineData(sibling, lineCtx) : null;
+    const position =
+      block.lines.reduce((max, row) => Math.max(max, row.position), -1) + 1;
+    // Numa etapa vinda de processo, a linha a mais é só deste produto
+    const addedHere = block.type === 'PROCESS';
     await this.prisma.$transaction(async (tx) => {
       const fieldName = line.fieldName
         ? await this.ensureField(tx, assembly, line.fieldName, dto.fieldDefault)
@@ -942,14 +1051,23 @@ export class ProductAssemblyService {
           ...line,
           fieldName,
           blockId: block.id,
-          // Numa etapa vinda de processo, a linha a mais é só deste produto
-          addedHere: block.type === 'PROCESS',
-          position:
-            block.lines.reduce((max, row) => Math.max(max, row.position), -1) +
-            1,
+          addedHere,
+          position,
           options: { create: options },
         },
       });
+      if (extra) {
+        await tx.assemblyLine.create({
+          data: {
+            ...extra.line,
+            fieldName: null,
+            blockId: block.id,
+            addedHere,
+            position: position + 1,
+            options: { create: extra.options },
+          },
+        });
+      }
     });
     return { id: line.id };
   }

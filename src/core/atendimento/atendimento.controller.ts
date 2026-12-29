@@ -260,6 +260,46 @@ export class AtendimentoController {
     );
   }
 
+  @Get('avisos')
+  @ApiOperation({
+    summary:
+      'Os números da equipe avisados no WhatsApp quando o robô passa uma conversa, o modelo da Meta e o último envio',
+  })
+  async teamAlerts(@Req() req, @Res() res: Response) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.teamAlerts(await this.person(req)),
+    );
+  }
+
+  @Put('avisos')
+  @ApiOperation({
+    summary: 'Grava os números da equipe avisados (até 10, com o DDD)',
+  })
+  async saveTeamAlerts(
+    @Req() req,
+    @Body() body: Record<string, unknown>,
+    @Res() res: Response,
+  ) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.saveTeamAlerts(await this.person(req), body),
+    );
+  }
+
+  @Post('avisos')
+  @ApiOperation({
+    summary:
+      'Com acao "pedir_modelo", pede à Meta o modelo da mensagem; com acao "teste", manda um aviso de teste aos números',
+  })
+  async teamAlertAction(
+    @Req() req,
+    @Body() body: Record<string, unknown>,
+    @Res() res: Response,
+  ) {
+    await sendAnswer(res, this.logger, async () =>
+      this.atendimento.teamAlertAction(await this.person(req), body?.acao),
+    );
+  }
+
   @Get('whatsapp')
   @ApiOperation({
     summary: 'Estado de cada número (e o QR, na rota não oficial)',

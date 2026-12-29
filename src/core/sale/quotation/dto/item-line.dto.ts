@@ -64,6 +64,12 @@ export class ItemLineDto {
   @ApiProperty({ required: false })
   productId?: string;
 
+  // A variação do produto acrescentado (o acabamento do LITE, 15/12/2026)
+  @IsOptional()
+  @IsUUID('all', { message: 'Variação não encontrada' })
+  @ApiProperty({ required: false })
+  variationId?: string;
+
   // Ligado, a linha usa a medida do item e é refeita quando ela muda
   @IsOptional()
   @IsBoolean()
@@ -75,6 +81,13 @@ export class ItemLineDto {
   @Type(() => LineMeasureDto)
   @ApiProperty({ required: false, type: LineMeasureDto })
   measure?: LineMeasureDto;
+
+  // O campo do valor fechado por faixa do complemento (folhas por apostila)
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @ApiProperty({ required: false })
+  extra?: number;
 
   // Os campos do processo (km, tempo, pessoas)
   @IsOptional()

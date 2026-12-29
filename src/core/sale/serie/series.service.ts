@@ -85,9 +85,11 @@ export class SaleSeriesService {
         throw error;
       }
       if (error.code === 'P2002') {
-        throw new BadRequestException('Sale series code already exists');
+        throw new BadRequestException(
+          'Já existe uma série de venda com este código.',
+        );
       }
-      throw new BadRequestException('Error on create sale series');
+      throw new BadRequestException('Não foi possível criar a série de venda.');
     }
   }
 
@@ -137,7 +139,9 @@ export class SaleSeriesService {
       };
     } catch (error) {
       console.error(error);
-      throw new BadRequestException('Error on find sale series');
+      throw new BadRequestException(
+        'Não foi possível carregar as séries de venda.',
+      );
     }
   }
 
@@ -270,7 +274,7 @@ export class SaleSeriesService {
           : null;
 
         if (isUpdatingCurrentBudgetNumber && !seriesForNumberValidation) {
-          throw new NotFoundException(`Sale series not found`);
+          throw new NotFoundException(`Série de venda não encontrada.`);
         }
 
         if (
@@ -325,9 +329,13 @@ export class SaleSeriesService {
         throw error;
       }
       if (error.code === 'P2002') {
-        throw new BadRequestException('Sale series code already exists');
+        throw new BadRequestException(
+          'Já existe uma série de venda com este código.',
+        );
       }
-      throw new BadRequestException('Error on update sale series');
+      throw new BadRequestException(
+        'Não foi possível atualizar a série de venda.',
+      );
     }
   }
 

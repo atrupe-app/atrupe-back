@@ -51,6 +51,8 @@ import {
   ToggleAssetDto,
   UpdateAssetCostDto,
   UpdateAssetDto,
+  DuplicateAssetDto,
+  LinkAssetDto,
   UpdateAssetSetupDto,
 } from './dto/asset.dto';
 
@@ -194,6 +196,45 @@ export class AssetController {
   async create(@Req() req, @Body() dto: CreateAssetDto) {
     const { companyId, userId } = await this.writer(req);
     return this.assets.create(companyId, userId, dto);
+  }
+
+  @Get(':id/link')
+  @HasPermission('view', BASE)
+  @ApiOperation({
+    summary:
+      'Os equipamentos ligados a este e os equivalentes que dá para ligar',
+  })
+  links(@Req() req, @Param('id', AssetId) id: string) {
+    return this.assets.links(req.user.companyId, id);
+  }
+
+  @Post(':id/link')
+  @HasPermission('edit', BASE)
+  @ApiOperation({ summary: 'Liga este equipamento a outro equivalente' })
+  async link(
+    @Req() req,
+    @Param('id', AssetId) id: string,
+    @Body() dto: LinkAssetDto,
+  ) {
+    const { companyId, userId } = await this.writer(req);
+    return this.assets.link(companyId, userId, id, dto);
+  }
+
+  @Post(':id/duplicate')
+  @HasAnyPermission(
+    { action: 'create', resource: BASE },
+    { action: 'edit', resource: BASE },
+  )
+  @ApiOperation({
+    summary: 'Duplica o patrimônio, com os custos e as configurações',
+  })
+  async duplicate(
+    @Req() req,
+    @Param('id', AssetId) id: string,
+    @Body() dto: DuplicateAssetDto,
+  ) {
+    const { companyId, userId } = await this.writer(req);
+    return this.assets.duplicate(companyId, userId, id, dto);
   }
 
   @Patch(':id')
