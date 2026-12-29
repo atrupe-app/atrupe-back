@@ -31,9 +31,10 @@ import {
 } from './dto/ai-action.dto';
 import { UpdateAiModelConfigDto } from './dto/ai-model-config.dto';
 import { AiFeedbackDto, AiTranscribeDto } from './dto/ai-feedback.dto';
+import { AiMorningEmailDto, AiNoticeMarkDto } from './dto/ai-notice.dto';
 import { AiChatThrottlerGuard } from './guards/ai-chat-throttler.guard';
-import { AiDailySummaryService } from './ai-daily-summary.service';
 import { AI_MEDIA_MAX_BYTES, AiMediaService } from './ai-media.service';
+import { AiNoticeService } from './ai-notice.service';
 import { AiQualityService } from './ai-quality.service';
 
 @Controller('ai')
@@ -42,7 +43,7 @@ export class AiController {
   constructor(
     private readonly aiService: AiService,
     private readonly modelSelection: AiModelSelectionService,
-    private readonly dailySummaryService: AiDailySummaryService,
+    private readonly notices: AiNoticeService,
     private readonly quality: AiQualityService,
     private readonly media: AiMediaService,
   ) {}
@@ -99,12 +100,29 @@ export class AiController {
     return this.aiService.quotationDraft(dto, (req as any).user);
   }
 
-  // O resumo do dia (15/12/2026): consultas fixas, sem o modelo e sem cota
+  // O resumo do dia (15/12/2026): consultas fixas, sem o modelo e sem cota.
+  // Desde 29/12/2026 diz o que é novo e tira o que a pessoa resolveu ou adiou
   @Get('daily-summary')
   async dailySummary(@Req() req: Request) {
     const user = (req as any).user;
     const access = await this.aiService.access(user);
-    return this.dailySummaryService.summary(user, access.features);
+    return this.notices.today(user, access.features);
+  }
+
+  // Visto, "Resolvido", "Lembrar amanhã" e "Desfazer", só para a própria pessoa
+  @Post('notices')
+  async markNotices(@Body() dto: AiNoticeMarkDto, @Req() req: Request) {
+    const user = (req as any).user;
+    await this.aiService.access(user);
+    return this.notices.mark(user, dto.action, dto.items);
+  }
+
+  // O resumo da manhã por e-mail, no e-mail de login da própria pessoa
+  @Put('notices/email')
+  async setMorningEmail(@Body() dto: AiMorningEmailDto, @Req() req: Request) {
+    const user = (req as any).user;
+    await this.aiService.access(user);
+    return this.notices.setMorningEmail(user, dto.enabled);
   }
 
   // O que o assistente fez pela empresa no mês

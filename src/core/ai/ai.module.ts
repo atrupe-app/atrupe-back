@@ -12,10 +12,14 @@ import { QuotationModule } from '../sale/quotation/quotation.module';
 import { ProductModule } from '../product/product.module';
 import { PayableModule } from '../financial/payable/payable.module';
 import { CashControlModule } from '../financial/cash-control/cash-control.module';
+import { MailModule } from '../mail/mail.module';
+import { SignupProtectionModule } from '../signup-protection/signup-protection.module';
 import { AiController } from './ai.controller';
 import { AiActionService } from './ai-action.service';
 import { AiDailySummaryService } from './ai-daily-summary.service';
 import { AiMediaService } from './ai-media.service';
+import { AiMorningEmailService } from './ai-morning-email.service';
+import { AiNoticeService } from './ai-notice.service';
 import { AiQualityService } from './ai-quality.service';
 import { AiQuotationDraftService } from './ai-quotation-draft.service';
 import { AiProposalsService } from './ai-proposals.service';
@@ -50,11 +54,16 @@ import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
     ProductModule,
     PayableModule,
     CashControlModule,
+    // O resumo da manhã por e-mail
+    MailModule,
+    SignupProtectionModule,
   ],
   controllers: [AiController],
   providers: [
     AiService,
     AiDailySummaryService,
+    AiNoticeService,
+    AiMorningEmailService,
     AiQualityService,
     AiMediaService,
     AiActionService,

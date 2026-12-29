@@ -5,7 +5,9 @@ import {
   AiFiscalCheckDeniedError,
   AiFiscalCheckService,
 } from './ai-fiscal-check.service';
+import { saoPauloDay } from './ai-day';
 import { AiLiteQueryService } from './ai-lite-query.service';
+import { AI_NOTICE_REF_LIMIT, AiNoticeKey, noticeRef } from './ai-notice-ref';
 import { AiPlanFeatures } from './ai-plan';
 import { AiProposalDeniedError } from './ai-quotation-draft.service';
 import { AiRequestUser } from './ai.types';
@@ -15,7 +17,7 @@ import { AiRequestUser } from './ai.types';
  * assistente ("Perguntar").
  */
 export interface AiDailyItem {
-  key: string;
+  key: AiNoticeKey;
   /** "attention" pede ação hoje; "info" é para acompanhar. */
   tone: 'attention' | 'info';
   count: number;
@@ -23,16 +25,17 @@ export interface AiDailyItem {
   detail?: string;
   href: string;
   ask?: string;
+  /**
+   * A marca de cada registro por trás do aviso: é por ela que o assistente
+   * sabe se entrou algo que a pessoa ainda não viu.
+   */
+  refs: string[];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Só o atraso recente: o legado migrado tem parcela aberta de anos atrás. */
 const OVERDUE_WINDOW_DAYS = 30;
 const REJECTION_WINDOW_DAYS = 7;
-
-const TODAY_FORMAT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Sao_Paulo',
-});
 
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
@@ -64,7 +67,11 @@ export class AiDailySummaryService {
     now = new Date(),
   ) {
     const parts: [string, boolean, () => Promise<AiDailyItem[]>][] = [
-      ['follow-up', features.has('sales_follow_up'), () => this.followUp(user)],
+      [
+        'follow-up',
+        features.has('sales_follow_up'),
+        () => this.followUp(user, now),
+      ],
       [
         'receivables',
         features.has('accounts_receivable'),
@@ -100,14 +107,17 @@ export class AiDailySummaryService {
     );
     const items = results.flat();
     return {
-      date: TODAY_FORMAT.format(now),
+      date: saoPauloDay(now),
       items,
       attention: items.filter((item) => item.tone === 'attention').length,
     };
   }
 
-  private async followUp(user: AiRequestUser): Promise<AiDailyItem[]> {
-    const { due, expiring } = await this.lite.followUpToday(user);
+  private async followUp(
+    user: AiRequestUser,
+    now: Date,
+  ): Promise<AiDailyItem[]> {
+    const { due, expiring } = await this.lite.followUpNotices(user, now);
     const items: AiDailyItem[] = [];
     if (due.count) {
       items.push({
@@ -122,6 +132,7 @@ export class AiDailySummaryService {
         detail: 'Próximo contato marcado para hoje ou já passado.',
         href: '/vendas/orcamentos?orderBy=nextContactAt',
         ask: 'Quem devo retomar hoje?',
+        refs: due.refs,
       });
     }
     if (expiring.count) {
@@ -136,6 +147,7 @@ export class AiDailySummaryService {
         ),
         href: '/vendas/orcamentos',
         ask: 'Quais propostas vencem nos próximos dias?',
+        refs: expiring.refs,
       });
     }
     return items;
@@ -158,7 +170,7 @@ export class AiDailySummaryService {
 
     // O dia de São Paulo, à meia-noite UTC: a mesma conta do "vencido" do
     // chat (getFinancialInstallmentStatus)
-    const today = new Date(`${TODAY_FORMAT.format(now)}T00:00:00.000Z`);
+    const today = new Date(`${saoPauloDay(now)}T00:00:00.000Z`);
     const tomorrow = new Date(today.getTime() + DAY_MS);
     const windowStart = new Date(
       today.getTime() - OVERDUE_WINDOW_DAYS * DAY_MS,
@@ -177,27 +189,42 @@ export class AiDailySummaryService {
       entity === 'receivables'
         ? this.prisma.receivableInstallment
         : this.prisma.payableInstallment;
+    const list = async (dueDate: { gte: Date; lt: Date }) => {
+      const where = { ...open, dueDate };
+      const rows: { id: string; dueDate: Date }[] = await model.findMany({
+        where,
+        select: { id: true, dueDate: true },
+        // As que venceram por último primeiro: são elas que trazem novidade
+        orderBy: { dueDate: 'desc' },
+        take: AI_NOTICE_REF_LIMIT,
+      });
+      const count: number =
+        rows.length < AI_NOTICE_REF_LIMIT
+          ? rows.length
+          : await model.count({ where });
+      return { count, refs: rows.map((row) => noticeRef(row.id, row.dueDate)) };
+    };
     const [overdue, dueToday] = await Promise.all([
-      model.count({
-        where: { ...open, dueDate: { gte: windowStart, lt: today } },
-      }) as Promise<number>,
-      model.count({
-        where: { ...open, dueDate: { gte: today, lt: tomorrow } },
-      }) as Promise<number>,
+      list({ gte: windowStart, lt: today }),
+      list({ gte: today, lt: tomorrow }),
     ]);
 
     const receivable = entity === 'receivables';
     const href = receivable ? '/financeiro/a-receber' : '/financeiro/a-pagar';
     const items: AiDailyItem[] = [];
-    if (overdue) {
+    if (overdue.count) {
       items.push({
         key: `${entity}_overdue`,
         tone: 'attention',
-        count: overdue,
+        count: overdue.count,
         title: receivable
-          ? plural(overdue, 'recebimento atrasado', 'recebimentos atrasados')
+          ? plural(
+              overdue.count,
+              'recebimento atrasado',
+              'recebimentos atrasados',
+            )
           : plural(
-              overdue,
+              overdue.count,
               'conta a pagar atrasada',
               'contas a pagar atrasadas',
             ),
@@ -206,22 +233,23 @@ export class AiDailySummaryService {
         ask: receivable
           ? 'Quais recebimentos estão atrasados?'
           : 'Quais contas a pagar estão atrasadas?',
+        refs: overdue.refs,
       });
     }
-    if (dueToday) {
+    if (dueToday.count) {
       items.push({
         key: `${entity}_due_today`,
         // O que a empresa paga hoje pede ação; o que recebe, acompanhamento
         tone: receivable ? 'info' : 'attention',
-        count: dueToday,
+        count: dueToday.count,
         title: receivable
           ? plural(
-              dueToday,
+              dueToday.count,
               'recebimento vence hoje',
               'recebimentos vencem hoje',
             )
           : plural(
-              dueToday,
+              dueToday.count,
               'conta a pagar vence hoje',
               'contas a pagar vencem hoje',
             ),
@@ -229,6 +257,7 @@ export class AiDailySummaryService {
         ask: receivable
           ? 'Quais recebimentos vencem hoje?'
           : 'Quais contas a pagar vencem hoje?',
+        refs: dueToday.refs,
       });
     }
     return items;
@@ -269,6 +298,7 @@ export class AiDailySummaryService {
           'Com os produtos no cadastro, o assistente monta o orçamento a partir do pedido do cliente.',
         href: '/configuracoes/produtos',
         ask: 'Como cadastro um produto vendido por m²?',
+        refs: [noticeRef('setup_products')],
       });
     }
     if (canClient && clients === 0) {
@@ -279,6 +309,7 @@ export class AiDailySummaryService {
         title: 'Cadastre os seus clientes',
         href: '/cadastros/clientes',
         ask: 'Como cadastro um cliente?',
+        refs: [noticeRef('setup_clients')],
       });
     }
     // O primeiro orçamento só depois do primeiro produto
@@ -291,6 +322,7 @@ export class AiDailySummaryService {
         detail:
           'Use o "Montar com IA" na tela de orçamentos: cole, grave ou fotografe o pedido do cliente.',
         href: '/vendas/orcamentos',
+        refs: [noticeRef('setup_first_quotation')],
       });
     }
     return items;
@@ -315,6 +347,9 @@ export class AiDailySummaryService {
         detail: 'Feche o caixa do dia anterior antes de abrir o de hoje.',
         href: '/financeiro/controle-de-caixa',
         ask: 'Como estão os caixas hoje?',
+        refs: forgotten.map((account) =>
+          noticeRef(account.name, account.forgottenOpenSince),
+        ),
       },
     ];
   }
@@ -348,6 +383,9 @@ export class AiDailySummaryService {
         ),
         href: '/nota-fiscal/emitir',
         ask: 'Por que minha última nota foi recusada?',
+        refs: recent.map((note) =>
+          noticeRef(note.document, note.series, note.number, note.date),
+        ),
       });
     }
 
@@ -361,6 +399,7 @@ export class AiDailySummaryService {
         detail: 'Envie o certificado digital e confira os dados fiscais.',
         href: '/configuracoes/nota-fiscal',
         ask: 'A minha nota fiscal está configurada certo?',
+        refs: [noticeRef('setup_fiscal')],
       });
     }
 
@@ -381,11 +420,22 @@ export class AiDailySummaryService {
         detail: 'Sem o certificado em dia, a nota fiscal não é emitida.',
         href: '/configuracoes/nota-fiscal',
         ask: 'Como renovo o certificado digital?',
+        // Resolvido com 30 dias de folga, o aviso volta na última semana e na
+        // véspera
+        refs: [
+          noticeRef(
+            certificate.expiresAt,
+            certificateStage(certificate.daysLeft),
+          ),
+        ],
       });
     }
     return items;
   }
 }
+
+const certificateStage = (daysLeft: number) =>
+  daysLeft <= 1 ? 'day' : daysLeft <= 7 ? 'week' : 'month';
 
 const isDenied = (error: unknown) =>
   error instanceof AiProposalDeniedError ||

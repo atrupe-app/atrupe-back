@@ -743,6 +743,8 @@ export const KEPT_MODELS = [
   'AiConversation',
   'AiUsage',
   'AiAction',
+  'AiNoticeState',
+  'AiMorningEmail',
   'MigrationRun',
   'ImportLog',
   'InvoicyConfig',

@@ -17,13 +17,19 @@ describe('AiDailySummaryService', () => {
       quotations?: number;
     } = {},
   ) {
-    const count = jest
+    const rows = (total: number, dueDate: string) =>
+      Array.from({ length: total }, (_, index) => ({
+        id: `parcela-${dueDate}-${index}`,
+        dueDate: new Date(`${dueDate}T00:00:00.000Z`),
+      }));
+    const findMany = jest
       .fn()
-      .mockResolvedValueOnce(options.overdue ?? 0)
-      .mockResolvedValueOnce(options.dueToday ?? 0);
+      .mockResolvedValueOnce(rows(options.overdue ?? 0, '2026-12-10'))
+      .mockResolvedValueOnce(rows(options.dueToday ?? 0, '2026-12-15'));
+    const count = jest.fn().mockResolvedValue(450);
     const prisma = {
-      receivableInstallment: { count },
-      payableInstallment: { count },
+      receivableInstallment: { findMany, count },
+      payableInstallment: { findMany, count },
       product: { count: jest.fn().mockResolvedValue(options.products ?? 10) },
       client: { count: jest.fn().mockResolvedValue(options.clients ?? 10) },
       quotation: {
@@ -34,10 +40,9 @@ describe('AiDailySummaryService', () => {
       hasPermission: jest.fn().mockResolvedValue(options.permissions ?? true),
     };
     const lite = {
-      followUpToday: jest.fn().mockResolvedValue({
-        due: { count: 3, records: [] },
-        noContact: { count: 0, records: [] },
-        expiring: { count: 0, records: [] },
+      followUpNotices: jest.fn().mockResolvedValue({
+        due: { count: 3, refs: ['a', 'b', 'c'] },
+        expiring: { count: 0, refs: [] },
       }),
       cashStatus: jest.fn().mockResolvedValue({
         today: '2026-12-15',
@@ -67,19 +72,19 @@ describe('AiDailySummaryService', () => {
       lite as any,
       fiscal as any,
     );
-    return { service, prisma, abacService, lite, fiscal, count };
+    return { service, prisma, abacService, lite, fiscal, findMany, count };
   }
 
   it('só olha o que o plano tem', async () => {
-    const { service, lite, fiscal, count } = makeService();
+    const { service, lite, fiscal, findMany } = makeService();
 
     const result = await service.summary(user, new Set(['ai_assistant']), now);
 
     expect(result.items).toEqual([]);
-    expect(lite.followUpToday).not.toHaveBeenCalled();
+    expect(lite.followUpNotices).not.toHaveBeenCalled();
     expect(lite.cashStatus).not.toHaveBeenCalled();
     expect(fiscal.recentRejections).not.toHaveBeenCalled();
-    expect(count).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it('monta os avisos com a pergunta pronta para o assistente', async () => {
@@ -102,6 +107,7 @@ describe('AiDailySummaryService', () => {
       expect.objectContaining({
         title: '3 orçamentos para retomar hoje',
         ask: 'Quem devo retomar hoje?',
+        refs: ['a', 'b', 'c'],
       }),
     );
     expect(result.items[1].title).toBe('Caixa Balcão aberto desde 12/12');
@@ -119,7 +125,10 @@ describe('AiDailySummaryService', () => {
   });
 
   it('conta as parcelas em aberto vencidas nos últimos 30 dias e as de hoje', async () => {
-    const { service, count } = makeService({ overdue: 2, dueToday: 1 });
+    const { service, findMany, count } = makeService({
+      overdue: 2,
+      dueToday: 1,
+    });
 
     const result = await service.summary(
       user,
@@ -139,7 +148,13 @@ describe('AiDailySummaryService', () => {
         tone: 'attention',
       }),
     ]);
-    expect(count).toHaveBeenNthCalledWith(1, {
+    // Cada parcela com a marca dela, para saber o que é novo
+    expect(new Set(result.items[0].refs).size).toBe(2);
+    expect(count).not.toHaveBeenCalled();
+    expect(findMany.mock.calls[0][0]).toEqual({
+      select: { id: true, dueDate: true },
+      orderBy: { dueDate: 'desc' },
+      take: 300,
       where: expect.objectContaining({
         payable: { companyId: 'company-1', status: { not: 'CANCELED' } },
         dueDate: {
@@ -150,8 +165,45 @@ describe('AiDailySummaryService', () => {
     });
   });
 
+  it('acima do limite de marcas, a quantidade vem da contagem', async () => {
+    const { service, count } = makeService({ overdue: 300 });
+
+    const result = await service.summary(
+      user,
+      new Set(['accounts_receivable']),
+      now,
+    );
+
+    expect(count).toHaveBeenCalledTimes(1);
+    expect(result.items[0].title).toBe('450 recebimentos atrasados');
+  });
+
+  it('o certificado ganha outra marca na última semana e na véspera', async () => {
+    const refsWith = async (daysLeft: number) => {
+      const { service, fiscal } = makeService();
+      fiscal.recentRejections.mockResolvedValue({ rejections: [] });
+      fiscal.certificateStatus.mockResolvedValue({
+        status: 'EXPIRING',
+        expiresAt: '2026-12-25',
+        daysLeft,
+      });
+      const { items } = await service.summary(
+        user,
+        new Set(['nota_fiscal']),
+        now,
+      );
+      return items[0].refs[0];
+    };
+    const [month, stillMonth, week, day] = await Promise.all(
+      [20, 10, 7, 1].map(refsWith),
+    );
+
+    expect(stillMonth).toBe(month);
+    expect(new Set([month, week, day]).size).toBe(3);
+  });
+
   it('sem a permissão do financeiro, o aviso não aparece', async () => {
-    const { service, count } = makeService({ permissions: false });
+    const { service, findMany } = makeService({ permissions: false });
 
     const result = await service.summary(
       user,
@@ -160,7 +212,7 @@ describe('AiDailySummaryService', () => {
     );
 
     expect(result.items).toEqual([]);
-    expect(count).not.toHaveBeenCalled();
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it('a conta nova vê os primeiros passos, só os que a pessoa pode dar', async () => {
@@ -215,7 +267,7 @@ describe('AiDailySummaryService', () => {
 
   it('consulta negada some em silêncio; as outras seguem', async () => {
     const { service, lite, fiscal } = makeService();
-    lite.followUpToday.mockRejectedValue(
+    lite.followUpNotices.mockRejectedValue(
       new AiProposalDeniedError('Seu perfil não pode consultar orçamentos.'),
     );
     fiscal.recentRejections.mockRejectedValue(

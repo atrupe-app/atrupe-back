@@ -12,6 +12,7 @@ import {
 } from '../sale/quotation/follow-up/follow-up.service';
 import { ReportService } from '../../svc/report/report.service';
 import { aiLinks } from './ai-links';
+import { AI_NOTICE_REF_LIMIT, noticeRef } from './ai-notice-ref';
 import {
   AiProposalDeniedError,
   AiQuotationDraftService,
@@ -94,6 +95,45 @@ export class AiLiteQueryService {
       list(expiringWhere(now)),
     ]);
     return { due, noContact, expiring };
+  }
+
+  /**
+   * O mesmo recorte, só com a quantidade e a marca de cada orçamento: os
+   * avisos do assistente não precisam dos dados do cliente. A marca leva a
+   * data, para o contato remarcado voltar a ser novidade no dia combinado.
+   */
+  async followUpNotices(user: AiRequestUser, now = new Date()) {
+    await this.ensure(user, 'view', 'sale:quotation', 'consultar orçamentos');
+    const sellerId = await this.sellerScope(user);
+    const base: Prisma.QuotationWhereInput = {
+      companyId: user.companyId,
+      ...(sellerId ? { sellerId } : {}),
+    };
+    const list = async (where: Prisma.QuotationWhereInput) => {
+      const rows = await this.prisma.quotation.findMany({
+        where: { AND: [base, where] },
+        select: { id: true, nextContactAt: true, dueDate: true },
+        orderBy: { nextContactAt: 'desc' },
+        take: AI_NOTICE_REF_LIMIT,
+      });
+      const count =
+        rows.length < AI_NOTICE_REF_LIMIT
+          ? rows.length
+          : await this.prisma.quotation.count({
+              where: { AND: [base, where] },
+            });
+      return {
+        count,
+        refs: rows.map((row) =>
+          noticeRef(row.id, row.nextContactAt ?? row.dueDate),
+        ),
+      };
+    };
+    const [due, expiring] = await Promise.all([
+      list(dueWhere(now)),
+      list(expiringWhere(now)),
+    ]);
+    return { due, expiring };
   }
 
   /** Rejeitados e cancelados por motivo no período (padrão: o relatório). */
