@@ -28,6 +28,11 @@ export interface ResetStep {
   label?: string;
   group: ResetGroup;
   where: (companyId: string) => Record<string, any>;
+  /**
+   * Fica com a opção de manter clientes e produtos: o cliente com contatos,
+   * endereços e condições, e o produto com tudo de que o preço dele depende.
+   */
+  keptWithRegistries?: true;
 }
 
 export interface ResetOptions {
@@ -38,6 +43,12 @@ export interface ResetOptions {
    * condições, categorias, conta bancária e os exemplos do cadastro).
    */
   restoreDefaults: boolean;
+  /**
+   * Mantém os clientes e os produtos (com materiais, processos e patrimônio,
+   * que a composição do produto usa). Não combina com `restoreDefaults`: as
+   * categorias e as condições de pagamento deles são configurações.
+   */
+  keepClientsAndProducts: boolean;
 }
 
 export const GROUP_LABELS: Record<ResetGroup, string> = {
@@ -390,11 +401,14 @@ export const RESET_STEPS: ResetStep[] = [
     where: (companyId) => ({ companyId }),
   },
 
-  // Cadastros: clientes, fornecedores, produtos e patrimônio.
+  // Cadastros: clientes, fornecedores, produtos e patrimônio. O contato e o
+  // endereço têm um passo para o cliente e outro para o fornecedor, porque o
+  // cliente pode ficar; o que é dos dois vai (ou fica) com o cliente.
   {
     model: 'ClientPaymentCondition',
     group: 'registries',
     where: (companyId) => ({ client: { companyId } }),
+    keptWithRegistries: true,
   },
   {
     model: 'SupplierPaymentCondition',
@@ -404,24 +418,34 @@ export const RESET_STEPS: ResetStep[] = [
   {
     model: 'Contact',
     group: 'registries',
-    where: (companyId) => ({
-      OR: [{ client: { companyId } }, { supplier: { companyId } }],
-    }),
+    where: (companyId) => ({ client: { companyId } }),
+    keptWithRegistries: true,
+  },
+  {
+    model: 'Contact',
+    group: 'registries',
+    where: (companyId) => ({ supplier: { companyId }, clientId: null }),
   },
   // Só os endereços de clientes e fornecedores; o da empresa e os dos
   // colaboradores ficam.
   {
     model: 'Address',
     group: 'registries',
-    where: (companyId) => ({
-      OR: [{ client: { companyId } }, { supplier: { companyId } }],
-    }),
+    where: (companyId) => ({ client: { companyId } }),
+    keptWithRegistries: true,
+  },
+  {
+    // `ownerId` é a chave do cliente no endereço
+    model: 'Address',
+    group: 'registries',
+    where: (companyId) => ({ supplier: { companyId }, ownerId: null }),
   },
   {
     model: 'Client',
     label: 'Clientes',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   // O vínculo do item da nota do fornecedor com o material.
   {
@@ -439,45 +463,53 @@ export const RESET_STEPS: ResetStep[] = [
     model: 'ProductFiscalData',
     group: 'registries',
     where: (companyId) => ({ product: { companyId } }),
+    keptWithRegistries: true,
   },
   {
     model: 'ProductStRule',
     group: 'registries',
     where: (companyId) => ({ product: { companyId } }),
+    keptWithRegistries: true,
   },
   {
     model: 'ProductItem',
     group: 'registries',
     where: (companyId) => ({ product: { companyId } }),
+    keptWithRegistries: true,
   },
   // A composição sai antes do produto: a etapa "parte" aponta para outro.
   {
     model: 'ProductAssembly',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   {
     model: 'Product',
     label: 'Produtos',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   {
     model: 'Process',
     label: 'Processos',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   {
     model: 'MaterialImportLink',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   {
     model: 'Material',
     label: 'Materiais',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   // As leituras do contador saem com o bem (o banco apagaria junto; aqui a
   // prévia conta e a cópia de segurança guarda)
@@ -485,12 +517,14 @@ export const RESET_STEPS: ResetStep[] = [
     model: 'AssetReading',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
   {
     model: 'Asset',
     label: 'Patrimônio',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithRegistries: true,
   },
 
   // Folha.
@@ -765,6 +799,7 @@ export function stepsFor(options: ResetOptions): ResetStep[] {
     // O vínculo nota × O.S. da etapa fiscal só roda quando as notas saem; o
     // da etapa de documentos roda sempre (sai com a O.S.).
     if (step.group === 'fiscal') return options.includeFiscalDocuments;
+    if (step.keptWithRegistries) return !options.keepClientsAndProducts;
     return true;
   });
 }

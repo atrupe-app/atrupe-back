@@ -12,9 +12,15 @@ on:
   # build-and-test, migrate-diff e beta-compat são as checagens obrigatórias
   # da regra do dev no GitHub. No PR só elas rodam; imagem e deploy ficam
   # para o push no dev, que vem do merge.
+  # O PR em rascunho também roda tudo: é por ele que as sessões validam desde
+  # 29/12/2026, sem ocupar o computador. O beta e o main entram na lista para
+  # a correção que vai direto para lá; vale a partir do dia em que a branch
+  # tiver este arquivo.
   pull_request:
     branches:
       - dev
+      - beta
+      - main
 
 # O token da CI só lê, a não ser nos jobs que declaram mais (as imagens
 # escrevem no GHCR). Os jobs que rodam o código do PR (npm ci, testes) não
@@ -145,6 +151,50 @@ jobs:
             echo "::error title=Schema sem migration::o schema.prisma difere das migrations além da linha de base ($BASELINE). Crie a migration que falta; se o desvio for conhecido e aceito, atualize a linha de base no mesmo commit."
             exit 1
           fi
+
+  # "Zerar dados da conta" num banco de verdade (29/12/2026): as chaves
+  # estrangeiras e o padrão de conta nova só se comprovam no Postgres, e o
+  # build-and-test roda sem banco (lá este arquivo se pula). Não segura a
+  # imagem do homolog.
+  zerar-conta:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zerar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Só o banco descartável deste job
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/zerar
+      ACCOUNT_RESET_IT_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/zerar
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: 'npm'
+      - run: npm ci
+      # O seed roda compilado (dist/prisma/seed.js)
+      - run: npm run build
+      - run: npx prisma migrate deploy
+      - run: npm run seed
+      - name: Zerar a conta no banco descartável
+        run: |
+          node node_modules/jest/bin/jest.js --transform '{"^.+[.](t|j)s$":["ts-jest",{"tsconfig":{"isolatedModules":true}}]}' src/core/account-reset/account-reset.integration.spec.ts
 
   build-image-homolog:
     needs: [build-and-test, migrate-diff]

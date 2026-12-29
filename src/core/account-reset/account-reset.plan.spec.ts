@@ -18,11 +18,21 @@ const modelOf = (name: string) => {
   return model;
 };
 
+const options = (chosen: Partial<ResetOptions> = {}): ResetOptions => ({
+  includeFiscalDocuments: false,
+  restoreDefaults: false,
+  keepClientsAndProducts: false,
+  ...chosen,
+});
+
+// Manter os cadastros e voltar ao padrão não combinam: o serviço recusa.
 const ALL_OPTIONS: ResetOptions[] = [
-  { includeFiscalDocuments: false, restoreDefaults: false },
-  { includeFiscalDocuments: true, restoreDefaults: false },
-  { includeFiscalDocuments: false, restoreDefaults: true },
-  { includeFiscalDocuments: true, restoreDefaults: true },
+  options(),
+  options({ includeFiscalDocuments: true }),
+  options({ restoreDefaults: true }),
+  options({ includeFiscalDocuments: true, restoreDefaults: true }),
+  options({ keepClientsAndProducts: true }),
+  options({ includeFiscalDocuments: true, keepClientsAndProducts: true }),
 ];
 
 /** Os campos do filtro existem no modelo — e, nas relações, no modelo de lá. */
@@ -62,6 +72,26 @@ describe('plano do "zerar dados da conta"', () => {
   it('nada fica e nada se apaga ao mesmo tempo', () => {
     const planned = new Set(RESET_STEPS.map((s) => s.model));
     expect(KEPT_MODELS.filter((name) => planned.has(name))).toEqual([]);
+  });
+
+  /**
+   * Um passo novo nos cadastros precisa de uma decisão: ou fica junto dos
+   * clientes e produtos (`keptWithRegistries`), ou entra nesta lista.
+   */
+  it('mantendo clientes e produtos, dos cadastros só saem os fornecedores', () => {
+    const steps = stepsFor(options({ keepClientsAndProducts: true }));
+    const registries = steps.filter((s) => s.group === 'registries');
+    expect(registries.map((s) => [s.model, s.where('c1')])).toEqual([
+      ['SupplierPaymentCondition', { supplier: { companyId: 'c1' } }],
+      ['Contact', { supplier: { companyId: 'c1' }, clientId: null }],
+      ['Address', { supplier: { companyId: 'c1' }, ownerId: null }],
+      ['SupplierItemLink', { companyId: 'c1' }],
+      ['Supplier', { companyId: 'c1' }],
+    ]);
+    // O resto sai como sempre: a opção só muda os cadastros.
+    expect(steps.filter((s) => s.group !== 'registries')).toEqual(
+      stepsFor(options()).filter((s) => s.group !== 'registries'),
+    );
   });
 
   it.each(ALL_OPTIONS)(

@@ -10,7 +10,8 @@ import { AccountResetService } from './account-reset.service';
  * global: as chaves estrangeiras, as tabelas de junção e o padrão de conta
  * nova só se comprovam no banco.
  *
- * Só roda com a variável apontando para um banco DESCARTÁVEL:
+ * Na CI, o job `zerar-conta` sobe o banco e roda este arquivo. Fora dela, só
+ * roda com a variável apontando para um banco DESCARTÁVEL:
  *   docker run -d --name atrupe-reset-test -e POSTGRES_USER=test \
  *     -e POSTGRES_PASSWORD=test -e POSTGRES_DB=atrupe -p 55432:5432 postgres:14
  *   DATABASE_URL=postgresql://test:test@127.0.0.1:55432/atrupe npx prisma migrate deploy
@@ -99,8 +100,29 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
       },
     });
 
-    const product = await prisma.product.findFirstOrThrow({
+    // O cadastro não cria mais produto de exemplo: o teste cria o seu, com o
+    // item de cobrança e os dados fiscais.
+    const defaultSector = await prisma.companySector.findFirstOrThrow({
       where: { companyId: company.id },
+    });
+    const category = await prisma.category.create({
+      data: {
+        name: `Impressos ${tag}`,
+        kind: 'PRODUCT',
+        companyId: company.id,
+        sectorId: defaultSector.id,
+      },
+    });
+    const product = await prisma.product.create({
+      data: {
+        name: `Banner ${tag}`,
+        code: 'P-01',
+        companyId: company.id,
+        categoryId: category.id,
+        sectorId: defaultSector.id,
+        items: { create: { name: 'Impressão', salePrice: 5000 } },
+        fiscalData: { create: { ncm: '49111090' } },
+      },
     });
     const condition = await prisma.paymentCondition.findFirstOrThrow({
       where: { companyId: company.id },
@@ -400,9 +422,12 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
   async function snapshot(companyId: string) {
     const counts: Record<string, number> = {};
     for (const step of RESET_STEPS) {
-      counts[`${step.group}:${step.model}`] = await (prisma as any)[
-        delegateOf(step.model)
-      ].count({ where: step.where(companyId) });
+      // O contato e o endereço têm dois passos (cliente e fornecedor)
+      const key = `${step.group}:${step.model}`;
+      const count = await (prisma as any)[delegateOf(step.model)].count({
+        where: step.where(companyId),
+      });
+      counts[key] = (counts[key] ?? 0) + count;
     }
     counts['kept:Employee'] = await prisma.employee.count({
       where: { companyId },
@@ -561,6 +586,191 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
         }),
       ).toBe(0);
     }
+  }, 120_000);
+
+  it('mantendo clientes e produtos: eles ficam inteiros, e o resto sai', async () => {
+    const a = await seedCompany('E');
+    const companyId = a.company.id;
+    const client = await prisma.client.findFirstOrThrow({
+      where: { companyId },
+    });
+    const supplier = await prisma.supplier.findFirstOrThrow({
+      where: { companyId, name: 'Fornecedor E' },
+    });
+    const condition = await prisma.paymentCondition.findFirstOrThrow({
+      where: { companyId },
+    });
+    const receivable = await prisma.receivable.findFirstOrThrow({
+      where: { companyId },
+    });
+    const product = await prisma.product.findFirstOrThrow({
+      where: { companyId, assemblies: { some: {} } },
+    });
+    const assembly = await prisma.productAssembly.findFirstOrThrow({
+      where: { companyId, productId: product.id },
+    });
+
+    // O cadastro completo do cliente, com um contato que também é do
+    // fornecedor, e o que é só do fornecedor.
+    await prisma.client.update({
+      where: { id: client.id },
+      data: { supplierId: supplier.id },
+    });
+    await prisma.clientPaymentCondition.upsert({
+      where: {
+        clientId_paymentConditionId: {
+          clientId: client.id,
+          paymentConditionId: condition.id,
+        },
+      },
+      create: { clientId: client.id, paymentConditionId: condition.id },
+      update: {},
+    });
+    const [shared, onlySupplier] = await Promise.all([
+      prisma.contact.create({
+        data: {
+          name: 'Dos dois',
+          clientId: client.id,
+          supplierId: supplier.id,
+        },
+      }),
+      prisma.contact.create({
+        data: { name: 'Só do fornecedor', supplierId: supplier.id },
+      }),
+    ]);
+    const [clientAddress, supplierAddress] = await Promise.all([
+      prisma.address.create({
+        data: { ownerId: client.id, ownerType: 'CLIENT', city: 'Joinville' },
+      }),
+      prisma.address.create({
+        data: {
+          supplierId: supplier.id,
+          ownerType: 'SUPPLIER',
+          city: 'Blumenau',
+        },
+      }),
+    ]);
+    // O produto usa uma máquina, que já foi vendida (a receita sai).
+    const asset = await prisma.asset.create({
+      data: {
+        companyId,
+        name: 'Plotter',
+        saleReceivableId: receivable.id,
+        setups: {
+          create: { name: '4 passadas', unit: 'M2', monthlyProductivity: 1 },
+        },
+      },
+      include: { setups: true },
+    });
+    const block = await prisma.assemblyBlock.create({
+      data: { assemblyId: assembly.id, type: 'OWN', name: 'Impressão' },
+    });
+    const line = await prisma.assemblyLine.create({
+      data: {
+        blockId: block.id,
+        name: 'Plotter',
+        kind: 'MACHINE',
+        options: { create: { resourceId: `machine:${asset.setups[0].id}` } },
+      },
+    });
+
+    const before = await snapshot(companyId);
+    // O vínculo com o fornecedor é a única coisa que muda no cliente
+    const clients = async () =>
+      (
+        await prisma.client.findMany({
+          where: { companyId },
+          orderBy: { id: 'asc' },
+        })
+      ).map((row) => ({ ...row, supplierId: null }));
+    const products = () =>
+      prisma.product.findMany({
+        where: { companyId },
+        orderBy: { id: 'asc' },
+        include: { items: true, fiscalData: true },
+      });
+    const clientsBefore = await clients();
+    const productsBefore = await products();
+
+    const preview = await service.preview(companyId, {
+      includeFiscalDocuments: false,
+      restoreDefaults: false,
+      keepClientsAndProducts: true,
+    });
+    const result = await service.reset(
+      companyId,
+      {
+        password: 'senha-admin',
+        confirmation: `Empresa E ${run}`,
+        keepClientsAndProducts: true,
+      },
+      adminId,
+    );
+
+    // Clientes e produtos ficam iguais, com o que depende deles.
+    const after = await snapshot(companyId);
+    for (const model of [
+      'Client',
+      'ClientPaymentCondition',
+      'Product',
+      'ProductItem',
+      'ProductAssembly',
+      'Process',
+      'Material',
+      'MaterialImportLink',
+      'Asset',
+    ]) {
+      expect(before[`registries:${model}`]).toBeGreaterThan(0);
+      expect([model, after[`registries:${model}`]]).toEqual([
+        model,
+        before[`registries:${model}`],
+      ]);
+    }
+    expect(await clients()).toEqual(clientsBefore);
+    expect(await products()).toEqual(productsBefore);
+    expect(
+      await prisma.assemblyLineOption.count({ where: { lineId: line.id } }),
+    ).toBe(1);
+
+    // O fornecedor sai com o que é só dele; o contato dos dois fica.
+    expect(after['registries:Supplier']).toBe(0);
+    expect(after['registries:SupplierItemLink']).toBe(0);
+    expect(
+      await prisma.contact.findUnique({ where: { id: onlySupplier.id } }),
+    ).toBeNull();
+    expect(
+      await prisma.contact.findUniqueOrThrow({ where: { id: shared.id } }),
+    ).toMatchObject({ clientId: client.id, supplierId: null });
+    expect(
+      await prisma.address.findUnique({ where: { id: supplierAddress.id } }),
+    ).toBeNull();
+    expect(
+      await prisma.address.count({ where: { id: clientAddress.id } }),
+    ).toBe(1);
+
+    // O resto sai, e as configurações ficam.
+    for (const prefix of ['documents:', 'financial:', 'stock:', 'payroll:']) {
+      expect(sum(before, prefix)).toBeGreaterThan(0);
+      expect(sum(after, prefix)).toBe(0);
+    }
+    expect(sum(after, 'settings:')).toBe(sum(before, 'settings:'));
+
+    // Nada aponta para o que saiu, e a venda rápida segue com o cliente.
+    expect(
+      await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } }),
+    ).toMatchObject({ saleReceivableId: null });
+    expect(
+      await prisma.quickSaleSettings.findUniqueOrThrow({
+        where: { companyId },
+      }),
+    ).toMatchObject({ clientId: client.id });
+
+    // A prévia prometeu o que a execução fez.
+    expect(preview.kept.registries).toContainEqual({
+      label: 'Clientes',
+      count: clientsBefore.length,
+    });
+    expect(result.total).toBe(preview.totalToDelete);
   }, 120_000);
 
   it('senha errada ou nome errado não apagam nada', async () => {

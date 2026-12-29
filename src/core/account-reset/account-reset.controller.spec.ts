@@ -60,17 +60,18 @@ describe('AccountResetController', () => {
   it('a prévia lê as opções da query string', async () => {
     await request(app.getHttpServer())
       .get(
-        '/admin/companies/company-1/data-reset/preview?includeFiscalDocuments=true&restoreDefaults=false',
+        '/admin/companies/company-1/data-reset/preview?includeFiscalDocuments=true&restoreDefaults=false&keepClientsAndProducts=true',
       )
       .expect(200);
 
     expect(service.preview).toHaveBeenCalledWith('company-1', {
       includeFiscalDocuments: true,
       restoreDefaults: false,
+      keepClientsAndProducts: true,
     });
   });
 
-  it('sem opções, a prévia deixa notas e configurações de fora', async () => {
+  it('sem opções, a prévia deixa notas e configurações de fora e inclui os cadastros', async () => {
     await request(app.getHttpServer())
       .get('/admin/companies/company-1/data-reset/preview')
       .expect(200);
@@ -78,6 +79,7 @@ describe('AccountResetController', () => {
     expect(service.preview).toHaveBeenCalledWith('company-1', {
       includeFiscalDocuments: false,
       restoreDefaults: false,
+      keepClientsAndProducts: false,
     });
   });
 
@@ -86,7 +88,8 @@ describe('AccountResetController', () => {
       password: 'senha',
       confirmation: 'Bravix Comunicação Visual',
       includeFiscalDocuments: false,
-      restoreDefaults: true,
+      restoreDefaults: false,
+      keepClientsAndProducts: true,
     };
 
     await request(app.getHttpServer())
@@ -104,6 +107,10 @@ describe('AccountResetController', () => {
     [
       'opção que não é booleana',
       { password: 's', confirmation: 'X', restoreDefaults: 'sim' },
+    ],
+    [
+      'manter clientes e produtos que não é booleano',
+      { password: 's', confirmation: 'X', keepClientsAndProducts: 'sim' },
     ],
   ])('%s não chega ao serviço', async (_case, body) => {
     await request(app.getHttpServer())

@@ -81,6 +81,7 @@ describe('AccountResetService', () => {
       const preview = await service.preview('company-1', {
         includeFiscalDocuments: false,
         restoreDefaults: false,
+        keepClientsAndProducts: false,
       });
 
       const group = (name: string) =>
@@ -99,6 +100,7 @@ describe('AccountResetService', () => {
       // Notas (2) e condições (5) ficam fora do total sem as opções.
       expect(preview.totalToDelete).toBe(57 + 21 + 35 + 35 + 27 + 21);
       expect(preview.kept).toEqual({
+        registries: [],
         users: 3,
         employees: 4,
         digitalCertificates: 1,
@@ -118,9 +120,58 @@ describe('AccountResetService', () => {
       const preview = await service.preview('company-1', {
         includeFiscalDocuments: true,
         restoreDefaults: true,
+        keepClientsAndProducts: false,
       });
 
       expect(preview.totalToDelete).toBe(1 + 2 + 5);
+    });
+
+    it('mantendo clientes e produtos, eles saem da conta e aparecem no que fica', async () => {
+      const prisma = fakePrisma({
+        Quotation: 12,
+        Client: 30,
+        Supplier: 5,
+        Product: 20,
+        ProductItem: 40,
+        Material: 4,
+        Asset: 2,
+      });
+      const service = new AccountResetService(prisma, companyService);
+
+      const preview = await service.preview('company-1', {
+        includeFiscalDocuments: false,
+        restoreDefaults: false,
+        keepClientsAndProducts: true,
+      });
+
+      expect(
+        preview.groups.find((g) => g.group === 'registries'),
+      ).toMatchObject({
+        included: true,
+        total: 5,
+        items: [{ label: 'Fornecedores', count: 5 }],
+      });
+      expect(preview.totalToDelete).toBe(12 + 5);
+      expect(preview.kept.registries).toEqual([
+        { label: 'Clientes', count: 30 },
+        { label: 'Produtos', count: 20 },
+        { label: 'Processos', count: 0 },
+        { label: 'Materiais', count: 4 },
+        { label: 'Patrimônio', count: 2 },
+      ]);
+    });
+
+    it('manter clientes e produtos e voltar ao padrão não combinam', async () => {
+      const prisma = fakePrisma();
+      const service = new AccountResetService(prisma, companyService);
+
+      await expect(
+        service.preview('company-1', {
+          includeFiscalDocuments: false,
+          restoreDefaults: true,
+          keepClientsAndProducts: true,
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -152,6 +203,26 @@ describe('AccountResetService', () => {
           'admin-1',
         ),
       ).rejects.toThrow(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('as duas opções que não combinam não chegam a apagar', async () => {
+      const prisma = fakePrisma();
+      (argon2.verify as jest.Mock).mockResolvedValue(true);
+      const service = new AccountResetService(prisma, companyService);
+
+      await expect(
+        service.reset(
+          'company-1',
+          {
+            password: 'x',
+            confirmation: 'Bravix Comunicação Visual',
+            restoreDefaults: true,
+            keepClientsAndProducts: true,
+          },
+          'admin-1',
+        ),
+      ).rejects.toThrow('Desmarque uma das duas opções');
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
   });

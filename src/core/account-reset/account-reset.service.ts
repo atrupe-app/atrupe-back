@@ -49,6 +49,16 @@ export interface ResetRequest {
   confirmation: string;
   includeFiscalDocuments?: boolean;
   restoreDefaults?: boolean;
+  keepClientsAndProducts?: boolean;
+}
+
+/** O padrão de conta nova apagaria as categorias e as condições deles. */
+function checkOptions(options: ResetOptions) {
+  if (options.keepClientsAndProducts && options.restoreDefaults) {
+    throw new BadRequestException(
+      'Para manter clientes e produtos, as configurações também ficam: eles usam as categorias e as condições de pagamento da conta. Desmarque uma das duas opções.',
+    );
+  }
 }
 
 /**
@@ -56,7 +66,8 @@ export interface ResetRequest {
  * lançamentos de uma empresa e mantém a conta — usuários e permissões,
  * assinatura e cobrança, certificado e configuração fiscal (inclusive a
  * numeração das notas, que fica no emissor). É o caminho para o cliente que
- * quer recomeçar sem perder a assinatura nem os acessos.
+ * quer recomeçar sem perder a assinatura nem os acessos. Com
+ * `keepClientsAndProducts`, o cadastro de clientes e de produtos também fica.
  *
  * Tudo numa transação: a cópia do que sai, a exclusão, o registro e o
  * histórico. A cópia fica guardada por {@link BACKUP_DAYS} dias.
@@ -72,17 +83,22 @@ export class AccountResetService {
 
   /** O que sairia e o que fica, sem apagar nada. */
   async preview(companyId: string, options: ResetOptions) {
+    checkOptions(options);
     const company = await this.loadCompany(companyId);
     const counts = await this.countSteps(this.prisma, companyId, RESET_STEPS);
     const included = new Set(stepsFor(options));
 
     const groups = GROUP_ORDER.map((group) => {
-      const steps = RESET_STEPS.filter((s) => s.group === group);
+      const all = RESET_STEPS.filter((s) => s.group === group);
+      const leaving = all.filter((s) => included.has(s));
+      // O grupo que não sai mostra quanto tem, para quem for escolher; o que
+      // sai em parte (os cadastros) mostra só o que sai.
+      const steps = leaving.length > 0 ? leaving : all;
       return {
         group,
         label: GROUP_LABELS[group],
         optional: OPTIONAL_GROUPS.includes(group),
-        included: steps.some((s) => included.has(s)),
+        included: leaving.length > 0,
         items: steps
           .filter((s) => s.label)
           .map((s) => ({ label: s.label!, count: counts.get(s) ?? 0 })),
@@ -116,6 +132,11 @@ export class AccountResetService {
         .filter((g) => g.included)
         .reduce((sum, g) => sum + g.total, 0),
       kept: {
+        registries: options.keepClientsAndProducts
+          ? RESET_STEPS.filter((s) => s.keptWithRegistries && s.label).map(
+              (s) => ({ label: s.label!, count: counts.get(s) ?? 0 }),
+            )
+          : [],
         users,
         employees,
         digitalCertificates: certificates,
@@ -153,7 +174,9 @@ export class AccountResetService {
     const options: ResetOptions = {
       includeFiscalDocuments: !!request.includeFiscalDocuments,
       restoreDefaults: !!request.restoreDefaults,
+      keepClientsAndProducts: !!request.keepClientsAndProducts,
     };
+    checkOptions(options);
     const steps = stepsFor(options);
     const backupExpiresAt = new Date(Date.now() + BACKUP_DAYS * 86_400_000);
 
@@ -176,7 +199,13 @@ export class AccountResetService {
         }
         // Com as configurações mantidas, a venda rápida não pode ficar
         // apontando para um cliente que saiu: sem ele, vale o padrão.
-        if (!options.restoreDefaults) {
+        if (options.keepClientsAndProducts) {
+          // O bem vendido fica, e a receita da venda sai com o financeiro.
+          await tx.asset.updateMany({
+            where: { companyId, saleReceivableId: { not: null } },
+            data: { saleReceivableId: null },
+          });
+        } else if (!options.restoreDefaults) {
           await tx.quickSaleSettings.updateMany({
             where: { companyId },
             data: { clientId: null },
@@ -208,7 +237,7 @@ export class AccountResetService {
           data: {
             companyId,
             action: 'DATA_RESET',
-            description: `Dados da conta zerados pelo superadmin ${admin.name}: ${total} registros apagados${options.restoreDefaults ? ', configurações de conta nova restauradas' : ''}.`,
+            description: `Dados da conta zerados pelo superadmin ${admin.name}: ${total} registros apagados${options.restoreDefaults ? ', configurações de conta nova restauradas' : ''}${options.keepClientsAndProducts ? ', clientes e produtos mantidos' : ''}.`,
             metadata: { resetId: record.id, summary, options: { ...options } },
             createdBy: admin.id,
             createdByName: admin.name,
