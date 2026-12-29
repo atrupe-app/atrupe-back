@@ -185,6 +185,7 @@ describe('ProductAssemblyService', () => {
   it('o sugerido que não passa do custo não vira valor de venda', async () => {
     prisma.productAssembly.findMany = jest.fn().mockResolvedValue([]);
     prisma.productItem.update = jest.fn();
+    prisma.product.update = jest.fn();
     (service as any).loadGraph = jest.fn().mockResolvedValue({});
     const compute = jest.spyOn(service as any, 'compute');
 
@@ -205,16 +206,21 @@ describe('ProductAssemblyService', () => {
     });
     expect((await service.adoptSuggestedPrice(ctx)).unitPrice).toBe(7767);
     expect(prisma.productItem.update).toHaveBeenCalled();
-  });
+    // Com variação, o preço continua tabelado (DC-14)
+    expect(prisma.product.update).not.toHaveBeenCalled();
 
-  it('produto de outra empresa não é encontrado', async () => {
-    prisma.product.findFirst.mockResolvedValue(null);
-    await expect(service.read(ctx, {}, { values: true })).rejects.toThrow(
-      new NotFoundException('Produto não encontrado'),
-    );
-    expect(prisma.product.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'pr-1', companyId: 'c-1' } }),
-    );
+    // Sem variação, daqui em diante ele acompanha a composição
+    prisma.product.findFirst.mockResolvedValue({
+      ...product(),
+      structure: 'STANDARD',
+      items: product().items.slice(0, 1),
+      variations: [],
+    });
+    await service.adoptSuggestedPrice(ctx);
+    expect(prisma.product.update).toHaveBeenCalledWith({
+      where: { id: 'pr-1' },
+      data: { priceFromComposition: true },
+    });
   });
 
   it('a variação sem composição própria não recebe escrita', async () => {

@@ -569,6 +569,13 @@ export class AddItemDto {
   @ApiProperty({ description: 'Itens do produto', type: [AddProductItemDto] })
   items: AddProductItemDto[];
 
+  // O valor já saiu da composição, ou o vendedor o mudou depois disso
+  // (DC-14): o servidor não troca pelo calculado
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  compositionPriced?: boolean;
+
   // A variação escolhida (PV-3, PV-6): o produto com variações exige uma
   @IsOptional()
   @IsUUID('all', { message: 'Variação não encontrada' })

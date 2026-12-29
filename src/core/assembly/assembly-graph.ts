@@ -83,6 +83,9 @@ export const PRODUCT_SELECT = {
   technicalDescription: true,
   allowEditValues: true,
   allowEditDescription: true,
+  // O preço que acompanha a composição, e o mínimo cobrado (DC-14)
+  priceFromComposition: true,
+  minQuantity: true,
   // As linhas de cobrança. A primeira é a principal, como o GET
   // /product/:id ordena: a medida e o preço padrão da composição vêm dela
   items: {

@@ -25,9 +25,11 @@ import {
   AddOutsourcedItemDto,
   PreviewOutsourcedItemDto,
 } from './dto/outsourced-item.dto';
+import { COMMERCIAL_FACTOR } from '../../assembly/assembly-graph';
 import {
   PartProduct,
   isMeasured,
+  partAmount,
   partMeasureOf,
   pricePart,
 } from './part-price';
@@ -840,9 +842,11 @@ export class QuotationLinesService {
     let cost = 0;
     let resolved: unknown = null;
     let instructions: Instruction[] = [];
+    // Por unidade comercial, no produto que acompanha a composição (DC-14)
+    let followed: number | null = null;
     if (product.composed) {
       try {
-        const { snapshot } = await this.productSale.itemComposition(
+        const { snapshot, price: own } = await this.productSale.itemComposition(
           product.companyId ?? item.companies[0],
           product.id,
           null,
@@ -855,6 +859,7 @@ export class QuotationLinesService {
         );
         cost = snapshot.cost;
         resolved = snapshot.stages;
+        followed = own ? own.unitCost * COMMERCIAL_FACTOR[unitKind] : null;
         const form = await this.productSale.saleForm(
           product.companyId ?? item.companies[0],
           product.id,
@@ -868,6 +873,15 @@ export class QuotationLinesService {
           `Custo da parte ${product.id} não calculado: ${error.message}`,
         );
       }
+    }
+
+    // O preço do produto que acompanha a composição, na medida desta linha
+    let price = priced.price;
+    let unitPrice = priced.unitPrice;
+    if (followed !== null) {
+      const sold = partAmount(unitKind, measure) * measure.quantity;
+      unitPrice = Math.round(followed);
+      price = Math.round(followed * Math.max(sold, product.minQuantity ?? 0));
     }
 
     return {
@@ -884,7 +898,7 @@ export class QuotationLinesService {
       followsBaseDefault: true,
       measure,
       fields: null,
-      price: priced.price,
+      price,
       cost,
       resolved,
       instructions,
@@ -892,7 +906,7 @@ export class QuotationLinesService {
       markup: null,
       detail: {
         unitKind,
-        unitPrice: priced.unitPrice,
+        unitPrice,
         tierFrom: priced.tierFrom,
         minimum: priced.minimum,
       },

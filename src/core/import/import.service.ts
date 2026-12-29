@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
 import { MinioService } from '../../svc/file-upload/minio.service';
+import { priceChanged } from '../assembly/composition-price';
 import { ProductFiscalService } from '../fiscal/product-fiscal/product-fiscal.service';
 import { ImportStatus, UnitKind } from '@prisma/client';
 import * as csv from 'fast-csv';
@@ -2465,6 +2466,17 @@ export class ImportService {
           unitKind: unitKind,
         },
       });
+      // O preço da planilha é tabelado: deixa de acompanhar a composição
+      // (DC-14, 29/12/2026)
+      if (
+        product.priceFromComposition &&
+        priceChanged(existingItem.unitCost, rawUnitCost)
+      ) {
+        await this.prisma.product.update({
+          where: { id: product.id },
+          data: { priceFromComposition: false },
+        });
+      }
     } else {
       await this.prisma.productItem.create({
         data: {

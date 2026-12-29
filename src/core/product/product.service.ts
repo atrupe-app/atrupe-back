@@ -51,6 +51,7 @@ export const soldItemsWhere = (
 import { JsonArray } from '@prisma/client/runtime/library';
 import * as fs from 'fs';
 import * as fastCsv from 'fast-csv';
+import { priceChanged } from '../assembly/composition-price';
 import { ProductFiscalService } from '../fiscal/product-fiscal/product-fiscal.service';
 import { buildProductListWhere } from './product-list-where.util';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
@@ -820,6 +821,21 @@ export class ProductService {
         ...(item.sectorId !== undefined && { sectorId: item.sectorId || null }),
       }));
 
+      // O preço informado no cadastro volta a ser tabelado (DC-14,
+      // 29/12/2026), e com mais de uma cobrança cada linha tem o preço dela
+      const fixedPrice =
+        product.priceFromComposition &&
+        (updateProductDto.priceFromComposition === false ||
+          (items?.length ?? 0) > 1 ||
+          !!items?.some((item) => {
+            const stored = product.items.find((row) => row.id === item.id);
+            return (
+              !!stored &&
+              item.unitCost !== undefined &&
+              priceChanged(stored.unitCost, item.unitCost)
+            );
+          }));
+
       // O fluxo com os fixos garantidos (§4.16): muda quando mudam as
       // unidades ou a sequência; os fixos que faltam entram no fim
       const nextStages =
@@ -931,6 +947,7 @@ export class ProductService {
           ...(updateProductDto.minQuantity !== undefined && {
             minQuantity: updateProductDto.minQuantity,
           }),
+          ...(fixedPrice && { priceFromComposition: false }),
           ...(updateProductDto.freePieceSize !== undefined && {
             freePieceSize: updateProductDto.freePieceSize,
           }),

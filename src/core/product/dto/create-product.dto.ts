@@ -304,6 +304,15 @@ export class CreateProductDto {
   })
   minQuantity?: number | null;
 
+  // O preço que acompanha a composição (DC-14, 29/12/2026): ligar é só por
+  // "Usar preço sugerido"; aqui o falso volta ao preço tabelado
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({
+    description: 'Falso: o preço deixa de acompanhar a composição',
+  })
+  priceFromComposition?: boolean;
+
   // Gráfica rápida (20/12/2026): o tamanho da peça muda a cada pedido
   @IsOptional()
   @IsBoolean()

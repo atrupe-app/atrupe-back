@@ -394,6 +394,35 @@ describe('ProductSaleService', () => {
     expect(snapshot.cost).toBe(stage.cost);
   });
 
+  it('o produto que acompanha a composição vale o que ela calcula (DC-14)', async () => {
+    const measure = { quantity: 2 };
+    const fixed = await service.itemComposition(
+      'c-1',
+      'pr-1',
+      null,
+      measure,
+      {},
+    );
+    expect(fixed.price).toBeNull();
+    expect(fixed.snapshot.compositionPrice).toBeNull();
+
+    assemblies.product.mockResolvedValue(
+      product({ priceFromComposition: true, structure: 'STANDARD' }),
+    );
+    const own = await service.itemComposition('c-1', 'pr-1', null, measure, {});
+    // 2 × 0,9 × 1,2 m² a R$ 2,00 o m²
+    expect(own.price?.total).toBe(432);
+    expect(own.snapshot.compositionPrice).toBe(432);
+    const report = await service.saleComposition('c-1', 'pr-1', {
+      measure: { quantity: 2, width: 900, height: 1200 },
+    });
+    expect(report.price).toEqual(own.price);
+
+    // Em montagem, vale o cadastro
+    assemblies.assemblyRow.mockResolvedValueOnce(assembly('DRAFT'));
+    expect((await service.saleComposition('c-1', 'pr-1', {})).price).toBeNull();
+  });
+
   it('o item só leva composição de produto aprovado e com lista preenchida', async () => {
     assemblies.assemblyRow.mockResolvedValueOnce(assembly('DRAFT'));
     await expect(

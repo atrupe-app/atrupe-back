@@ -1,5 +1,6 @@
 import { assertPeriodFree, rentalItemData } from '../../rental/rental-item';
 import { SoldCharge, soldAmounts } from '../../assembly/charge-breakdown';
+import { priceChanged } from '../../assembly/composition-price';
 import {
   Injectable,
   NotFoundException,
@@ -402,6 +403,27 @@ export class QuotationItemsService {
     return supplierId;
   }
 
+  private applyCompositionPrice(
+    data: AddItemDto,
+    catalog: { id: string; unitCost: number | null }[],
+    price: { total: number; unitCost: number } | null,
+  ) {
+    if (!price || data.compositionPriced || data.items.length !== 1) return;
+    const [line] = data.items;
+    const stored = catalog.find((item) => item.id === line.id)?.unitCost;
+    // Preço diferente do cadastro foi digitado: fica
+    if (priceChanged(stored, line.unitCost)) return;
+    line.unitCost = price.unitCost;
+    line.salePrice = price.total;
+    line.totalValue = price.total;
+    data.totalValue = price.total;
+    data.finalValue = calculateFinalValue(
+      price.total,
+      data.discount ?? 0,
+      data.discountType ?? 'VALUE',
+    );
+  }
+
   async addProductToQuotation(quotationId: string, data: AddItemDto) {
     try {
       // Busca o orçamento e verifica se existe
@@ -446,9 +468,18 @@ export class QuotationItemsService {
         product.id,
         variationId,
         data.quantity,
-        data.items,
+        // A tela não manda a cobrança nem a unidade de cada linha: vêm do
+        // cadastro, para o vendido (3 m, 4 h) chegar à composição
+        data.items.map((line) => ({
+          ...line,
+          productItemId: line.id,
+          unitKind: product.items.find((row) => row.id === line.id)?.unitKind,
+        })),
         data.composition,
       );
+      // O produto que acompanha a composição (DC-14): quem não calculou o
+      // preço dela (o rascunho da IA, a tela antiga) manda o do cadastro
+      this.applyCompositionPrice(data, product.items, composed?.price ?? null);
       // A locação no item (área 14): início, fim pelos dias do período
       const rental = await rentalItemData(
         this.prisma,
@@ -725,6 +756,11 @@ export class QuotationItemsService {
                       ...line,
                       width: incoming?.width ?? line.width,
                       height: incoming?.height ?? line.height,
+                      length: incoming?.length ?? line.length,
+                      volume: incoming?.volume ?? line.volume,
+                      weight: incoming?.weight ?? line.weight,
+                      distance: incoming?.distance ?? line.distance,
+                      duration: incoming?.duration ?? line.duration,
                       quantity: incoming?.quantity ?? line.quantity,
                     }
                   : line,
