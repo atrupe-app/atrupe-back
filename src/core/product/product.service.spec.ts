@@ -118,6 +118,36 @@ describe('ProductService.update', () => {
     expect(update[1].where).toEqual({ id: 'item-2' });
   });
 
+  it('preço informado deixa de acompanhar a composição (DC-14)', async () => {
+    const gravou = async (body: Record<string, unknown>) => {
+      prisma.product.update.mockClear();
+      await service.update('produto-1', body as any);
+      return dadosGravados().priceFromComposition;
+    };
+    const stored = {
+      ...(await prisma.product.findUnique({})),
+      priceFromComposition: true,
+      items: [{ id: 'item-1', name: 'Placa', unitCost: 0.0045 }],
+    };
+    prisma.product.findUnique.mockResolvedValue(stored);
+
+    // Salvar o cadastro sem mexer no preço não muda nada
+    expect(await gravou({ name: 'Lona' })).toBeUndefined();
+    expect(
+      await gravou({ items: [{ id: 'item-1', unitCost: 4500 / 1_000_000 }] }),
+    ).toBeUndefined();
+    // Preço novo, mais uma cobrança ou o aviso da tela da composição
+    expect(await gravou({ items: [{ id: 'item-1', unitCost: 0.005 }] })).toBe(
+      false,
+    );
+    expect(
+      await gravou({
+        items: [{ id: 'item-1', unitCost: 0.0045 }, { name: 'Instalação' }],
+      }),
+    ).toBe(false);
+    expect(await gravou({ priceFromComposition: false })).toBe(false);
+  });
+
   it('erro do banco vira um aviso legível, e não "Erro desconhecido"', async () => {
     prisma.product.update.mockRejectedValue(new Error('Argument missing'));
 

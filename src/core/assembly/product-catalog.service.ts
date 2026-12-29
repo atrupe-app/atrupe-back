@@ -164,6 +164,8 @@ export class ProductCatalogService {
             productionStages: source.productionStages ?? Prisma.DbNull,
             status: source.status,
             minQuantity: source.minQuantity,
+            // Só com a composição copiada junto o preço a acompanha (DC-14)
+            priceFromComposition: withCosts && source.priceFromComposition,
             ...(printed
               ? {
                   structure: source.structure,

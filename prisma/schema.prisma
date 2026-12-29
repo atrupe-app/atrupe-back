@@ -2121,6 +2121,9 @@ model Product {
   /// 27/10/2026: abaixo dela o item é cobrado pelo mínimo; por unidade, o
   /// item nasce com ela. Nulo = sem mínimo
   minQuantity           Float?
+  /// O preço acompanha a composição (DC-14, 29/12/2026): liga ao usar o preço
+  /// sugerido e desliga quando a pessoa informa um preço. Falso: tabelado
+  priceFromComposition  Boolean              @default(false)
   imageUrl              String?
   imageSize             String?
   technicalDescription  String?

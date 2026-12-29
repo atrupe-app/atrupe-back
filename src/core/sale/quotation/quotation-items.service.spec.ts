@@ -414,6 +414,66 @@ describe('QuotationItemsService', () => {
     });
   });
 
+  describe('produto que acompanha a composição (DC-14)', () => {
+    const add = async (
+      extra: Record<string, unknown> = {},
+      unitCost = 0.0045,
+    ) => {
+      prisma.quotation.findUnique.mockResolvedValue(mockQuotation);
+      prisma.product.findFirst.mockResolvedValue({
+        ...mockProduct,
+        items: [{ id: 'item-1', unitKind: 'AREA', unitCost: 0.0045 }],
+      });
+      prisma.quotationProduct.create.mockResolvedValue(mockQuotationProduct);
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotationProductItem.createMany.mockResolvedValue({ count: 1 });
+      productSale.itemComposition.mockResolvedValue({
+        composition: { summary: [] },
+        snapshot: { cost: 1500, stages: [] },
+        price: { total: 12000, unitCost: 0.006 },
+      });
+      await service.addProductToQuotation(mockQuotationId, {
+        productId: mockProductId,
+        quantity: 1,
+        composition: {},
+        totalValue: 9000,
+        items: [
+          {
+            id: 'item-1',
+            quantity: 1,
+            width: 2000,
+            height: 1000,
+            unitCost,
+            salePrice: 9000,
+          },
+        ],
+        ...extra,
+      } as any);
+      return {
+        item: prisma.quotationProduct.create.mock.calls[0][0].data,
+        line: prisma.quotationProductItem.createMany.mock.calls[0][0].data[0],
+      };
+    };
+
+    it('o preço do cadastro dá lugar ao da composição', async () => {
+      const { item, line } = await add();
+      expect(item).toMatchObject({ totalValue: 12000, finalValue: 12000 });
+      expect(line).toMatchObject({ unitCost: 0.006, salePrice: 12000 });
+      // O vendido de cada cobrança chega à composição, em m²
+      expect(productSale.itemComposition.mock.calls[0][5]).toEqual({
+        'item-1': 2,
+      });
+    });
+
+    it('o preço digitado, ou já conferido na tela, fica', async () => {
+      const typed = await add({}, 0.005);
+      expect(typed.item.totalValue).toBe(9000);
+      prisma.quotationProduct.create.mockClear();
+      const sent = await add({ compositionPriced: true });
+      expect(sent.item.totalValue).toBe(9000);
+    });
+  });
+
   describe('addProductToQuotation', () => {
     it('should add product to quotation', async () => {
       prisma.quotation.findUnique.mockResolvedValue(mockQuotation);

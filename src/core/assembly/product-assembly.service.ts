@@ -34,6 +34,11 @@ import {
   rawAmountOf,
 } from './assembly-graph';
 import { chargeBreakdown, followCharges } from './charge-breakdown';
+import {
+  canFollowComposition,
+  compositionPriceOf,
+  followsComposition,
+} from './composition-price';
 import { AssemblyResourceService } from './assembly-resource.service';
 import {
   ASSEMBLY_MONEY_FIELDS,
@@ -158,6 +163,8 @@ export const draftOwner = (draft: {
   technicalDescription: '',
   allowEditValues: true,
   allowEditDescription: true,
+  priceFromComposition: false,
+  minQuantity: null,
   structure: 'STANDARD',
   bleedMm: null,
   setupSheets: null,
@@ -649,6 +656,14 @@ export class ProductAssemblyService {
           salePrice: raw * rawAmountOf(pricing.unitKind, item),
         },
       });
+      // Daqui em diante o preço acompanha a composição (DC-14), até alguém
+      // informar um preço no cadastro
+      if (canFollowComposition(product)) {
+        await this.prisma.product.update({
+          where: { id: product.id },
+          data: { priceFromComposition: true },
+        });
+      }
     }
     return {
       productId: product.id,
@@ -688,7 +703,9 @@ export class ProductAssemblyService {
         ? Math.round(computed.cost / Math.max(computed.saleAmount, 0.0001))
         : null,
       suggestedUnitPrice: computed.suggestedUnitPrice,
-      unitPrice: pricing.unitPrice,
+      unitPrice: compositionPriceOf(product, computed)
+        ? computed.suggestedUnitPrice
+        : pricing.unitPrice,
     };
   }
 
@@ -2229,12 +2246,21 @@ export class ProductAssemblyService {
         warnings.push({ blockId: block.id, code: 'DISCONNECTED_PATH' }),
       );
 
+    // O preço que acompanha a composição é o que ela calcula agora (DC-14)
+    const followed = computed.activeVariation
+      ? null
+      : compositionPriceOf(product, computed);
+
     return {
       productId: product.id,
       name: product.name,
       code: product.code,
       unitKind: pricing.unitKind,
-      unitPrice: computed.activeVariation?.unitPrice ?? pricing.unitPrice,
+      unitPrice: followed
+        ? computed.suggestedUnitPrice
+        : (computed.activeVariation?.unitPrice ?? pricing.unitPrice),
+      priceFromComposition: followsComposition(product),
+      canFollowComposition: canFollowComposition(product),
       // O cadastro que a tela da composição mostra junto (CP-16)
       unitAmount: pricing.unitAmount,
       technicalDescription: product.technicalDescription ?? '',
@@ -2268,9 +2294,17 @@ export class ProductAssemblyService {
       cost: computed.cost,
       suggestedPrice: computed.suggestedPrice,
       saleAmount: computed.saleAmount,
-      priceForMeasure: computed.priceForMeasure,
+      priceForMeasure: followed
+        ? computed.suggestedPrice
+        : computed.priceForMeasure,
       suggestedUnitPrice: computed.suggestedUnitPrice,
-      margin: computed.margin,
+      margin: followed
+        ? Math.round(
+            ((computed.suggestedPrice - computed.cost) /
+              computed.suggestedPrice) *
+              1000,
+          ) / 10
+        : computed.margin,
       activeTier: computed.activeTier,
       effectiveTiers: computed.effectiveTiers,
       tiersFromVariation: computed.tiersFromVariation,
