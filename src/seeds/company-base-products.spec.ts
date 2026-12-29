@@ -121,7 +121,8 @@ describe('Base de produtos da conta nova (27/11/2026)', () => {
         { id: sectorOf('Produção').id, isActive: true },
       ],
     });
-    expect(banner.imageUrl).toContain('banner');
+    // A foto é a do código do produto
+    expect(banner.imageUrl).toMatch(/\/base-de-produtos\/[\d-]+\/BANER\.jpg$/);
     // Uma unidade de venda só: a cobrança fica no setor do produto
     expect(items[1]).toMatchObject({
       productId: banner.id,
