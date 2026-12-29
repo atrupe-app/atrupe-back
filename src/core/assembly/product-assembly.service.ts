@@ -7,6 +7,10 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from 'nestjs-prisma';
 import { omitMoneyFields } from '../auth/abac/values-visibility.interceptor';
+import {
+  SUGGESTED_IS_COST,
+  suggestedCoversCost,
+} from '../pricing/pricing-math';
 import { PricingParametersService } from '../pricing/pricing-parameters.service';
 import {
   ASSEMBLY_INCLUDE,
@@ -601,6 +605,9 @@ export class ProductAssemblyService {
           `Nenhuma etapa com custo está ligada a ${item.name}: ligue as etapas que esta cobrança paga`,
         );
       }
+      if (!suggestedCoversCost(charge!.sale, charge!.cost)) {
+        bad(SUGGESTED_IS_COST);
+      }
       unitPrice = charge!.suggestedUnitPrice!;
       const kind = (item.unitKind ?? 'UNITY') as UnitKind;
       const raw = unitPrice / COMMERCIAL_FACTOR[kind];
@@ -620,6 +627,9 @@ export class ProductAssemblyService {
     }
     if (chargeItemId && chargeItemId !== product.items[0]?.id) {
       throw new NotFoundException(CHARGE_NOT_FOUND);
+    }
+    if (!suggestedCoversCost(computed.suggestedPrice, computed.cost)) {
+      bad(SUGGESTED_IS_COST);
     }
 
     if (variation) {

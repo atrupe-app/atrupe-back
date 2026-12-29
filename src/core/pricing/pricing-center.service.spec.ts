@@ -1,6 +1,11 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PricingCenterService } from './pricing-center.service';
-import { marginAfterChargesOf, markupOf, profitFits } from './pricing-math';
+import {
+  SUGGESTED_IS_COST,
+  marginAfterChargesOf,
+  markupOf,
+  profitFits,
+} from './pricing-math';
 
 // Os parâmetros do contrato: 6 % + 3 % + 1,5 % de encargos e 30 % de lucro
 const PARAMS = {
@@ -165,7 +170,76 @@ describe('PricingCenterService: gravar o preço', () => {
     );
   });
 
+  // Sem configuração produtiva ela sumia da lista sem aviso (29/12/2026)
+  it('a máquina sem configuração aparece como "falta configurar"', async () => {
+    const row = (over: Record<string, unknown>) => ({
+      row: {
+        id: 'x',
+        name: 'Roland',
+        kind: 'MACHINES',
+        detailed: true,
+        unit: 'M2',
+        groupId: null,
+        setups: [],
+        sector: { name: 'Impressão' },
+        ...over,
+      },
+    });
+    (service as any).snapshots = {
+      machineLines: jest.fn().mockResolvedValue([]),
+      load: jest.fn().mockResolvedValue({
+        ...snapshot,
+        assets: [
+          row({ id: 'sem' }),
+          row({ id: 'com', setups: [{ id: 's' }] }),
+          row({ id: 'movel', kind: 'FURNITURE', detailed: false }),
+          row({ id: 'carro', kind: 'VEHICLES' }),
+          // Grupo sem nenhuma configuração: a linha do grupo já aparece
+          row({ id: 'g1', groupId: 'vazio' }),
+          row({ id: 'g2', groupId: 'misto' }),
+          row({ id: 'g3', groupId: 'misto', setups: [{ id: 't' }] }),
+        ],
+      }),
+    };
+    const { data } = await service.items('c', { group: 'machines' });
+
+    expect(data.map((item) => item.id)).toEqual(['asset:sem', 'asset:g2']);
+    expect(data[0]).toMatchObject({
+      name: 'Roland',
+      sector: 'Impressão',
+      unit: 'm²',
+      cost: null,
+      status: 'NO_COST',
+      needsSetup: true,
+    });
+    await refuses(
+      service.updateItem('c', null, 'asset:sem', {
+        group: 'machines',
+        rule: 'FIXED',
+        price: 100,
+      }),
+      'Este item ainda não tem custo calculado.',
+    );
+  });
+
   describe('aplicar o preço sugerido (CP-7)', () => {
+    it('sem impostos nem margem, o sugerido é o custo e fica de fora', async () => {
+      (service as any).parameters.parametersOf.mockResolvedValue({
+        taxation: 0,
+        commission: 0,
+        financialCost: 0,
+        desiredMargin: 0,
+      });
+      const result = await service.applySuggested('c', 'u', {
+        group: 'labor',
+        ids: ['impressao'],
+        confirmed: true,
+      });
+      expect(result.applied).toBe(0);
+      expect(result.items[0].skipped).toBe(SUGGESTED_IS_COST);
+      expect(prisma.companySector.update).not.toHaveBeenCalled();
+    });
+
     it('a prévia não grava; item sem custo fica de fora com o motivo', async () => {
       const result = await service.applySuggested('c', 'u', {
         group: 'labor',
