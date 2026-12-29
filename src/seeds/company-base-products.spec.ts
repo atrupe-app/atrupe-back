@@ -133,15 +133,8 @@ describe('Base de produtos da conta nova (27/11/2026)', () => {
     expect((products[1].createdAt as Date).getTime()).toBe(1001);
   });
 
-  it('seis produtos esperam a foto corrigida e entram sem foto', () => {
+  it('um produto espera a foto corrigida e entra sem foto', () => {
     const semFoto = BASE_PRODUCTS.filter((product) => !product.imageUrl);
-    expect(semFoto.map((product) => product.codigo).sort()).toEqual([
-      'PIN002',
-      'PIN003',
-      'PNACM',
-      'PRO009',
-      'PRO010',
-      'PRO012',
-    ]);
+    expect(semFoto.map((product) => product.codigo).sort()).toEqual(['PIN003']);
   });
 });
