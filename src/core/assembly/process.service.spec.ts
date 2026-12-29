@@ -302,6 +302,104 @@ describe('ProcessService', () => {
     });
   });
 
+  describe('processo oferecido no pedido (29/12/2026)', () => {
+    beforeEach(() => {
+      prisma.product = { findFirst: jest.fn(), update: jest.fn() };
+      prisma.process.delete = jest.fn().mockResolvedValue({});
+      tx.process = { update: jest.fn() };
+    });
+
+    it('liga o processo que já existe ao cadastro de venda, sem aprovar', async () => {
+      prisma.process.findFirst.mockResolvedValue({
+        id: 'p-1',
+        complementProductId: null,
+      });
+      prisma.product.findFirst.mockResolvedValue({
+        id: 'prod-1',
+        complementProcess: null,
+      });
+
+      const res = await service.offerInSale('c-1', 'p-1', 'prod-1');
+
+      expect(prisma.product.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'prod-1', companyId: 'c-1', isComplement: true },
+        }),
+      );
+      expect(tx.process.update).toHaveBeenCalledTimes(1);
+      expect(tx.process.update).toHaveBeenCalledWith({
+        where: { id: 'p-1' },
+        data: { complementProductId: 'prod-1', complementApprovedAt: null },
+      });
+      expect(prisma.process.delete).not.toHaveBeenCalled();
+      expect(res).toEqual({ id: 'p-1', productId: 'prod-1' });
+    });
+
+    it('tira o processo vazio criado sozinho para o mesmo cadastro', async () => {
+      prisma.process.findFirst.mockResolvedValue({
+        id: 'p-1',
+        complementProductId: null,
+      });
+      prisma.product.findFirst.mockResolvedValue({
+        id: 'prod-1',
+        complementProcess: { id: 'p-vazio', _count: { lines: 0 } },
+      });
+
+      await service.offerInSale('c-1', 'p-1', 'prod-1');
+
+      expect(tx.process.update).toHaveBeenNthCalledWith(1, {
+        where: { id: 'p-vazio' },
+        data: { complementProductId: null, isActive: false },
+      });
+      expect(prisma.process.delete).toHaveBeenCalledWith({
+        where: { id: 'p-vazio' },
+      });
+    });
+
+    it('recusa o que já é oferecido, o cadastro de outro processo montado e o que não é da empresa', async () => {
+      prisma.process.findFirst.mockResolvedValue({
+        id: 'p-1',
+        complementProductId: 'prod-9',
+      });
+      await expect(service.offerInSale('c-1', 'p-1', 'prod-1')).rejects.toThrow(
+        'Este processo já é oferecido no pedido',
+      );
+
+      prisma.process.findFirst.mockResolvedValue({
+        id: 'p-1',
+        complementProductId: null,
+      });
+      prisma.product.findFirst.mockResolvedValue({
+        id: 'prod-1',
+        complementProcess: { id: 'p-2', _count: { lines: 3 } },
+      });
+      await expect(service.offerInSale('c-1', 'p-1', 'prod-1')).rejects.toThrow(
+        'já é de outro processo montado',
+      );
+
+      prisma.product.findFirst.mockResolvedValue(null);
+      await expect(service.offerInSale('c-1', 'p-1', 'prod-1')).rejects.toThrow(
+        'Cadastro de venda do processo não encontrado',
+      );
+      expect(tx.process.update).not.toHaveBeenCalled();
+    });
+
+    it('o nome é um só: mudar o do processo muda o do cadastro de venda', async () => {
+      prisma.process.findFirst.mockResolvedValue({
+        id: 'p-1',
+        rules: {},
+        complementProductId: 'prod-1',
+      });
+
+      await service.update('c-1', 'p-1', { name: ' Bainha ' });
+
+      expect(prisma.product.update).toHaveBeenCalledWith({
+        where: { id: 'prod-1' },
+        data: { name: 'Bainha' },
+      });
+    });
+  });
+
   describe('"costuma vir depois de" (FL-7)', () => {
     const pair = { fromProcessId: 'p-1', toProcessId: 'p-2' };
 
