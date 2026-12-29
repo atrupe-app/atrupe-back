@@ -8,6 +8,11 @@ on:
       # A versão beta (plano de 02/12/2026): o dev num SHA fixo, sobre o banco
       # da produção. O push desta branch publica a API do beta.
       - beta
+  # O PR para esta branch só roda as checagens: imagem e deploy ficam para o
+  # push (29/12/2026).
+  pull_request:
+    branches:
+      - beta
 
 env:
   REGISTRY: ghcr.io
@@ -108,6 +113,51 @@ jobs:
             echo "::error title=Schema sem migration::o schema.prisma difere das migrations além da linha de base ($BASELINE). Crie a migration que falta; se o desvio for conhecido e aceito, atualize a linha de base no mesmo commit."
             exit 1
           fi
+
+  # "Zerar dados da conta" num banco de verdade (29/12/2026), só no PR: as
+  # chaves estrangeiras e o padrão de conta nova só se comprovam no Postgres,
+  # e o build-and-test roda sem banco (lá este arquivo se pula).
+  zerar-conta:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zerar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Só o banco descartável deste job
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/zerar
+      ACCOUNT_RESET_IT_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/zerar
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: 'npm'
+      - run: npm ci
+      # O seed roda compilado (dist/prisma/seed.js)
+      - run: npm run build
+      - run: npx prisma migrate deploy
+      - run: npm run seed
+      - name: Zerar a conta no banco descartável
+        run: |
+          node node_modules/jest/bin/jest.js --transform '{"^.+[.](t|j)s$":["ts-jest",{"tsconfig":{"isolatedModules":true}}]}' src/core/account-reset/account-reset.integration.spec.ts
 
   build-image-homolog:
     needs: [build-and-test, migrate-diff]
