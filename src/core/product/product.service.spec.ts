@@ -1,4 +1,4 @@
-import { ProductService } from './product.service';
+import { PRODUCT_NOT_SAVED, ProductService } from './product.service';
 
 /**
  * PATCH parcial do produto. O "Salvar no produto" da nota mandava só os itens
@@ -88,6 +88,31 @@ describe('ProductService.update', () => {
     expect(prisma.productItem.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['item-2'] } },
     });
-    expect(dadosGravados().items.upsert).toHaveLength(1);
+    expect(dadosGravados().items.update).toHaveLength(1);
+    expect(dadosGravados().items.upsert).toHaveLength(0);
+  });
+
+  it('valor de venda sem o nome do item só atualiza (29/12/2026)', async () => {
+    // O corpo que a composição manda: o upsert exigia o nome e recusava
+    await service.update('produto-1', {
+      items: [{ id: 'item-1', unitCost: 0.007767 }, { id: 'item-2' }],
+    } as any);
+
+    const { update, upsert, create } = dadosGravados().items;
+    expect(upsert).toEqual([]);
+    expect(create).toEqual([]);
+    expect(update[0]).toMatchObject({
+      where: { id: 'item-1' },
+      data: { unitCost: 0.007767 },
+    });
+    expect(update[1].where).toEqual({ id: 'item-2' });
+  });
+
+  it('erro do banco vira um aviso legível, e não "Erro desconhecido"', async () => {
+    prisma.product.update.mockRejectedValue(new Error('Argument missing'));
+
+    await expect(
+      service.update('produto-1', { name: 'Lona' } as any),
+    ).rejects.toThrow(PRODUCT_NOT_SAVED);
   });
 });

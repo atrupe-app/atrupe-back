@@ -27,6 +27,16 @@ export const markupOf = (params: PricingParams) => {
   return total < 1000 ? Math.round(100 / (1 - total / 1000)) / 100 : null;
 };
 
+/**
+ * O sugerido que não passa do custo não é preço de venda: sem impostos nem
+ * margem na Precificação, e com recursos sem preço, ele sai igual ao custo.
+ */
+export const SUGGESTED_IS_COST =
+  'O preço sugerido não passa do custo. Preencha impostos e margem na Precificação ou o preço dos recursos';
+
+export const suggestedCoversCost = (suggested: number, cost: number) =>
+  Math.round(suggested) > Math.round(cost);
+
 /** O lucro cabe no preço: 1 − encargos − lucro > 0. */
 export const profitFits = (charges: PricingCharges, profit: number) =>
   1 - (chargesTotalOf(charges) + profit) / 1000 > 0;

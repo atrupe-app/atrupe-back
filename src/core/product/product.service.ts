@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -70,6 +71,9 @@ export const BASE_PRODUCT_WHERE: Prisma.ProductWhereInput = {
 // de travar o período e a O.S. e o contrato perderiam as datas
 export const RENTAL_STRUCTURE_LOCKED =
   'Esta locação já foi vendida e o tipo dela não muda. Para outro tipo, duplique o produto ou inative este e cadastre um novo';
+
+export const PRODUCT_NOT_SAVED =
+  'O produto não foi salvo. Confira os dados e tente de novo; se continuar, fale com o suporte';
 
 @Injectable()
 export class ProductService {
@@ -936,11 +940,19 @@ export class ProductService {
           // Corpo sem `items` não mexe nos itens
           ...(items && {
             items: {
-              upsert: itemsWithId?.map((item) => ({
-                where: { id: item.id },
-                create: item,
-                update: item,
-              })),
+              // O item que já é do produto só atualiza. No `upsert` o banco
+              // exige o nome para o caso de criar, e o corpo sem ele (o valor
+              // de venda gravado pela composição) era sempre recusado
+              update: itemsWithId
+                ?.filter((item) => existingItemIds.includes(item.id))
+                .map((item) => ({ where: { id: item.id }, data: item })),
+              upsert: itemsWithId
+                ?.filter((item) => !existingItemIds.includes(item.id))
+                .map((item) => ({
+                  where: { id: item.id },
+                  create: item,
+                  update: item,
+                })),
               create: itemsWithoutId?.map((item) => ({ ...item })),
             },
           }),
@@ -954,6 +966,11 @@ export class ProductService {
       });
     } catch (error) {
       console.log(error);
+      // O erro do banco não tem texto para a pessoa: a tela mostrava "Erro
+      // desconhecido"
+      if (!(error instanceof HttpException)) {
+        throw new BadRequestException(PRODUCT_NOT_SAVED);
+      }
       throw new BadRequestException(error);
     }
   }
