@@ -45,6 +45,13 @@ const COMPLEMENT_SELECT = {
     },
   },
   complementProcess: { select: { isActive: true, closedPrice: true } },
+  // Um produto de gráfica (impresso em folha) que oferece este complemento:
+  // só nele o preço por tamanho da folha tem uso (Maicol, 29/12/2026)
+  complementOf: {
+    where: { product: { structure: { in: ['SHEET', 'OFFSET'] } } },
+    take: 1,
+    select: { id: true },
+  },
   _count: {
     select: { priceTiers: true, formatPrices: true, complementOf: true },
   },
@@ -95,6 +102,8 @@ const toComplement = (row: ComplementRow) => {
     closedField: closedFieldOf(row.complementProcess),
     /** Em quantos produtos este complemento é oferecido */
     usedIn: row._count.complementOf,
+    /** É oferecido por algum produto de gráfica: o tamanho vem do papel */
+    inPrintProduct: row.complementOf.length > 0,
   };
 };
 

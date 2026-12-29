@@ -26,6 +26,7 @@ describe('ProductComplementService (complementos do produto)', () => {
         sector: { name: 'Acabamento' },
       },
     ],
+    complementOf: [],
     _count: { priceTiers: 0, formatPrices: 0, complementOf: 2 },
     ...extra,
   });
@@ -66,6 +67,18 @@ describe('ProductComplementService (complementos do produto)', () => {
       followsItem: true,
       usedIn: 2,
     });
+  });
+
+  it('diz se algum produto de gráfica oferece o complemento (preço por tamanho, 29/12/2026)', async () => {
+    prisma.product.findMany.mockResolvedValue([
+      row('a'),
+      row('b', { complementOf: [{ id: 'l-1' }] }),
+    ]);
+    const { data } = await service.all('c-1');
+    expect(data.map((item) => item.inPrintProduct)).toEqual([false, true]);
+    expect(
+      prisma.product.findMany.mock.calls[0][0].select.complementOf.where,
+    ).toEqual({ product: { structure: { in: ['SHEET', 'OFFSET'] } } });
   });
 
   it('grava a lista na ordem e tira o que não veio', async () => {
