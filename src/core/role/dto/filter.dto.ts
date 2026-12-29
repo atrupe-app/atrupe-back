@@ -12,6 +12,14 @@ export class RoleFilterDTO extends BaseFilterDTO {
   sectorId?: string;
 
   @IsOptional()
+  @IsUUID()
+  @ApiPropertyOptional({
+    description: 'ID do cargo: a lista traz só ele',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  roleId?: string;
+
+  @IsOptional()
   @IsString()
   @ApiPropertyOptional({
     description: 'Termo de busca para filtrar cargos pelo nome',
