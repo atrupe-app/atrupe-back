@@ -96,6 +96,17 @@ const UNIT_ITEM: Record<Unit, Omit<ProductItemType, 'nome'>> = {
 const IMAGES_FOLDER =
   'https://files-atrupe.s3.us-east-1.amazonaws.com/base-de-produtos/2026-12-29';
 
+// Sem foto até a correção da imagem (Maicol, 29/12/2026): o produto entra na
+// conta nova sem foto. Com a foto corrigida no armazenamento, sai daqui.
+const WITHOUT_IMAGE = new Set([
+  'PNACM', // Painel ACM com estrutura
+  'PRO009', // Troca de lona em painel
+  'PRO010', // Reforma de placa
+  'PRO012', // Montagem
+  'PIN002', // Pintura eletrostática
+  'PIN003', // Pintura de estrutura metálica
+]);
+
 // código, setor, grupo, produto, unidade, etapas (os setores por onde passa)
 type Row = [string, string, string, string, Unit, string[]];
 
@@ -298,7 +309,9 @@ export const BASE_PRODUCTS: ProductType[] = ROWS.map(
     setorNome,
     categoriaNome,
     etapasProducao,
-    imageUrl: `${IMAGES_FOLDER}/${codigo}.jpg`,
+    imageUrl: WITHOUT_IMAGE.has(codigo)
+      ? undefined
+      : `${IMAGES_FOLDER}/${codigo}.jpg`,
     produto: [{ nome, ...UNIT_ITEM[unit] }],
   }),
 );
