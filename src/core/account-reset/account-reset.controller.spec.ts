@@ -60,7 +60,7 @@ describe('AccountResetController', () => {
   it('a prévia lê as opções da query string', async () => {
     await request(app.getHttpServer())
       .get(
-        '/admin/companies/company-1/data-reset/preview?includeFiscalDocuments=true&restoreDefaults=false&keepClientsAndProducts=true',
+        '/admin/companies/company-1/data-reset/preview?includeFiscalDocuments=true&restoreDefaults=false&keepClientsAndProducts=true&keepSuppliers=true&restartNumbering=true',
       )
       .expect(200);
 
@@ -68,6 +68,8 @@ describe('AccountResetController', () => {
       includeFiscalDocuments: true,
       restoreDefaults: false,
       keepClientsAndProducts: true,
+      keepSuppliers: true,
+      restartNumbering: true,
     });
   });
 
@@ -80,16 +82,20 @@ describe('AccountResetController', () => {
       includeFiscalDocuments: false,
       restoreDefaults: false,
       keepClientsAndProducts: false,
+      keepSuppliers: false,
+      restartNumbering: false,
     });
   });
 
   it('o corpo que a tela manda passa, e o superadmin vem do token', async () => {
     const body = {
       password: 'senha',
-      confirmation: 'Bravix Comunicação Visual',
+      confirmation: 'Empresa Modelo Ltda',
       includeFiscalDocuments: false,
       restoreDefaults: false,
       keepClientsAndProducts: true,
+      keepSuppliers: true,
+      restartNumbering: true,
     };
 
     await request(app.getHttpServer())
@@ -111,6 +117,14 @@ describe('AccountResetController', () => {
     [
       'manter clientes e produtos que não é booleano',
       { password: 's', confirmation: 'X', keepClientsAndProducts: 'sim' },
+    ],
+    [
+      'manter fornecedores que não é booleano',
+      { password: 's', confirmation: 'X', keepSuppliers: 'sim' },
+    ],
+    [
+      'recomeçar a numeração que não é booleano',
+      { password: 's', confirmation: 'X', restartNumbering: 1 },
     ],
   ])('%s não chega ao serviço', async (_case, body) => {
     await request(app.getHttpServer())

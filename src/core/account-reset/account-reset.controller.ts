@@ -58,6 +58,21 @@ export class ResetCompanyDataDto {
   @IsOptional()
   @IsBoolean()
   keepClientsAndProducts?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Mantém também os fornecedores. Só com keepClientsAndProducts.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  keepSuppliers?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'O próximo orçamento volta a ser o nº 1, em todas as séries.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  restartNumbering?: boolean;
 }
 
 const flag = (value?: string) => value === 'true';
@@ -76,11 +91,15 @@ export class AccountResetController {
     @Query('includeFiscalDocuments') includeFiscalDocuments?: string,
     @Query('restoreDefaults') restoreDefaults?: string,
     @Query('keepClientsAndProducts') keepClientsAndProducts?: string,
+    @Query('keepSuppliers') keepSuppliers?: string,
+    @Query('restartNumbering') restartNumbering?: string,
   ) {
     return this.service.preview(companyId, {
       includeFiscalDocuments: flag(includeFiscalDocuments),
       restoreDefaults: flag(restoreDefaults),
       keepClientsAndProducts: flag(keepClientsAndProducts),
+      keepSuppliers: flag(keepSuppliers),
+      restartNumbering: flag(restartNumbering),
     });
   }
 

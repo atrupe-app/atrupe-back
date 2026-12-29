@@ -448,6 +448,12 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
     return counts;
   }
 
+  /** Os contadores das séries da empresa, sem repetir. */
+  const budgetNumbers = async (companyId: string) => {
+    const series = await prisma.saleSeries.findMany({ where: { companyId } });
+    return [...new Set(series.map((s) => s.currentBudgetNumber))];
+  };
+
   const sum = (counts: Record<string, number>, prefix: string) =>
     Object.entries(counts)
       .filter(([key]) => key.startsWith(prefix))
@@ -456,6 +462,10 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
   it('zera os dados e mantém conta, acessos, assinatura, configurações e fiscal; a outra empresa fica intacta', async () => {
     const a = await seedCompany('A');
     const b = await seedCompany('B');
+    await prisma.saleSeries.updateMany({
+      where: { companyId: a.company.id },
+      data: { currentBudgetNumber: 84 },
+    });
     const beforeA = await snapshot(a.company.id);
     const beforeB = await snapshot(b.company.id);
 
@@ -503,6 +513,8 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
     ]) {
       expect(afterA[key]).toBe(beforeA[key]);
     }
+    // Sem a opção, a numeração dos orçamentos segue de onde parou.
+    expect(await budgetNumbers(a.company.id)).toEqual([84]);
     // A venda rápida não fica apontando para o cliente que saiu.
     expect(
       (
@@ -696,6 +708,8 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
       includeFiscalDocuments: false,
       restoreDefaults: false,
       keepClientsAndProducts: true,
+      keepSuppliers: false,
+      restartNumbering: false,
     });
     const result = await service.reset(
       companyId,
@@ -771,6 +785,94 @@ describeWithDb('zerar dados da conta — banco de verdade', () => {
       count: clientsBefore.length,
     });
     expect(result.total).toBe(preview.totalToDelete);
+  }, 120_000);
+
+  it('mantendo também os fornecedores e recomeçando a numeração', async () => {
+    const a = await seedCompany('F');
+    const b = await seedCompany('G');
+    const companyId = a.company.id;
+    await prisma.saleSeries.updateMany({
+      where: { companyId: { in: [companyId, b.company.id] } },
+      data: { currentBudgetNumber: 84 },
+    });
+    const supplier = await prisma.supplier.findFirstOrThrow({
+      where: { companyId, name: 'Fornecedor F' },
+    });
+    const condition = await prisma.paymentCondition.findFirstOrThrow({
+      where: { companyId },
+    });
+    await prisma.supplierPaymentCondition.create({
+      data: { supplierId: supplier.id, paymentConditionId: condition.id },
+    });
+    await prisma.contact.create({
+      data: { name: 'Só do fornecedor', supplierId: supplier.id },
+    });
+    await prisma.address.create({
+      data: {
+        supplierId: supplier.id,
+        ownerType: 'SUPPLIER',
+        city: 'Blumenau',
+      },
+    });
+
+    const before = await snapshot(companyId);
+    const chosen = {
+      keepClientsAndProducts: true,
+      keepSuppliers: true,
+      restartNumbering: true,
+    };
+    const preview = await service.preview(companyId, {
+      includeFiscalDocuments: false,
+      restoreDefaults: false,
+      ...chosen,
+    });
+    const result = await service.reset(
+      companyId,
+      {
+        password: 'senha-admin',
+        confirmation: `Empresa F ${run}`,
+        ...chosen,
+      },
+      adminId,
+    );
+
+    // Nenhum cadastro sai, e o resto sai.
+    const after = await snapshot(companyId);
+    for (const key of Object.keys(before).filter((k) =>
+      k.startsWith('registries:'),
+    )) {
+      expect([key, after[key]]).toEqual([key, before[key]]);
+    }
+    for (const model of [
+      'Supplier',
+      'SupplierItemLink',
+      'SupplierPaymentCondition',
+      'Contact',
+      'Address',
+    ]) {
+      expect(after[`registries:${model}`]).toBeGreaterThan(0);
+    }
+    for (const prefix of ['documents:', 'financial:', 'stock:', 'payroll:']) {
+      expect(sum(before, prefix)).toBeGreaterThan(0);
+      expect(sum(after, prefix)).toBe(0);
+    }
+    expect(result.total).toBe(preview.totalToDelete);
+
+    // Só as séries desta empresa voltam ao zero, e a cópia guarda onde
+    // estavam.
+    expect(await budgetNumbers(companyId)).toEqual([0]);
+    expect(await budgetNumbers(b.company.id)).toEqual([84]);
+    const record = await prisma.companyDataReset.findUniqueOrThrow({
+      where: { id: result.resetId },
+    });
+    expect(record.options).toMatchObject(chosen);
+    const backup = JSON.parse(
+      gunzipSync(Buffer.from(record.backup!)).toString(),
+    );
+    expect(backup.numbering.length).toBeGreaterThan(0);
+    expect(
+      backup.numbering.every((s: any) => s.currentBudgetNumber === 84),
+    ).toBe(true);
   }, 120_000);
 
   it('senha errada ou nome errado não apagam nada', async () => {

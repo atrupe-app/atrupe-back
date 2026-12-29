@@ -39,8 +39,8 @@ function fakePrisma(countByModel: Record<string, number> = {}) {
     company: {
       findUnique: jest.fn().mockResolvedValue({
         id: 'company-1',
-        name: 'Bravix Comunicação Visual',
-        cnpj: '44383650000139',
+        name: 'Empresa Modelo Ltda',
+        cnpj: '11111111000111',
         ownerUserId: 'owner-1',
       }),
     },
@@ -82,6 +82,8 @@ describe('AccountResetService', () => {
         includeFiscalDocuments: false,
         restoreDefaults: false,
         keepClientsAndProducts: false,
+        keepSuppliers: false,
+        restartNumbering: false,
       });
 
       const group = (name: string) =>
@@ -121,6 +123,8 @@ describe('AccountResetService', () => {
         includeFiscalDocuments: true,
         restoreDefaults: true,
         keepClientsAndProducts: false,
+        keepSuppliers: false,
+        restartNumbering: false,
       });
 
       expect(preview.totalToDelete).toBe(1 + 2 + 5);
@@ -142,6 +146,8 @@ describe('AccountResetService', () => {
         includeFiscalDocuments: false,
         restoreDefaults: false,
         keepClientsAndProducts: true,
+        keepSuppliers: false,
+        restartNumbering: false,
       });
 
       expect(
@@ -170,8 +176,48 @@ describe('AccountResetService', () => {
           includeFiscalDocuments: false,
           restoreDefaults: true,
           keepClientsAndProducts: true,
+          keepSuppliers: false,
+          restartNumbering: false,
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('mantendo também os fornecedores, nenhum cadastro entra na conta', async () => {
+      const prisma = fakePrisma({ Quotation: 12, Client: 30, Supplier: 5 });
+      const service = new AccountResetService(prisma, companyService);
+
+      const preview = await service.preview('company-1', {
+        includeFiscalDocuments: false,
+        restoreDefaults: false,
+        keepClientsAndProducts: true,
+        keepSuppliers: true,
+        restartNumbering: true,
+      });
+
+      expect(
+        preview.groups.find((g) => g.group === 'registries'),
+      ).toMatchObject({ included: false });
+      expect(preview.totalToDelete).toBe(12);
+      expect(preview.kept.registries).toEqual(
+        expect.arrayContaining([
+          { label: 'Clientes', count: 30 },
+          { label: 'Fornecedores', count: 5 },
+        ]),
+      );
+    });
+
+    it('os fornecedores só ficam com os clientes e os produtos', async () => {
+      const service = new AccountResetService(fakePrisma(), companyService);
+
+      await expect(
+        service.preview('company-1', {
+          includeFiscalDocuments: false,
+          restoreDefaults: false,
+          keepClientsAndProducts: false,
+          keepSuppliers: true,
+          restartNumbering: false,
+        }),
+      ).rejects.toThrow('Os fornecedores só ficam junto');
     });
   });
 
@@ -184,7 +230,7 @@ describe('AccountResetService', () => {
       await expect(
         service.reset(
           'company-1',
-          { password: 'x', confirmation: 'Bravix Comunicação Visual' },
+          { password: 'x', confirmation: 'Empresa Modelo Ltda' },
           'admin-1',
         ),
       ).rejects.toThrow(UnauthorizedException);
@@ -199,7 +245,7 @@ describe('AccountResetService', () => {
       await expect(
         service.reset(
           'company-1',
-          { password: 'x', confirmation: 'Bravix' },
+          { password: 'x', confirmation: 'Empresa' },
           'admin-1',
         ),
       ).rejects.toThrow(BadRequestException);
@@ -216,7 +262,7 @@ describe('AccountResetService', () => {
           'company-1',
           {
             password: 'x',
-            confirmation: 'Bravix Comunicação Visual',
+            confirmation: 'Empresa Modelo Ltda',
             restoreDefaults: true,
             keepClientsAndProducts: true,
           },

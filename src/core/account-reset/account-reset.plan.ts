@@ -33,6 +33,8 @@ export interface ResetStep {
    * endereços e condições, e o produto com tudo de que o preço dele depende.
    */
   keptWithRegistries?: true;
+  /** Fica com a opção de manter também os fornecedores. */
+  keptWithSuppliers?: true;
 }
 
 export interface ResetOptions {
@@ -49,6 +51,17 @@ export interface ResetOptions {
    * categorias e as condições de pagamento deles são configurações.
    */
   keepClientsAndProducts: boolean;
+  /**
+   * Mantém também os fornecedores, com contatos, endereços e condições. Só
+   * com `keepClientsAndProducts`: o vínculo do item da nota do fornecedor é
+   * com o material, e o contato pode ser dos dois.
+   */
+  keepSuppliers: boolean;
+  /**
+   * O próximo orçamento volta a ser o nº 1, em todas as séries. A O.S. usa o
+   * número do orçamento; a numeração das notas não muda.
+   */
+  restartNumbering: boolean;
 }
 
 export const GROUP_LABELS: Record<ResetGroup, string> = {
@@ -414,6 +427,7 @@ export const RESET_STEPS: ResetStep[] = [
     model: 'SupplierPaymentCondition',
     group: 'registries',
     where: (companyId) => ({ supplier: { companyId } }),
+    keptWithSuppliers: true,
   },
   {
     model: 'Contact',
@@ -425,6 +439,7 @@ export const RESET_STEPS: ResetStep[] = [
     model: 'Contact',
     group: 'registries',
     where: (companyId) => ({ supplier: { companyId }, clientId: null }),
+    keptWithSuppliers: true,
   },
   // Só os endereços de clientes e fornecedores; o da empresa e os dos
   // colaboradores ficam.
@@ -439,6 +454,7 @@ export const RESET_STEPS: ResetStep[] = [
     model: 'Address',
     group: 'registries',
     where: (companyId) => ({ supplier: { companyId }, ownerId: null }),
+    keptWithSuppliers: true,
   },
   {
     model: 'Client',
@@ -452,12 +468,14 @@ export const RESET_STEPS: ResetStep[] = [
     model: 'SupplierItemLink',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithSuppliers: true,
   },
   {
     model: 'Supplier',
     label: 'Fornecedores',
     group: 'registries',
     where: (companyId) => ({ companyId }),
+    keptWithSuppliers: true,
   },
   {
     model: 'ProductFiscalData',
@@ -800,6 +818,7 @@ export function stepsFor(options: ResetOptions): ResetStep[] {
     // da etapa de documentos roda sempre (sai com a O.S.).
     if (step.group === 'fiscal') return options.includeFiscalDocuments;
     if (step.keptWithRegistries) return !options.keepClientsAndProducts;
+    if (step.keptWithSuppliers) return !options.keepSuppliers;
     return true;
   });
 }

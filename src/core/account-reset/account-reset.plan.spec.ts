@@ -22,10 +22,13 @@ const options = (chosen: Partial<ResetOptions> = {}): ResetOptions => ({
   includeFiscalDocuments: false,
   restoreDefaults: false,
   keepClientsAndProducts: false,
+  keepSuppliers: false,
+  restartNumbering: false,
   ...chosen,
 });
 
-// Manter os cadastros e voltar ao padrão não combinam: o serviço recusa.
+// Manter os cadastros e voltar ao padrão não combinam, e os fornecedores só
+// ficam com os clientes e produtos: o serviço recusa o resto.
 const ALL_OPTIONS: ResetOptions[] = [
   options(),
   options({ includeFiscalDocuments: true }),
@@ -33,6 +36,12 @@ const ALL_OPTIONS: ResetOptions[] = [
   options({ includeFiscalDocuments: true, restoreDefaults: true }),
   options({ keepClientsAndProducts: true }),
   options({ includeFiscalDocuments: true, keepClientsAndProducts: true }),
+  options({ keepClientsAndProducts: true, keepSuppliers: true }),
+  options({
+    includeFiscalDocuments: true,
+    keepClientsAndProducts: true,
+    keepSuppliers: true,
+  }),
 ];
 
 /** Os campos do filtro existem no modelo — e, nas relações, no modelo de lá. */
@@ -76,7 +85,8 @@ describe('plano do "zerar dados da conta"', () => {
 
   /**
    * Um passo novo nos cadastros precisa de uma decisão: ou fica junto dos
-   * clientes e produtos (`keptWithRegistries`), ou entra nesta lista.
+   * clientes e produtos (`keptWithRegistries`), ou entra nesta lista, e aí
+   * fica com os fornecedores (`keptWithSuppliers`).
    */
   it('mantendo clientes e produtos, dos cadastros só saem os fornecedores', () => {
     const steps = stepsFor(options({ keepClientsAndProducts: true }));
@@ -91,6 +101,21 @@ describe('plano do "zerar dados da conta"', () => {
     // O resto sai como sempre: a opção só muda os cadastros.
     expect(steps.filter((s) => s.group !== 'registries')).toEqual(
       stepsFor(options()).filter((s) => s.group !== 'registries'),
+    );
+  });
+
+  it('mantendo também os fornecedores, nenhum cadastro sai', () => {
+    const steps = stepsFor(
+      options({ keepClientsAndProducts: true, keepSuppliers: true }),
+    );
+    expect(steps).toEqual(
+      stepsFor(options()).filter((s) => s.group !== 'registries'),
+    );
+  });
+
+  it('recomeçar a numeração não muda o que sai', () => {
+    expect(stepsFor(options({ restartNumbering: true }))).toEqual(
+      stepsFor(options()),
     );
   });
 

@@ -50,10 +50,20 @@ export interface ResetRequest {
   includeFiscalDocuments?: boolean;
   restoreDefaults?: boolean;
   keepClientsAndProducts?: boolean;
+  keepSuppliers?: boolean;
+  restartNumbering?: boolean;
 }
 
-/** O padrão de conta nova apagaria as categorias e as condições deles. */
+/**
+ * O padrão de conta nova apagaria as categorias e as condições de quem fica;
+ * e o fornecedor só fica com os materiais e os contatos que divide com eles.
+ */
 function checkOptions(options: ResetOptions) {
+  if (options.keepSuppliers && !options.keepClientsAndProducts) {
+    throw new BadRequestException(
+      'Os fornecedores só ficam junto com os clientes e os produtos.',
+    );
+  }
   if (options.keepClientsAndProducts && options.restoreDefaults) {
     throw new BadRequestException(
       'Para manter clientes e produtos, as configurações também ficam: eles usam as categorias e as condições de pagamento da conta. Desmarque uma das duas opções.',
@@ -67,7 +77,8 @@ function checkOptions(options: ResetOptions) {
  * assinatura e cobrança, certificado e configuração fiscal (inclusive a
  * numeração das notas, que fica no emissor). É o caminho para o cliente que
  * quer recomeçar sem perder a assinatura nem os acessos. Com
- * `keepClientsAndProducts`, o cadastro de clientes e de produtos também fica.
+ * `keepClientsAndProducts`, o cadastro de clientes e de produtos também fica;
+ * com `keepSuppliers`, o de fornecedores.
  *
  * Tudo numa transação: a cópia do que sai, a exclusão, o registro e o
  * histórico. A cópia fica guardada por {@link BACKUP_DAYS} dias.
@@ -132,11 +143,9 @@ export class AccountResetService {
         .filter((g) => g.included)
         .reduce((sum, g) => sum + g.total, 0),
       kept: {
-        registries: options.keepClientsAndProducts
-          ? RESET_STEPS.filter((s) => s.keptWithRegistries && s.label).map(
-              (s) => ({ label: s.label!, count: counts.get(s) ?? 0 }),
-            )
-          : [],
+        registries: RESET_STEPS.filter(
+          (s) => s.group === 'registries' && s.label && !included.has(s),
+        ).map((s) => ({ label: s.label!, count: counts.get(s) ?? 0 })),
         users,
         employees,
         digitalCertificates: certificates,
@@ -175,6 +184,8 @@ export class AccountResetService {
       includeFiscalDocuments: !!request.includeFiscalDocuments,
       restoreDefaults: !!request.restoreDefaults,
       keepClientsAndProducts: !!request.keepClientsAndProducts,
+      keepSuppliers: !!request.keepSuppliers,
+      restartNumbering: !!request.restartNumbering,
     };
     checkOptions(options);
     const steps = stepsFor(options);
@@ -211,11 +222,31 @@ export class AccountResetService {
             data: { clientId: null },
           });
         }
+        // Com os orçamentos fora, nenhum número se repete. A cópia guarda onde
+        // cada série estava; no padrão de conta nova elas nascem do zero.
+        const numbering = options.restartNumbering
+          ? await tx.saleSeries.findMany({
+              where: { companyId },
+              select: { id: true, code: true, currentBudgetNumber: true },
+            })
+          : [];
+        if (numbering.length > 0) {
+          await tx.saleSeries.updateMany({
+            where: { companyId },
+            data: { currentBudgetNumber: 0 },
+          });
+        }
 
         const backup = gzipSync(
           Buffer.from(
             JSON.stringify(
-              { companyId, companyName: company.name, options, rows },
+              {
+                companyId,
+                companyName: company.name,
+                options,
+                rows,
+                numbering,
+              },
               jsonReplacer,
             ),
           ),
@@ -233,11 +264,20 @@ export class AccountResetService {
         });
 
         const total = Object.values(summary).reduce((a, b) => a + b, 0);
+        const details = [
+          options.restoreDefaults && 'configurações de conta nova restauradas',
+          options.keepClientsAndProducts &&
+            (options.keepSuppliers
+              ? 'clientes, produtos e fornecedores mantidos'
+              : 'clientes e produtos mantidos'),
+          options.restartNumbering &&
+            'orçamentos numerados de novo a partir do 1',
+        ].filter(Boolean);
         await tx.companyHistory.create({
           data: {
             companyId,
             action: 'DATA_RESET',
-            description: `Dados da conta zerados pelo superadmin ${admin.name}: ${total} registros apagados${options.restoreDefaults ? ', configurações de conta nova restauradas' : ''}${options.keepClientsAndProducts ? ', clientes e produtos mantidos' : ''}.`,
+            description: `Dados da conta zerados pelo superadmin ${admin.name}: ${[`${total} registros apagados`, ...details].join(', ')}.`,
             metadata: { resetId: record.id, summary, options: { ...options } },
             createdBy: admin.id,
             createdByName: admin.name,
