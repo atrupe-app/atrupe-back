@@ -8,6 +8,9 @@ import {
 } from '@prisma/client';
 import {
   DELIVERY_SECTOR_NAME,
+  SECTOR_CONTENTS_UNDECIDED,
+  SECTOR_DESTINATION_NOT_FOUND,
+  SECTOR_PRODUCT_WITHOUT_GROUP,
   SectorService,
   sectorNameTaken,
 } from './sector.service';
@@ -504,11 +507,255 @@ describe('SectorService: ativar e inativar o setor (27/11/2026)', () => {
     expect(prisma.productItem.updateMany).not.toHaveBeenCalled();
   });
 
-  it('o aviso conta os produtos do setor e os que passam por ele', async () => {
-    prisma.product.count.mockResolvedValueOnce(12).mockResolvedValueOnce(5);
-    expect(await service.inactivationImpact('inst')).toEqual({
-      ownProducts: 12,
-      passingProducts: 5,
+  describe('a janela de inativar (29/12/2026)', () => {
+    const db: any = {
+      companySector: {
+        findUnique: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(async ({ data }) => ({ id: 'inst', ...data })),
+      },
+      material: { findMany: jest.fn(), update: jest.fn() },
+      product: {
+        findMany: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      category: {
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+        create: jest.fn(async ({ data }) => ({ id: `novo-${data.name}` })),
+      },
+      assemblyLine: {
+        findMany: jest.fn(),
+        update: jest.fn(),
+        delete: jest.fn(),
+      },
+      assemblyLineOption: { deleteMany: jest.fn() },
+      assemblyBlock: { findMany: jest.fn() },
+    };
+    db.$transaction = jest.fn((fn) => fn(db));
+    const windowService = new SectorService(db);
+    const destinations = [
+      {
+        id: 'imp',
+        name: 'Impressão',
+        Category: [{ id: 'g-lona', name: 'Lonas' }],
+      },
+    ];
+
+    beforeEach(() => {
+      db.companySector.findUnique.mockResolvedValue({
+        companyId: 'c-1',
+        isActive: true,
+      });
+      db.companySector.findMany.mockResolvedValue(destinations);
+      db.material.findMany.mockResolvedValue([
+        { id: 'm-1', code: 'MAT-1', name: 'Lona 440 g' },
+        { id: 'm-2', code: 'MAT-2', name: 'Ilhós' },
+      ]);
+      db.category.findMany.mockResolvedValue([{ id: 'g-inst', name: 'Obras' }]);
+      db.assemblyLine.findMany.mockResolvedValue([]);
+      db.assemblyBlock.findMany.mockResolvedValue([]);
+      // Os produtos do setor, depois os que passam por ele
+      db.product.findMany.mockImplementation(async ({ where }) =>
+        where.NOT
+          ? [
+              {
+                id: 'p-9',
+                name: 'Fachada',
+                sector: { name: 'Serralheria' },
+                productionStages: [{ id: 'inst', isActive: true }],
+              },
+            ]
+          : [
+              {
+                id: 'p-1',
+                code: 'INSTL',
+                name: 'Instalação',
+                category: { name: 'Obras' },
+              },
+              {
+                id: 'p-2',
+                code: 'INS02',
+                name: 'Visita técnica',
+                category: { name: 'Obras' },
+              },
+            ],
+      );
+    });
+
+    it('lista pelo nome os materiais, os produtos, quem perde a etapa e os destinos', async () => {
+      db.assemblyLine.findMany.mockResolvedValue([
+        {
+          processId: null,
+          block: { assembly: { productId: 'p-50' } },
+          options: [{ resourceId: 'material:m-1:var-1' }],
+        },
+        {
+          processId: 'proc-1',
+          block: null,
+          options: [
+            { resourceId: 'material:m-1' },
+            { resourceId: 'material:outro' },
+          ],
+        },
+      ]);
+      db.assemblyBlock.findMany.mockResolvedValue([
+        { processId: 'proc-1', assembly: { productId: 'p-51' } },
+      ]);
+      expect(await windowService.inactivationImpact('inst')).toEqual({
+        ownProducts: 2,
+        passingProducts: 1,
+        materials: [
+          {
+            id: 'm-1',
+            code: 'MAT-1',
+            name: 'Lona 440 g',
+            usedInProducts: 2,
+            usedInProcesses: 1,
+          },
+          {
+            id: 'm-2',
+            code: 'MAT-2',
+            name: 'Ilhós',
+            usedInProducts: 0,
+            usedInProcesses: 0,
+          },
+        ],
+        products: [
+          { id: 'p-1', code: 'INSTL', name: 'Instalação', group: 'Obras' },
+          { id: 'p-2', code: 'INS02', name: 'Visita técnica', group: 'Obras' },
+        ],
+        passing: [{ id: 'p-9', name: 'Fachada', sector: 'Serralheria' }],
+        groups: [{ id: 'g-inst', name: 'Obras' }],
+        destinations: [
+          {
+            id: 'imp',
+            name: 'Impressão',
+            groups: [{ id: 'g-lona', name: 'Lonas' }],
+          },
+        ],
+      });
+    });
+
+    it('material ou produto sem destino recusa tudo, sem gravar', async () => {
+      await expect(
+        windowService.inactivate('inst', {
+          materials: [{ id: 'm-1' }],
+          products: [{ id: 'p-1' }, { id: 'p-2' }],
+        }),
+      ).rejects.toThrow(SECTOR_CONTENTS_UNDECIDED);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('o destino precisa ser um setor ativo da empresa e o produto movido, ter grupo', async () => {
+      await expect(
+        windowService.inactivate('inst', {
+          materials: [
+            { id: 'm-1', sectorId: 'de-outra-empresa' },
+            { id: 'm-2' },
+          ],
+          products: [{ id: 'p-1' }, { id: 'p-2' }],
+        }),
+      ).rejects.toThrow(SECTOR_DESTINATION_NOT_FOUND);
+      await expect(
+        windowService.inactivate('inst', {
+          materials: [{ id: 'm-1' }, { id: 'm-2' }],
+          // O grupo é de outro setor: não vale como grupo do destino
+          products: [
+            { id: 'p-1', sectorId: 'imp', categoryId: 'g-inst' },
+            { id: 'p-2' },
+          ],
+        }),
+      ).rejects.toThrow(SECTOR_PRODUCT_WITHOUT_GROUP);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('move o que tem destino, inativa o resto e só então o setor', async () => {
+      const result = await windowService.inactivate('inst', {
+        materials: [{ id: 'm-1', sectorId: 'imp' }, { id: 'm-2' }],
+        products: [
+          { id: 'p-1', sectorId: 'imp', categoryId: 'g-lona' },
+          { id: 'p-2', sectorId: 'imp', newGroup: ' Serviços ' },
+          // Já não é do setor: ignorado
+          { id: 'p-antigo', sectorId: 'imp', newGroup: 'Serviços' },
+        ],
+      });
+      expect(db.material.update).toHaveBeenCalledWith({
+        where: { id: 'm-1' },
+        data: { sectorId: 'imp' },
+      });
+      // O inativado sai das composições antes, como em Materiais
+      expect(db.assemblyLine.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            options: {
+              some: {
+                OR: [
+                  { resourceId: 'material:m-2' },
+                  { resourceId: { startsWith: 'material:m-2:' } },
+                ],
+              },
+            },
+          }),
+        }),
+      );
+      expect(db.material.update).toHaveBeenCalledWith({
+        where: { id: 'm-2' },
+        data: { active: false },
+      });
+      expect(db.category.create).toHaveBeenCalledTimes(1);
+      expect(db.category.create).toHaveBeenCalledWith({
+        data: {
+          name: 'Serviços',
+          kind: 'PRODUCT',
+          companyId: 'c-1',
+          sectorId: 'imp',
+        },
+        select: { id: true },
+      });
+      expect(db.product.update).toHaveBeenCalledWith({
+        where: { id: 'p-1' },
+        data: { sectorId: 'imp', categoryId: 'g-lona' },
+      });
+      expect(db.product.update).toHaveBeenCalledWith({
+        where: { id: 'p-2' },
+        data: { sectorId: 'imp', categoryId: 'novo-Serviços' },
+      });
+      // Os grupos do setor ficam inativos e quem passava por ele perde a etapa
+      expect(db.category.updateMany).toHaveBeenCalledWith({
+        where: { sectorId: 'inst', isActive: true },
+        data: { isActive: false },
+      });
+      expect(db.product.update).toHaveBeenCalledWith({
+        where: { id: 'p-9' },
+        data: { productionStages: Prisma.DbNull },
+      });
+      expect(db.companySector.update).toHaveBeenCalledWith({
+        where: { id: 'inst' },
+        data: { isActive: false },
+      });
+      expect(result).toMatchObject({
+        movedMaterials: 1,
+        inactivatedMaterials: 1,
+        movedProducts: 2,
+        inactivatedProducts: 0,
+      });
+    });
+
+    it('o nome de um grupo que o destino já tem usa esse grupo, sem criar outro', async () => {
+      await windowService.inactivate('inst', {
+        materials: [{ id: 'm-1' }, { id: 'm-2' }],
+        products: [
+          { id: 'p-1', sectorId: 'imp', newGroup: 'lonas' },
+          { id: 'p-2' },
+        ],
+      });
+      expect(db.category.create).not.toHaveBeenCalled();
+      expect(db.product.update).toHaveBeenCalledWith({
+        where: { id: 'p-1' },
+        data: { sectorId: 'imp', categoryId: 'g-lona' },
+      });
     });
   });
 });
