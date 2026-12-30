@@ -96,6 +96,8 @@ describe('QuotationLinesService', () => {
       { quantity: 2, width: 900, height: 1200 },
       [],
       true,
+      // A escolha do vendedor nas linhas "Escolha de um"; aqui, nenhuma
+      { choices: undefined },
     );
     expect(preview).toMatchObject({
       price: 2160,
@@ -115,6 +117,8 @@ describe('QuotationLinesService', () => {
       tags: ['terceirizado'],
       followsBaseDefault: null,
       instructions: [],
+      // As listas de escolha do processo não são dinheiro: ficam
+      choices: [],
     });
   });
 
@@ -287,6 +291,107 @@ describe('QuotationLinesService', () => {
           data: expect.objectContaining({ price: 2160, cost: 1080 }),
         }),
       );
+    });
+
+    it('a escolha do vendedor vai para a conta do processo e aparece na linha (30/12/2026)', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      processes.lineQuote.mockResolvedValueOnce({
+        price: 3434,
+        cost: 1700,
+        resolved: [{ lineId: 'l-1', resourceId: 'material:ps2' }],
+        instructions: [],
+        choices: [
+          {
+            lineId: 'l-1',
+            name: 'Chapa',
+            selectedId: 'o-2',
+            options: [
+              { id: 'o-1', name: 'PS 1 mm' },
+              { id: 'o-2', name: 'PS 2 mm' },
+            ],
+          },
+        ],
+      });
+      const choices = [{ lineId: 'l-1', optionId: 'o-2' }];
+
+      await service.add(quotationId, itemId, { ...dto, choices }, true);
+
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        { tolerant: false, choices },
+      );
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            price: 3434,
+            tags: expect.arrayContaining(['PS 2 mm']),
+          }),
+        }),
+      );
+    });
+
+    it('a linha que substitui outra (edição da quantidade) mantém a escolha da antiga', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      prisma.quotationItemLine.findFirst = jest.fn().mockResolvedValue({
+        resolved: [
+          { lineId: 'l-1', resourceId: 'material:ps2' },
+          // Linha sem recurso gravado não vira escolha
+          { lineId: 'l-2', resourceId: null },
+        ],
+      });
+
+      await service.add(
+        quotationId,
+        itemId,
+        { ...dto, replaces: 'linha-antiga' },
+        true,
+      );
+
+      expect(prisma.quotationItemLine.findFirst).toHaveBeenCalledWith({
+        where: { id: 'linha-antiga', quotationProductId: itemId },
+        select: { resolved: true },
+      });
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        {
+          tolerant: false,
+          choices: [{ lineId: 'l-1', resourceId: 'material:ps2' }],
+        },
+      );
+    });
+
+    it('a prévia devolve as listas de escolha do processo', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      const lista = [
+        {
+          lineId: 'l-1',
+          name: 'Chapa',
+          selectedId: 'o-1',
+          options: [
+            { id: 'o-1', name: 'PS 1 mm' },
+            { id: 'o-2', name: 'PS 2 mm' },
+          ],
+        },
+      ];
+      processes.lineQuote.mockResolvedValueOnce({
+        price: 1977,
+        cost: 900,
+        resolved: [],
+        instructions: [],
+        choices: lista,
+      });
+
+      const preview = await service.preview(quotationId, itemId, dto, true);
+
+      expect(preview).toMatchObject({ price: 1977, choices: lista });
     });
 
     it('o processo inativo não entra em linha nova (PAD-7, 30/12/2026)', async () => {

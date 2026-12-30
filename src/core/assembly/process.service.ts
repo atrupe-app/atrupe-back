@@ -115,6 +115,17 @@ const LIST_INCLUDE = {
 
 type Measure = { quantity: number; width: number; height: number };
 
+/**
+ * A escolha numa linha "Escolha de um" do processo, na venda (30/12/2026):
+ * pela opção, quando o vendedor escolhe, ou pelo recurso já gravado na linha
+ * do orçamento, quando a conta é refeita com a medida nova.
+ */
+export type LineChoice = {
+  lineId: string;
+  optionId?: string;
+  resourceId?: string | null;
+};
+
 /** A marca de complemento do processo: o produto e se já vende por ele. */
 const complementOf = (row: {
   complementProductId: string | null;
@@ -446,7 +457,7 @@ export class ProcessService {
      * que vende pelo preço tabelado: o preço não depende da composição, o
      * custo sim. Sem `tolerant`, a regra de antes: linha sem recurso é erro.
      */
-    options: { tolerant?: boolean } = {},
+    options: { tolerant?: boolean; choices?: LineChoice[] } = {},
   ) {
     const found = await this.findProcess(companyId, id);
     // Inativo não entra na venda (PAD-7); linha sem recurso é erro de
@@ -472,6 +483,7 @@ export class ProcessService {
         price: 0,
         cost: 0,
         resolved: [],
+        choices: [],
       };
     }
     const values = new Map<string, number>();
@@ -496,6 +508,28 @@ export class ProcessService {
       ...field,
       defaultValue: values.get(field.id) ?? field.defaultValue,
     }));
+    // O que o vendedor escolheu nas linhas "Escolha de um" (30/12/2026).
+    // Antes a venda não mandava escolha nenhuma, e a conta saía sempre com
+    // a opção padrão (a primeira chapa da lista)
+    const chosen = engine.blocks.find((item) => item.id !== SIM_BASE_ID)!;
+    for (const choice of options.choices ?? []) {
+      const line = chosen.lines.find((item) => item.id === choice.lineId);
+      const option =
+        line?.mode === 'CHOOSE'
+          ? line.options.find((item) =>
+              choice.optionId
+                ? item.id === choice.optionId
+                : !!choice.resourceId && item.resourceId === choice.resourceId,
+            )
+          : undefined;
+      if (line && option) {
+        line.selectedId = option.id;
+      } else if (choice.optionId) {
+        // A escolha feita agora precisa existir; a gravada que saiu do
+        // processo (conta refeita) volta à opção padrão sem travar
+        bad('Escolha uma das opções do processo');
+      }
+    }
     const computed = computeAssembly(engine, {
       referenceMarkup: await this.pricing.referenceMarkupOf(companyId),
       partOf: () => null,
@@ -528,6 +562,19 @@ export class ProcessService {
         actualQuantity: null,
         actualCost: null,
       })),
+      // As linhas "Escolha de um" com as opções e a que valeu nesta conta:
+      // a venda mostra a lista para o vendedor escolher
+      choices: chosen.lines
+        .filter((line) => line.mode === 'CHOOSE' && line.options.length > 1)
+        .map((line) => ({
+          lineId: line.id,
+          name: line.name,
+          selectedId: line.selectedId,
+          options: line.options.map((option) => ({
+            id: option.id,
+            name: option.name,
+          })),
+        })),
     };
   }
 

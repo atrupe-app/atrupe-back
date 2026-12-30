@@ -357,6 +357,106 @@ describe('ProcessService', () => {
     });
   });
 
+  describe('"Escolha de um" na venda (30/12/2026)', () => {
+    const measure = { quantity: 1, width: 1000, height: 1000 };
+    // PS 1 mm (padrão) e PS 2 mm, o dobro do custo
+    const PS1: AssemblyResource = {
+      resourceId: 'material:ps1',
+      kind: 'MATERIAL',
+      name: 'PS 1 mm',
+      unit: 'm²',
+      unitCost: 1000,
+      unitSale: 2000,
+    };
+    const PS2: AssemblyResource = {
+      ...PS1,
+      resourceId: 'material:ps2',
+      name: 'PS 2 mm',
+      unitCost: 2000,
+      unitSale: 4000,
+    };
+
+    beforeEach(() => {
+      const base = processRow();
+      prisma.process.findFirst.mockResolvedValue({
+        ...base,
+        lines: [
+          {
+            ...base.lines[0],
+            name: 'Chapa',
+            lossPercent: 0,
+            options: [
+              option('o-1', 'material:ps1'),
+              { ...option('o-2', 'material:ps2'), position: 1 },
+            ],
+          },
+        ],
+      });
+      resources.resolve.mockResolvedValue(
+        new Map([
+          [PS1.resourceId, PS1],
+          [PS2.resourceId, PS2],
+        ]),
+      );
+    });
+
+    it('sem escolha vale a opção padrão, e a conta devolve a lista', async () => {
+      const quote = await service.lineQuote('c-1', 'p-1', measure, [], true);
+
+      expect(quote.resolved[0]).toMatchObject({ resource: 'PS 1 mm' });
+      expect(quote.choices).toEqual([
+        {
+          lineId: 'l-1',
+          name: 'Chapa',
+          selectedId: 'o-1',
+          options: [
+            { id: 'o-1', name: 'PS 1 mm' },
+            { id: 'o-2', name: 'PS 2 mm' },
+          ],
+        },
+      ]);
+    });
+
+    it('a opção que o vendedor escolheu muda o recurso, o custo e a venda', async () => {
+      const padrao = await service.lineQuote('c-1', 'p-1', measure, [], true);
+      const escolhida = await service.lineQuote(
+        'c-1',
+        'p-1',
+        measure,
+        [],
+        true,
+        {
+          choices: [{ lineId: 'l-1', optionId: 'o-2' }],
+        },
+      );
+
+      expect(escolhida.resolved[0]).toMatchObject({ resource: 'PS 2 mm' });
+      expect(escolhida.choices[0].selectedId).toBe('o-2');
+      expect(escolhida.cost).toBeGreaterThan(padrao.cost);
+      expect(escolhida.price).toBeGreaterThan(padrao.price);
+    });
+
+    it('a conta refeita mantém a escolha pelo recurso gravado na linha', async () => {
+      const quote = await service.lineQuote('c-1', 'p-1', measure, [], true, {
+        choices: [{ lineId: 'l-1', resourceId: 'material:ps2' }],
+      });
+      expect(quote.resolved[0]).toMatchObject({ resource: 'PS 2 mm' });
+    });
+
+    it('opção que não é da linha: recusa; recurso gravado que saiu do processo: volta ao padrão', async () => {
+      await expect(
+        service.lineQuote('c-1', 'p-1', measure, [], true, {
+          choices: [{ lineId: 'l-1', optionId: 'o-9' }],
+        }),
+      ).rejects.toThrow('Escolha uma das opções do processo');
+
+      const quote = await service.lineQuote('c-1', 'p-1', measure, [], true, {
+        choices: [{ lineId: 'l-1', resourceId: 'material:saiu' }],
+      });
+      expect(quote.resolved[0]).toMatchObject({ resource: 'PS 1 mm' });
+    });
+  });
+
   describe('processo oferecido no pedido (29/12/2026)', () => {
     beforeEach(() => {
       prisma.product = { findFirst: jest.fn(), update: jest.fn() };
