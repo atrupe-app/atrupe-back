@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { AbacService } from '../auth/abac/abac.service';
+import { aiLinks, fiscalDocumentUrl } from './ai-links';
 import { AiRequestUser } from './ai.types';
 
 type OperationalEntity =
@@ -943,21 +944,42 @@ export class AiOperationalQueryService {
     };
   }
 
+  /** O orçamento com o link dele e o do cliente (url: ver ai-links). */
+  private withQuotationLinks(quotation: any) {
+    if (!quotation?.id) return quotation ?? null;
+    return {
+      ...quotation,
+      url: aiLinks.quotation(quotation.id),
+      client: quotation.client?.id
+        ? { ...quotation.client, url: aiLinks.client(quotation.client.id) }
+        : (quotation.client ?? null),
+    };
+  }
+
   private formatRecord(entity: OperationalEntity, record: any) {
     if (entity === 'orders') {
       return {
         id: record.id,
+        url: aiLinks.order(record.id),
         status: record.status,
         createdAt: record.createdAt,
         canceledAt: record.canceledAt,
         deliveredAt: record.deliveredAt,
-        quotation: record.quotation,
+        quotation: this.withQuotationLinks(record.quotation),
       };
+    }
+
+    if (entity === 'quotations') {
+      return this.withQuotationLinks(record);
     }
 
     if (entity === 'receivables' || entity === 'payables') {
       const parent =
         entity === 'receivables' ? record.receivable : record.payable;
+      const party =
+        entity === 'receivables'
+          ? parent?.client || null
+          : parent?.supplier || null;
       return {
         id: record.id,
         titleId: parent?.id,
@@ -969,10 +991,16 @@ export class AiOperationalQueryService {
         amount: this.getFinancialValue(record),
         description: parent?.description,
         reference: parent?.reference,
-        party:
-          entity === 'receivables'
-            ? parent?.client || null
-            : parent?.supplier || null,
+        // O título abre na aba Financeiro do cliente ou do fornecedor
+        party: party?.id
+          ? {
+              ...party,
+              url:
+                entity === 'receivables'
+                  ? aiLinks.clientFinancial(party.id)
+                  : aiLinks.supplierFinancial(party.id),
+            }
+          : party,
       };
     }
 
@@ -992,6 +1020,7 @@ export class AiOperationalQueryService {
         motivoCancelamento: record.motivoCancelamento,
         orderId: record.orderId,
         quotationId: record.quotationId,
+        url: fiscalDocumentUrl(record),
         contingencia: record.contingencia,
       };
     }

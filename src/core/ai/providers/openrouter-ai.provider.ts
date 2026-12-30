@@ -12,7 +12,11 @@ import {
   AiProviderUsage,
   AiToolDefinition,
 } from '../ai.types';
-import { AiProvider, AiToolChoice } from './ai-provider.interface';
+import {
+  AiMediaInput,
+  AiProvider,
+  AiToolChoice,
+} from './ai-provider.interface';
 import { openRouterProviderPreferences } from './openrouter-data-policy';
 
 interface OpenRouterChoice {
@@ -144,6 +148,91 @@ export class OpenRouterAiProvider implements AiProvider {
     throw new ServiceUnavailableException(
       'Assistente de IA indisponível no momento. Tente novamente em instantes.',
     );
+  }
+
+  /**
+   * O áudio ou a foto do pedido (15/12/2026): uma chamada só, ao modelo de
+   * mídia (ai.mediaModel), com a mesma política de dados das outras. O áudio
+   * vai em base64 com o formato; a imagem, como data URL.
+   */
+  async completeMedia(params: {
+    conversationId: string;
+    instructions: string;
+    media: AiMediaInput;
+  }): Promise<AiProviderResponse> {
+    const apiKey = this.config.get<string>('ai.apiKey');
+    if (!apiKey) {
+      throw new ServiceUnavailableException(
+        'Assistente de IA indisponível. Configure AI_API_KEY no backend.',
+      );
+    }
+    const model = this.config.get<string>('ai.mediaModel');
+    const part =
+      params.media.kind === 'audio'
+        ? {
+            type: 'input_audio',
+            input_audio: {
+              data: params.media.data,
+              format: params.media.format,
+            },
+          }
+        : { type: 'image_url', image_url: { url: params.media.dataUrl } };
+
+    try {
+      const response = await axios.post(
+        `${this.config.get<string>('ai.baseUrl')}/chat/completions`,
+        {
+          model,
+          messages: [
+            { role: 'system', content: params.instructions },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    params.media.kind === 'audio'
+                      ? 'Transcreva este áudio.'
+                      : 'Transcreva o pedido desta imagem.',
+                },
+                part,
+              ],
+            },
+          ],
+          temperature: 0,
+          max_tokens: 2000,
+          stream: false,
+          session_id: params.conversationId,
+          provider: openRouterProviderPreferences(this.config),
+          usage: { include: true },
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: 90000,
+        },
+      );
+      const message = (response.data?.choices?.[0] || {}) as OpenRouterChoice;
+      return {
+        content: message.message?.content || '',
+        toolCalls: [],
+        usage: this.readUsage(response.data?.usage),
+        model,
+      };
+    } catch (error) {
+      const failure = this.describeFailure(error);
+      // O arquivo não vai ao log: só o modelo, o status e o motivo
+      this.logger.error(
+        `Leitura de ${params.media.kind === 'audio' ? 'áudio' : 'imagem'} sem resposta. Modelo ${model}${
+          failure.statusCode ? ` (HTTP ${failure.statusCode})` : ''
+        }: ${String(failure.reason).slice(0, 300)}`,
+      );
+      throw new ServiceUnavailableException(
+        'Não consegui ler o arquivo agora. Tente de novo em instantes.',
+      );
+    }
   }
 
   private readUsage(usage?: OpenRouterUsage): AiProviderUsage | undefined {

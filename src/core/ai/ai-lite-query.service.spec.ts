@@ -103,6 +103,37 @@ describe('AiLiteQueryService', () => {
     );
   });
 
+  it('avisos do acompanhamento: o recorte do vendedor, sem dado do cliente', async () => {
+    const { service, prisma } = makeService();
+    prisma.quotation.findMany.mockResolvedValue([
+      { id: 'q-1', nextContactAt: new Date('2026-12-29'), dueDate: null },
+      { id: 'q-2', nextContactAt: null, dueDate: new Date('2026-12-30') },
+    ]);
+
+    const result = await service.followUpNotices(user);
+
+    const query = prisma.quotation.findMany.mock.calls[0][0];
+    expect(query.where.AND[0]).toEqual({
+      companyId: 'company-1',
+      sellerId: 'employee-1',
+    });
+    expect(query.select).toEqual({
+      id: true,
+      nextContactAt: true,
+      dueDate: true,
+    });
+    expect(result.due.count).toBe(2);
+    expect(new Set(result.due.refs).size).toBe(2);
+    expect(prisma.quotation.count).not.toHaveBeenCalled();
+
+    // O contato remarcado é novidade de novo no dia combinado
+    prisma.quotation.findMany.mockResolvedValue([
+      { id: 'q-1', nextContactAt: new Date('2027-01-10'), dueDate: null },
+    ]);
+    const later = await service.followUpNotices(user);
+    expect(result.due.refs).not.toContain(later.due.refs[0]);
+  });
+
   it('perdas por motivo sem values:values: as contagens, sem o valor', async () => {
     const { service, reports } = makeService(
       (_a, resource) => resource !== 'values:values',

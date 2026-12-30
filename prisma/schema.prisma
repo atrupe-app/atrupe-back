@@ -156,6 +156,8 @@ model Company {
   aiConversations        AiConversation[]
   aiUsage                AiUsage[]
   aiActions              AiAction[]
+  aiNoticeStates         AiNoticeState[]
+  aiMorningEmails        AiMorningEmail[]
   contactSources         ContactSource[]
   hiddenContactSources   CompanyHiddenContactSource[]
   saleSettings           SaleSettings?
@@ -664,6 +666,8 @@ model User {
   migrationRuns        MigrationRun[]         @relation("MigrationRunStartedBy")
   aiConversations      AiConversation[]
   aiActions            AiAction[]
+  aiNoticeStates       AiNoticeState[]
+  aiMorningEmails      AiMorningEmail[]
   releaseNoteReads     ReleaseNoteRead[]
   customer             Customer?              @relation(fields: [customerId], references: [id])
 
@@ -3424,6 +3428,46 @@ model AiAction {
 
   @@index([companyId, userId, status])
   @@map("ai_actions")
+}
+
+/// O que cada pessoa já viu, resolveu ou adiou nos avisos do assistente
+/// (29/12/2026). Uma linha por aviso; sem linha, o aviso é novo. As marcas
+/// (refs) identificam os registros por trás do aviso: marca que não está aqui
+/// é registro novo, e o aviso volta a aparecer.
+model AiNoticeState {
+  userId      String
+  companyId   String
+  /// A chave do aviso (AI_NOTICE_KEYS), como receivables_overdue
+  key         String
+  seenRefs    String[]  @default([])
+  /// Resolvido ou "Lembrar amanhã": some enquanto não houver marca nova
+  hiddenRefs  String[]  @default([])
+  /// Quando volta, mesmo sem marca nova; nulo = não volta sozinho
+  hiddenUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([userId, companyId, key])
+  @@index([companyId])
+  @@map("ai_notice_states")
+}
+
+/// Quem pediu o resumo da manhã por e-mail (29/12/2026). A linha é a escolha:
+/// sem linha, não recebe.
+model AiMorningEmail {
+  userId     String
+  companyId  String
+  /// O dia do último envio (AAAA-MM-DD, São Paulo): duas APIs no mesmo banco
+  /// não mandam o mesmo resumo duas vezes
+  lastSentOn String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([userId, companyId])
+  @@index([companyId])
+  @@map("ai_morning_emails")
 }
 
 enum OwnerType {

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Resumo de hoje no Atrupe</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      line-height: 1.6;
+      color: #333;
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    .container {
+      background-color: #f9f9f9;
+      border-radius: 5px;
+      padding: 20px;
+      margin-top: 20px;
+    }
+    .item {
+      padding: 12px 0;
+      border-top: 1px solid #e4e4e4;
+    }
+    .item a {
+      color: #099260;
+      font-weight: bold;
+      text-decoration: none;
+    }
+    .detail {
+      color: #666;
+      font-size: 14px;
+    }
+    .button {
+      display: inline-block;
+      background-color: #099260;
+      color: #ffffff !important;
+      padding: 10px 20px;
+      text-decoration: none;
+      border-radius: 5px;
+      margin-top: 10px;
+    }
+    .footer {
+      margin-top: 30px;
+      font-size: 12px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>Resumo de hoje</h2>
+    <p>Olá {{name}}, isto pede a sua atenção hoje na {{company}}:</p>
+    {{#each items}}
+    <div class="item">
+      <a href="{{url}}">{{title}}</a>
+      {{#if detail}}<div class="detail">{{detail}}</div>{{/if}}
+    </div>
+    {{/each}}
+    <a class="button" href="{{panelUrl}}">Abrir o Atrupe</a>
+    <div class="footer">
+      <p>Você recebe este resumo porque ligou o e-mail da manhã no assistente do Atrupe. Para parar, abra o assistente e desligue "Receber por e-mail de manhã". Este é um email automático, por favor, não responda.</p>
+    </div>
+  </div>
+</body>
+</html>
