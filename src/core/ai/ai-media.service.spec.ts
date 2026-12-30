@@ -147,6 +147,47 @@ describe('AiMediaService', () => {
     expect(usage.releaseMessage).toHaveBeenCalledWith('company-1');
   });
 
+  it('no chat a leitura não conta: quem conta é a pergunta', async () => {
+    const { service, usage } = makeService('Tem algum pagamento atrasado?');
+
+    await service.transcribe(file('a.wav', 'audio/wav'), 'chat', user, limits);
+
+    expect(usage.reserveMessage).not.toHaveBeenCalled();
+    // O custo continua somado
+    expect(usage.recordTokens).toHaveBeenCalled();
+  });
+
+  it('no chat, falha e áudio mudo não devolvem mensagem que não contou', async () => {
+    const mudo = makeService('[vazio]');
+    await expect(
+      mudo.service.transcribe(
+        file('mudo.wav', 'audio/wav'),
+        'chat',
+        user,
+        limits,
+      ),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(mudo.usage.releaseMessage).not.toHaveBeenCalled();
+
+    const fora = makeService();
+    fora.provider.completeMedia.mockRejectedValue(new Error('fora do ar'));
+    await expect(
+      fora.service.transcribe(file('a.wav', 'audio/wav'), 'chat', user, limits),
+    ).rejects.toThrow('fora do ar');
+    expect(fora.usage.releaseMessage).not.toHaveBeenCalled();
+  });
+
+  it('no chat, a cota estourada também barra a leitura', async () => {
+    const { service, usage, provider } = makeService();
+    usage.isExceeded.mockReturnValue(true);
+    usage.quotaExceeded.mockReturnValue(new HttpException('cota', 429));
+
+    await expect(
+      service.transcribe(file('a.wav', 'audio/wav'), 'chat', user, limits),
+    ).rejects.toBeInstanceOf(HttpException);
+    expect(provider.completeMedia).not.toHaveBeenCalled();
+  });
+
   it('falha do provedor devolve a mensagem à cota', async () => {
     const { service, provider, usage } = makeService();
     provider.completeMedia.mockRejectedValue(new Error('fora do ar'));

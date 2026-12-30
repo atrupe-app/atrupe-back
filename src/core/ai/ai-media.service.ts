@@ -94,10 +94,14 @@ const RULES = [
 ];
 
 /**
- * O áudio e a foto do pedido (15/12/2026): o arquivo vira texto, a pessoa
- * confere e corrige, e só então o texto segue o caminho de sempre ("Montar
- * com IA" ou o chat). Nada é gravado: o arquivo vive na memória durante a
- * chamada e não vai a disco, banco nem log. Conta uma mensagem na cota.
+ * O áudio e a foto do pedido (15/12/2026): o arquivo vira texto. No "Montar
+ * com IA" a pessoa confere e corrige antes de seguir; no chat, a pergunta
+ * por áudio segue sozinha. Nada é gravado: o arquivo vive na memória durante
+ * a chamada e não vai a disco, banco nem log.
+ *
+ * A cota: no "Montar com IA" a leitura conta uma mensagem. No chat não conta
+ * (30/12/2026), porque a pergunta que sai dela já conta a sua; os tokens
+ * somam nos dois, e a cota estourada barra os dois.
  */
 @Injectable()
 export class AiMediaService {
@@ -129,7 +133,8 @@ export class AiMediaService {
 
     const quota = await this.usage.quota(user.companyId, limits);
     if (this.usage.isExceeded(quota)) throw this.usage.quotaExceeded(quota);
-    await this.usage.reserveMessage(user.companyId, limits);
+    const counts = purpose !== 'chat';
+    if (counts) await this.usage.reserveMessage(user.companyId, limits);
 
     let content: string;
     try {
@@ -141,14 +146,14 @@ export class AiMediaService {
       await this.usage.recordTokens(user.companyId, response.usage);
       content = response.refused ? '' : response.content;
     } catch (error) {
-      await this.usage.releaseMessage(user.companyId);
+      if (counts) await this.usage.releaseMessage(user.companyId);
       throw error;
     }
 
     const text = cleanTranscript(content);
     if (!text) {
       // Nada a conferir: a mensagem não conta
-      await this.usage.releaseMessage(user.companyId);
+      if (counts) await this.usage.releaseMessage(user.companyId);
       throw new UnprocessableEntityException(
         media.kind === 'audio'
           ? 'Não encontrei fala no áudio. Confira se o som gravou e tente de novo.'
