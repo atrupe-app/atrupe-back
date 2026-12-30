@@ -15,7 +15,8 @@ import { PlanControlService } from '../../plan/plan-control.service';
  *   a medida da linha × a quantidade, como o formulário do item calcula (a
  *   composição do produto escolhe o que produzir, não o preço). A variação
  *   com preço vale no lugar do produto; sem variação, a faixa de quantidade
- *   (FQ-1), com o recurso do plano.
+ *   (FQ-1), com o recurso do plano. O produto que acompanha a composição
+ *   (DC-14) tem como base o preço que ela calculou, guardado no retrato.
  *
  * Nulo quando não há referência: produto de preço zero (o caso em aberto da
  * ALT-8), linha sem preço no cadastro ou item montado sem retrato.
@@ -90,6 +91,8 @@ export function soldMeasureOf(item: {
 export type BasePriceContext = {
   /** O preço sugerido do retrato do item montado na hora (centavos) */
   suggested: Map<string, number>;
+  /** O preço pela composição, do produto que a acompanha (DC-14) */
+  followed?: Map<string, number>;
   /** As faixas de quantidade valem: o plano tem a composição (FQ-1) */
   tiers: boolean;
 };
@@ -117,6 +120,9 @@ export function basePriceOf(
     return suggested === undefined ? null : positive(suggested);
   }
   if (item.origin === 'MATERIAL') return positive(item.totalValue ?? 0);
+
+  const followed = context.followed?.get(item.id);
+  if (followed !== undefined) return positive(followed);
 
   const rows = item.items ?? [];
   if (!rows.length) return null;
@@ -231,9 +237,12 @@ export async function basePriceContext(
 ): Promise<BasePriceContext> {
   const [rows, tiers] = await Promise.all([
     itemIds.length
-      ? prisma.$queryRaw<{ id: string; suggested: number | null }[]>`
+      ? prisma.$queryRaw<
+          { id: string; suggested: number | null; followed?: number | null }[]
+        >`
           SELECT "quotationProductId" AS id,
-                 ("data"->>'suggestedPrice')::float AS suggested
+                 ("data"->>'suggestedPrice')::float AS suggested,
+                 ("data"->>'compositionPrice')::float AS followed
           FROM "quotation_item_snapshots"
           WHERE "quotationProductId" IN (${Prisma.join(itemIds)})`
       : Promise.resolve([]),
@@ -248,6 +257,11 @@ export async function basePriceContext(
       rows
         .filter((row) => row.suggested !== null)
         .map((row) => [row.id, Number(row.suggested)]),
+    ),
+    followed: new Map(
+      rows
+        .filter((row) => (row.followed ?? null) !== null)
+        .map((row) => [row.id, Number(row.followed)]),
     ),
     tiers,
   };

@@ -36,6 +36,8 @@ import {
   marginAfterChargesOf,
   markupOf,
   profitFits,
+  SUGGESTED_IS_COST,
+  suggestedCoversCost,
 } from './pricing-math';
 
 const ITEM_NOT_FOUND = 'Item não encontrado';
@@ -60,6 +62,8 @@ export type PricingItem = {
   profit: number | null;
   margin: number | null;
   status: ReturnType<typeof priceStatusOf>;
+  /** Máquina sem configuração produtiva: aparece só para avisar que falta */
+  needsSetup?: boolean;
 };
 
 /**
@@ -383,18 +387,58 @@ export class PricingCenterService {
   private async machinesOf(companyId: string, snapshot: CostBaseSnapshot) {
     const costDate = this.costDateOf(snapshot);
     const lines = await this.snapshots.machineLines(companyId, snapshot);
-    return lines.map((line) => ({
-      id: line.id,
-      name: line.name,
-      code: line.code,
-      sector: line.sector,
-      unit: UNIT_SYMBOL[line.unit],
-      cost: line.cost,
-      costUpdatedAt: line.cost === null ? null : costDate,
-      rule: line.rule,
-      price: line.price,
-      profit: line.profit,
-    }));
+    return [
+      ...this.machinesWithoutSetup(snapshot),
+      ...lines.map((line) => ({
+        id: line.id,
+        name: line.name,
+        code: line.code,
+        sector: line.sector,
+        unit: UNIT_SYMBOL[line.unit],
+        cost: line.cost,
+        costUpdatedAt: line.cost === null ? null : costDate,
+        rule: line.rule,
+        price: line.price,
+        profit: line.profit,
+      })),
+    ];
+  }
+
+  /**
+   * A máquina sem configuração produtiva (29/12/2026): o custo e o preço são
+   * de cada configuração, e sem nenhuma ela sumia da lista sem aviso. Só a
+   * precificação a mostra; a composição continua sem ela, porque não há custo
+   * para usar. A do grupo entra quando as outras do grupo têm configuração:
+   * no grupo sem nenhuma, a linha do grupo já aparece.
+   */
+  private machinesWithoutSetup(snapshot: CostBaseSnapshot) {
+    const rows = snapshot.assets.map(({ row }) => row);
+    const configured = new Set(
+      rows
+        .filter((row) => row.groupId && row.detailed && row.setups.length)
+        .map((row) => row.groupId),
+    );
+    return rows
+      .filter(
+        (row) =>
+          row.kind === 'MACHINES' &&
+          row.detailed &&
+          !row.setups.length &&
+          (!row.groupId || configured.has(row.groupId)),
+      )
+      .map((row) => ({
+        id: `asset:${row.id}`,
+        name: row.name,
+        code: null,
+        sector: row.sector?.name ?? null,
+        unit: row.unit ? UNIT_SYMBOL[row.unit] : '',
+        cost: null,
+        costUpdatedAt: null,
+        rule: 'FIXED' as MaterialPriceRule,
+        price: null,
+        profit: null,
+        needsSetup: true,
+      }));
   }
 
   /** Materiais: o material, ou cada marca × cor dele (MT-3). */
@@ -589,7 +633,9 @@ export class PricingCenterService {
                 skipped:
                   'Sem preço sugerido: os encargos e o lucro passam de 100%',
               }
-            : {}),
+            : !suggestedCoversCost(suggestedPrice, item.cost)
+              ? { skipped: SUGGESTED_IS_COST }
+              : {}),
       });
     }
 
@@ -599,10 +645,18 @@ export class PricingCenterService {
     for (const item of items) {
       if (item.skipped || item.suggestedPrice === item.price) continue;
       if (dto.group === 'products') {
-        await this.assemblies.adoptSuggestedPrice({
-          companyId,
-          productId: item.id,
-        });
+        try {
+          await this.assemblies.adoptSuggestedPrice({
+            companyId,
+            productId: item.id,
+          });
+        } catch (error) {
+          // O produto que recusa o sugerido fica de fora com o motivo, sem
+          // parar os outros
+          if (!(error instanceof BadRequestException)) throw error;
+          item.skipped = error.message;
+          continue;
+        }
       } else if (dto.group === 'materials') {
         // mat:<material> ou mat:<material>:<variação>
         const [, materialId, variationId] = item.id.split(':');

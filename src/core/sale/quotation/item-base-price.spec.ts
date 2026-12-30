@@ -96,6 +96,13 @@ describe('basePriceOf', () => {
   });
 
   it('o item montado vale o preço sugerido do retrato', () => {
+    // O produto que acompanha a composição (DC-14)
+    expect(
+      basePriceOf(
+        { id: 'i', items: [] },
+        { ...plain, followed: new Map([['i', 432]]) },
+      ),
+    ).toBe(432);
     const context = { ...plain, suggested: new Map([['i', 12345.6]]) };
     expect(basePriceOf({ id: 'i', origin: 'COMPOSED' }, context)).toBe(12346);
     expect(basePriceOf({ id: 'i', origin: 'COMPOSED' }, plain)).toBeNull();

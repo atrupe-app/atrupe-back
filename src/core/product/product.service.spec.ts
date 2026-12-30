@@ -1,4 +1,4 @@
-import { ProductService } from './product.service';
+import { PRODUCT_NOT_SAVED, ProductService } from './product.service';
 
 /**
  * PATCH parcial do produto. O "Salvar no produto" da nota mandava só os itens
@@ -98,6 +98,61 @@ describe('ProductService.update', () => {
     expect(prisma.productItem.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['item-2'] } },
     });
-    expect(dadosGravados().items.upsert).toHaveLength(1);
+    expect(dadosGravados().items.update).toHaveLength(1);
+    expect(dadosGravados().items.upsert).toHaveLength(0);
+  });
+
+  it('valor de venda sem o nome do item só atualiza (29/12/2026)', async () => {
+    // O corpo que a composição manda: o upsert exigia o nome e recusava
+    await service.update('produto-1', {
+      items: [{ id: 'item-1', unitCost: 0.007767 }, { id: 'item-2' }],
+    } as any);
+
+    const { update, upsert, create } = dadosGravados().items;
+    expect(upsert).toEqual([]);
+    expect(create).toEqual([]);
+    expect(update[0]).toMatchObject({
+      where: { id: 'item-1' },
+      data: { unitCost: 0.007767 },
+    });
+    expect(update[1].where).toEqual({ id: 'item-2' });
+  });
+
+  it('preço informado deixa de acompanhar a composição (DC-14)', async () => {
+    const gravou = async (body: Record<string, unknown>) => {
+      prisma.product.update.mockClear();
+      await service.update('produto-1', body as any);
+      return dadosGravados().priceFromComposition;
+    };
+    const stored = {
+      ...(await prisma.product.findUnique({})),
+      priceFromComposition: true,
+      items: [{ id: 'item-1', name: 'Placa', unitCost: 0.0045 }],
+    };
+    prisma.product.findUnique.mockResolvedValue(stored);
+
+    // Salvar o cadastro sem mexer no preço não muda nada
+    expect(await gravou({ name: 'Lona' })).toBeUndefined();
+    expect(
+      await gravou({ items: [{ id: 'item-1', unitCost: 4500 / 1_000_000 }] }),
+    ).toBeUndefined();
+    // Preço novo, mais uma cobrança ou o aviso da tela da composição
+    expect(await gravou({ items: [{ id: 'item-1', unitCost: 0.005 }] })).toBe(
+      false,
+    );
+    expect(
+      await gravou({
+        items: [{ id: 'item-1', unitCost: 0.0045 }, { name: 'Instalação' }],
+      }),
+    ).toBe(false);
+    expect(await gravou({ priceFromComposition: false })).toBe(false);
+  });
+
+  it('erro do banco vira um aviso legível, e não "Erro desconhecido"', async () => {
+    prisma.product.update.mockRejectedValue(new Error('Argument missing'));
+
+    await expect(
+      service.update('produto-1', { name: 'Lona' } as any),
+    ).rejects.toThrow(PRODUCT_NOT_SAVED);
   });
 });

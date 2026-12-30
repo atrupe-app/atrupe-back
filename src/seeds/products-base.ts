@@ -99,11 +99,6 @@ const IMAGES_FOLDER =
 // Sem foto até a correção da imagem (Maicol, 29/12/2026): o produto entra na
 // conta nova sem foto. Com a foto corrigida no armazenamento, sai daqui.
 const WITHOUT_IMAGE = new Set([
-  'PNACM', // Painel ACM com estrutura
-  'PRO009', // Troca de lona em painel
-  'PRO010', // Reforma de placa
-  'PRO012', // Montagem
-  'PIN002', // Pintura eletrostática
   'PIN003', // Pintura de estrutura metálica
 ]);
 

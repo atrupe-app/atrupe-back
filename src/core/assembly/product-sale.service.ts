@@ -19,6 +19,7 @@ import {
   productPricing,
 } from './assembly-graph';
 import { followCharges } from './charge-breakdown';
+import { compositionPriceOf } from './composition-price';
 import { measureMm } from './assembly-view';
 import {
   FIELD_NOT_FOUND,
@@ -421,8 +422,20 @@ export class ProductSaleService {
     // Com linha de papel, a contagem é a da composição (18/11/2026)
     const [sheet] = compositionSheetsOf(computed);
 
+    // O preço do item quando o produto acompanha a composição (DC-14); nulo,
+    // vale o preço do cadastro
+    const price =
+      assembly!.status === 'RELEASED'
+        ? compositionPriceOf(
+            product,
+            computed,
+            this.listTotals(engine, dto, markup),
+          )
+        : null;
+
     return {
       name: product.name,
+      price,
       technicalDescription: detail?.technicalDescription ?? '',
       measure,
       variation: variation?.name ?? null,
@@ -663,7 +676,17 @@ export class ProductSaleService {
       };
     });
 
+    const [main] = product.items;
+    const price = compositionPriceOf(
+      product,
+      computed,
+      this.listTotals(engine, choices, deps.referenceMarkup),
+      main ? chargeAmounts[main.id] : undefined,
+    );
+
     return {
+      // O preço do item quando o produto acompanha a composição (DC-14)
+      price,
       composition: {
         extras: choices.extras ?? [],
         times: choices.times ?? [],
@@ -683,6 +706,8 @@ export class ProductSaleService {
         variationId: variation?.id ?? null,
         cost: stages.reduce((sum, stage) => sum + stage.cost, 0),
         suggestedPrice: computed.suggestedPrice,
+        // O preço base do limite de desconto (ALT-8), no lugar do cadastro
+        compositionPrice: price?.total ?? null,
         stages,
       },
     };
@@ -847,6 +872,27 @@ export class ProductSaleService {
   }
 
   /** As escolhas do vendedor numa cópia, só para esta venda. */
+  /** O custo e a venda do que o vendedor escolheu nas listas (IP-8). */
+  private listTotals(
+    engine: EngineAssembly,
+    choices: SaleChoicesDto,
+    markup: number,
+  ) {
+    const totals = { cost: 0, sale: 0 };
+    for (const entry of choices.lists ?? []) {
+      const option = engine.blocks
+        .find((block) => block.id === entry.blockId)
+        ?.lines.find((line) => line.id === entry.lineId)
+        ?.options.find((item) => item.id === entry.optionId);
+      if (!option) continue;
+      totals.cost += Math.round(option.unitCost * entry.quantity);
+      totals.sale += Math.round(
+        (option.unitSale ?? option.unitCost * markup) * entry.quantity,
+      );
+    }
+    return totals;
+  }
+
   private applyChoices(engine: EngineAssembly, dto: SaleCompositionDto) {
     const blockOf = (blockId: string) => {
       const block = engine.blocks.find((item) => item.id === blockId);

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -50,6 +51,7 @@ export const soldItemsWhere = (
 import { JsonArray } from '@prisma/client/runtime/library';
 import * as fs from 'fs';
 import * as fastCsv from 'fast-csv';
+import { priceChanged } from '../assembly/composition-price';
 import { ProductFiscalService } from '../fiscal/product-fiscal/product-fiscal.service';
 import { buildProductListWhere } from './product-list-where.util';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
@@ -70,6 +72,9 @@ export const BASE_PRODUCT_WHERE: Prisma.ProductWhereInput = {
 // de travar o período e a O.S. e o contrato perderiam as datas
 export const RENTAL_STRUCTURE_LOCKED =
   'Esta locação já foi vendida e o tipo dela não muda. Para outro tipo, duplique o produto ou inative este e cadastre um novo';
+
+export const PRODUCT_NOT_SAVED =
+  'O produto não foi salvo. Confira os dados e tente de novo; se continuar, fale com o suporte';
 
 @Injectable()
 export class ProductService {
@@ -816,6 +821,21 @@ export class ProductService {
         ...(item.sectorId !== undefined && { sectorId: item.sectorId || null }),
       }));
 
+      // O preço informado no cadastro volta a ser tabelado (DC-14,
+      // 29/12/2026), e com mais de uma cobrança cada linha tem o preço dela
+      const fixedPrice =
+        product.priceFromComposition &&
+        (updateProductDto.priceFromComposition === false ||
+          (items?.length ?? 0) > 1 ||
+          !!items?.some((item) => {
+            const stored = product.items.find((row) => row.id === item.id);
+            return (
+              !!stored &&
+              item.unitCost !== undefined &&
+              priceChanged(stored.unitCost, item.unitCost)
+            );
+          }));
+
       // O fluxo com os fixos garantidos (§4.16): muda quando mudam as
       // unidades ou a sequência; os fixos que faltam entram no fim
       const nextStages =
@@ -936,6 +956,7 @@ export class ProductService {
           ...(updateProductDto.minQuantity !== undefined && {
             minQuantity: updateProductDto.minQuantity,
           }),
+          ...(fixedPrice && { priceFromComposition: false }),
           ...(updateProductDto.freePieceSize !== undefined && {
             freePieceSize: updateProductDto.freePieceSize,
           }),
@@ -945,11 +966,19 @@ export class ProductService {
           // Corpo sem `items` não mexe nos itens
           ...(items && {
             items: {
-              upsert: itemsWithId?.map((item) => ({
-                where: { id: item.id },
-                create: item,
-                update: item,
-              })),
+              // O item que já é do produto só atualiza. No `upsert` o banco
+              // exige o nome para o caso de criar, e o corpo sem ele (o valor
+              // de venda gravado pela composição) era sempre recusado
+              update: itemsWithId
+                ?.filter((item) => existingItemIds.includes(item.id))
+                .map((item) => ({ where: { id: item.id }, data: item })),
+              upsert: itemsWithId
+                ?.filter((item) => !existingItemIds.includes(item.id))
+                .map((item) => ({
+                  where: { id: item.id },
+                  create: item,
+                  update: item,
+                })),
               create: itemsWithoutId?.map((item) => ({ ...item })),
             },
           }),
@@ -963,6 +992,11 @@ export class ProductService {
       });
     } catch (error) {
       console.log(error);
+      // O erro do banco não tem texto para a pessoa: a tela mostrava "Erro
+      // desconhecido"
+      if (!(error instanceof HttpException)) {
+        throw new BadRequestException(PRODUCT_NOT_SAVED);
+      }
       throw new BadRequestException(error);
     }
   }

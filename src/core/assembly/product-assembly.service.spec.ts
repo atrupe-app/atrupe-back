@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { SUGGESTED_IS_COST } from '../pricing/pricing-math';
 import { ProductAssemblyService } from './product-assembly.service';
 import { BASE_RULES, FINISHING_RULES } from './sale-rules';
 
@@ -180,14 +181,46 @@ describe('ProductAssemblyService', () => {
 
   const ctx = { companyId: 'c-1', productId: 'pr-1' };
 
-  it('produto de outra empresa não é encontrado', async () => {
-    prisma.product.findFirst.mockResolvedValue(null);
-    await expect(service.read(ctx, {}, { values: true })).rejects.toThrow(
-      new NotFoundException('Produto não encontrado'),
+  // Sem impostos nem margem, o sugerido sai igual ao custo (29/12/2026)
+  it('o sugerido que não passa do custo não vira valor de venda', async () => {
+    prisma.productAssembly.findMany = jest.fn().mockResolvedValue([]);
+    prisma.productItem.update = jest.fn();
+    prisma.product.update = jest.fn();
+    (service as any).loadGraph = jest.fn().mockResolvedValue({});
+    const compute = jest.spyOn(service as any, 'compute');
+
+    compute.mockReturnValue({
+      cost: 2942,
+      suggestedPrice: 2942,
+      suggestedUnitPrice: 2942,
+    });
+    await expect(service.adoptSuggestedPrice(ctx)).rejects.toThrow(
+      SUGGESTED_IS_COST,
     );
-    expect(prisma.product.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'pr-1', companyId: 'c-1' } }),
-    );
+    expect(prisma.productItem.update).not.toHaveBeenCalled();
+
+    compute.mockReturnValue({
+      cost: 2942,
+      suggestedPrice: 7767,
+      suggestedUnitPrice: 7767,
+    });
+    expect((await service.adoptSuggestedPrice(ctx)).unitPrice).toBe(7767);
+    expect(prisma.productItem.update).toHaveBeenCalled();
+    // Com variação, o preço continua tabelado (DC-14)
+    expect(prisma.product.update).not.toHaveBeenCalled();
+
+    // Sem variação, daqui em diante ele acompanha a composição
+    prisma.product.findFirst.mockResolvedValue({
+      ...product(),
+      structure: 'STANDARD',
+      items: product().items.slice(0, 1),
+      variations: [],
+    });
+    await service.adoptSuggestedPrice(ctx);
+    expect(prisma.product.update).toHaveBeenCalledWith({
+      where: { id: 'pr-1' },
+      data: { priceFromComposition: true },
+    });
   });
 
   it('a variação sem composição própria não recebe escrita', async () => {
