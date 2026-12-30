@@ -165,6 +165,7 @@ describe('NfseService', () => {
   let service: NfseService;
   let prisma: typeof mockPrismaService;
   let invoicyApiService: typeof mockInvoicyApiService;
+  let mailService: { sendEmail: jest.Mock };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -200,6 +201,9 @@ describe('NfseService', () => {
     service = module.get<NfseService>(NfseService);
     prisma = module.get(PrismaService);
     invoicyApiService = module.get(InvoicyApiService);
+    mailService = module.get(MailService) as unknown as {
+      sendEmail: jest.Mock;
+    };
   });
 
   it('should be defined', () => {
@@ -2593,6 +2597,79 @@ describe('NfseService', () => {
 
       expect(result.pdfBase64).toBeNull();
       expect(result.url).toBe('https://invoicy.com/pdf/123');
+    });
+  });
+
+  /**
+   * Caso GEN/Carbel, 22/12/2026: a tomadora recebeu o e-mail com o XML e um
+   * link que e' pagina de portal com reCAPTCHA, nao o arquivo, e pediu o PDF
+   * de volta a quem emitiu. O PDF passa a ir anexado.
+   */
+  describe('sendAuthorizedEmail', () => {
+    const nfseAutorizada = {
+      ...mockNfse,
+      status: NfseStatus.AUTHORIZED,
+      numero: 242,
+      serie: '1',
+      pdfUrl: 'https://consulta.invoicy.com.br/DownloadPDF.aspx?ParmCript=xyz',
+      xmlRetorno: Buffer.from('<NFSe>ok</NFSe>').toString('base64'),
+      draftData: {
+        tomador: { email: 'cliente@exemplo.com', razaoSocial: 'Carbel' },
+      },
+    };
+
+    const contexto = () => mailService.sendEmail.mock.calls.at(-1)[3];
+    const anexos = () => mailService.sendEmail.mock.calls.at(-1)[4];
+
+    beforeEach(() => {
+      prisma.nfse.findFirst.mockResolvedValue(nfseAutorizada);
+      prisma.nfse.update.mockResolvedValue(nfseAutorizada);
+      mockInvoicyService.getConfig.mockResolvedValue({
+        id: 'config-1',
+        company: { legalName: 'GEN COMUNICACAO' },
+      });
+    });
+
+    it('anexa o PDF buscado no provedor, junto do XML', async () => {
+      const pdf = Buffer.from('%PDF-1.4 danfse');
+      invoicyApiService.consultNfse.mockResolvedValue([
+        { Documentos: [{ DocPDFBase64: pdf.toString('base64') }] },
+      ]);
+
+      await service.sendAuthorizedEmail(mockNfseId, mockCompanyId);
+
+      expect(anexos().map((anexo: any) => anexo.filename)).toEqual([
+        'NFSe_242_1.pdf',
+        'NFSe_242_1.xml',
+      ]);
+      expect(anexos()[0].contentType).toBe('application/pdf');
+      expect(anexos()[0].content.subarray(0, 5).toString()).toBe('%PDF-');
+      expect(contexto().hasDanfeAnexo).toBe(true);
+      expect(contexto().hasDanfe).toBe(false);
+    });
+
+    it('cai no link do portal quando o provedor nao devolve o PDF', async () => {
+      invoicyApiService.consultNfse.mockRejectedValue(new Error('timeout'));
+
+      await service.sendAuthorizedEmail(mockNfseId, mockCompanyId);
+
+      expect(anexos().map((anexo: any) => anexo.filename)).toEqual([
+        'NFSe_242_1.xml',
+      ]);
+      expect(contexto().hasDanfeAnexo).toBe(false);
+      expect(contexto().hasDanfe).toBe(true);
+      expect(contexto().danfeUrl).toContain('DownloadPDF');
+    });
+
+    // O template e' o mesmo da NF-e: sem os rotulos, a NFS-e saia' dizendo
+    // "A NF-e 242/1 ... foi autorizada" e oferecendo o "DANFE".
+    it('trata o documento como NFS-e, e nao como NF-e', async () => {
+      invoicyApiService.consultNfse.mockRejectedValue(new Error('timeout'));
+
+      await service.sendAuthorizedEmail(mockNfseId, mockCompanyId);
+
+      expect(contexto().documentoLabel).toBe('NFS-e');
+      expect(contexto().danfeLabel).toBe('DANFSe');
     });
   });
 

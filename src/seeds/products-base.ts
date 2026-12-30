@@ -1,8 +1,10 @@
-// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 176
+// Base de produtos da conta nova (Maicol, 27/11/2026): 13 setores e 175
 // produtos, do jeito que o cliente vende. Na Gráfica Rápida o nome não leva
 // cento nem milheiro (12/12/2026): a quantidade vai nos valores por quantidade
 // do produto. O grupo é o tipo de trabalho onde o setor junta vários (em
 // Impressão: Solvente, UV, Sublimação, DTF, Recorte, Flexografia).
+// A Testeira de tecido (IMP021) saiu em 29/12/2026: não é um produto que se
+// venda. O código não é reaproveitado.
 // Vale só para contas novas; as que já existem não são alteradas.
 // A lista vem das regras (base-inicial-start-nos-setores-de-hoje.md).
 
@@ -87,58 +89,23 @@ const UNIT_ITEM: Record<Unit, Omit<ProductItemType, 'nome'>> = {
   },
 };
 
-// As imagens dos produtos que a base anterior já tinha
-const IMAGES: Record<string, string> = {
-  ADBLK:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/adesivo-branco-backlight-vinil-branco-backlight-sem-acabamento-4x0-16492417851524456276624d6eb91daf5-5776bb6d-2a74-4cd1-a236-3efcfbbb533a.png',
-  ADBRL:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/brilho-ba36a417-59ae-4ee9-9a1d-9bdd76d3b599.jpg',
-  ADFOS:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/Fosco-27c8344e-207b-4d57-8a70-a7a2ebc7c3b6.jpg',
-  ADJAT:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/jateado-c2ff2c7c-6365-4127-add9-c44f327eb0a7.jpg',
-  ADPER:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/perfurado-a7c91637-d22d-4c12-9a70-aeda3f6f5711.jpeg',
-  ADREC:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/8c2592fba1-a3e95633-7ac0-4770-926a-eaf08f833e87.webp',
-  ADREF:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/refletivo-8494e9ca-4b4f-46a3-9659-e3b928856804.jpg',
-  ADTIM:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/whatsapp-image-2023-02-06-at-13-56-221-79d718dd384d0dd1ef16757028500224-640-0-a3f4addd-1c2f-4d7c-80a9-810f483f4582.jpeg',
-  APOS: 'https://files-atrupe.s3.us-east-1.amazonaws.com/ima4-017c40f2-1352-47fa-8149-e63f466c8f1f.jpg',
-  BACA4:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/bolsaacrilico-ca511ccc-be5d-4699-bebc-518f103cf711.png',
-  BANER:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/banner-e06b1689-72fa-4cfb-834c-e60f0ab6af23.jpg',
-  CARTV:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/card1-099ea8cf-9651-46b8-b9f6-98aaf5dbad57.jpg',
-  CAVIL:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/cavalete-b47e9b03-f1f8-4332-aecd-f336507f6036.png',
-  CRIAC:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/criacao-510dbfbb-973f-4f70-9fba-1c429acfd65f.jpg',
-  DISA6:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/displayacrilicoa6-02a76e42-6d4b-4c23-8cc8-ebb9d4ae6b73.jpg',
-  INSTL:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/instalac%C3%83%C2%8C%C3%82%C2%A7ao-e808ca5a-0f05-4db9-a843-c7b9ec900657.jpg',
-  LOBIL:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/D_NQ_NP_2X_865246-MLB77648176491_072024-F-5c45fc85-043d-49b1-b2ec-493220619cce.webp',
-  LOIMP:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/lona-impressa-com-verniz-m-lona-brilho-sem-acabamento-4x0-16053619178456226045fafe0fd2cb3a-1e1a3b4c-7e69-40ec-adab-3e0e9a4098ae.jpg',
-  LTCXG:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/letragalva-d9865673-0095-4778-ae87-3e579896c269.jpg',
-  LTCXI:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/inox-6d077247-5a8c-4351-a2d3-fb06742ead03.webp',
-  LTP10:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/pvc-82118e5e-6fc9-491c-a81d-b4e01f2bee94.jpg',
-  LTP20:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/D_NQ_NP_2X_738108-MLB88638185903_072025-F-980137e6-80bd-42ab-86a8-3f0f5236d5cd.webp',
-  PNACM:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/acm-aa066330-260f-4c7a-bedb-1a151cfb1f4a.jpg',
-  PNBLT:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/back-f5d79c2e-f1c5-458c-9541-6b312310bcb6.jpg',
-  PNFLT:
-    'https://files-atrupe.s3.us-east-1.amazonaws.com/FRONT-f1cb6574-89d3-4aeb-9d3e-e71162cf401b.jpg',
-};
+// Uma foto por produto (Maicol, 29/12/2026): 400 × 300, até 50 KB, com o
+// código do produto no nome do arquivo. A pasta leva a data da leva: foto
+// trocada vai para uma pasta nova, para não mudar os produtos das contas que
+// já nasceram com a anterior.
+const IMAGES_FOLDER =
+  'https://files-atrupe.s3.us-east-1.amazonaws.com/base-de-produtos/2026-12-29';
+
+// Sem foto até a correção da imagem (Maicol, 29/12/2026): o produto entra na
+// conta nova sem foto. Com a foto corrigida no armazenamento, sai daqui.
+const WITHOUT_IMAGE = new Set([
+  'PNACM', // Painel ACM com estrutura
+  'PRO009', // Troca de lona em painel
+  'PRO010', // Reforma de placa
+  'PRO012', // Montagem
+  'PIN002', // Pintura eletrostática
+  'PIN003', // Pintura de estrutura metálica
+]);
 
 // código, setor, grupo, produto, unidade, etapas (os setores por onde passa)
 type Row = [string, string, string, string, Unit, string[]];
@@ -180,7 +147,6 @@ const ROWS: Row[] = [
   ['IMP018', 'Impressão', 'UV', 'Impressão UV em brinde', 'un', ['Impressão']],
   ['IMP019', 'Impressão', 'UV', 'Adesivo UV DTF', 'm', ['Impressão']],
   ['IMP020', 'Impressão', 'Sublimação', 'Tecido sublimado', 'm2', ['Impressão']],
-  ['IMP021', 'Impressão', 'Sublimação', 'Testeira de tecido', 'm2', ['Impressão', 'Confecção']],
   ['IMP022', 'Impressão', 'Sublimação', 'Backdrop de tecido com estrutura', 'm2', ['Impressão', 'Confecção']],
   ['IMP023', 'Impressão', 'Sublimação', 'Wind banner com base', 'un', ['Impressão']],
   ['IMP024', 'Impressão', 'Sublimação', 'Refil de wind banner (só o tecido)', 'un', ['Impressão', 'Confecção']],
@@ -343,7 +309,9 @@ export const BASE_PRODUCTS: ProductType[] = ROWS.map(
     setorNome,
     categoriaNome,
     etapasProducao,
-    imageUrl: IMAGES[codigo],
+    imageUrl: WITHOUT_IMAGE.has(codigo)
+      ? undefined
+      : `${IMAGES_FOLDER}/${codigo}.jpg`,
     produto: [{ nome, ...UNIT_ITEM[unit] }],
   }),
 );

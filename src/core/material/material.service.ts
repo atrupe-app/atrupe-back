@@ -48,6 +48,10 @@ import {
   resolvePaper,
   sheetSizeOf,
 } from './paper';
+import {
+  removeMaterialFromCompositions,
+  usesMaterial,
+} from './material-compositions';
 
 /** O nome para comparar com a biblioteca: só letras e números. */
 const nameKey = (name: string) =>
@@ -177,15 +181,6 @@ function fullPaperColumns(
   };
   return changedPaperColumns(base, resolvePaper(base, sent));
 }
-
-/** As opções que usam o material, em qualquer variação. */
-const usesMaterial = (materialId: string) =>
-  ({
-    OR: [
-      { resourceId: `material:${materialId}` },
-      { resourceId: { startsWith: `material:${materialId}:` } },
-    ],
-  }) satisfies Prisma.AssemblyLineOptionWhereInput;
 
 const USAGE_BLOCK = {
   name: true,
@@ -932,51 +927,12 @@ export class MaterialService {
     });
   }
 
-  private async removeFromCompositions(
+  private removeFromCompositions(
     tx: Prisma.TransactionClient,
     companyId: string,
     materialId: string,
   ) {
-    const lines = await tx.assemblyLine.findMany({
-      where: {
-        options: { some: usesMaterial(materialId) },
-        OR: [
-          { process: { companyId } },
-          { block: { assembly: { companyId } } },
-        ],
-      },
-      select: {
-        id: true,
-        selectedOptionId: true,
-        options: {
-          orderBy: [{ position: 'asc' }, { id: 'asc' }],
-          select: { id: true, resourceId: true },
-        },
-      },
-    });
-    const isMaterial = (resourceId: string) =>
-      resourceId === `material:${materialId}` ||
-      resourceId.startsWith(`material:${materialId}:`);
-    for (const line of lines) {
-      const rest = line.options.filter((o) => !isMaterial(o.resourceId));
-      if (!rest.length) {
-        await tx.assemblyLine.delete({ where: { id: line.id } });
-        continue;
-      }
-      await tx.assemblyLineOption.deleteMany({
-        where: { lineId: line.id, ...usesMaterial(materialId) },
-      });
-      if (
-        line.selectedOptionId &&
-        !rest.some((option) => option.id === line.selectedOptionId)
-      ) {
-        await tx.assemblyLine.update({
-          where: { id: line.id },
-          data: { selectedOptionId: rest[0].id },
-        });
-      }
-    }
-    return lines.length;
+    return removeMaterialFromCompositions(tx, companyId, materialId);
   }
 
   private async find(

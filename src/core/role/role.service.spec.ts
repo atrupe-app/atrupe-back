@@ -34,6 +34,8 @@ describe('RoleService', () => {
       role: {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
+        findMany: jest.fn(),
+        count: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
       },
@@ -47,6 +49,28 @@ describe('RoleService', () => {
     }).compile();
 
     service = module.get(RoleService);
+  });
+
+  it('a lista filtra pelo cargo escolhido, dentro da empresa (29/12/2026)', async () => {
+    prisma.role.count.mockResolvedValue(1);
+    prisma.role.findMany.mockResolvedValue([
+      { ...roleOfCompany, sector: { id: 's-1', name: 'Comercial' } },
+    ]);
+    const result = await service.findAll({
+      companyId: 'c-1',
+      roleId: 'r-1',
+      page: '1',
+      limit: '10',
+    });
+    const where = { isActive: true, companyId: 'c-1', id: 'r-1' };
+    expect(prisma.role.count).toHaveBeenCalledWith({ where });
+    expect(prisma.role.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect(result).toMatchObject({
+      total: 1,
+      data: [{ sector: { id: 's-1' }, roles: [{ id: 'r-1' }] }],
+    });
   });
 
   describe('isolamento por empresa', () => {

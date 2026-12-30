@@ -9,6 +9,7 @@ import { UpdateSectorDto } from './dto/update-sector.dto';
 import { PrismaService } from 'nestjs-prisma';
 import { SectorFilterDto } from './dto/filter.dto';
 import {
+  CategoryKind,
   Prisma,
   SectorAllocationCriterion,
   SectorKind,
@@ -16,10 +17,22 @@ import {
 } from '@prisma/client';
 import { normalizeText } from '../material/material-text';
 import {
+  materialUsageCounts,
+  removeMaterialFromCompositions,
+} from '../material/material-compositions';
+import { InactivateSectorDto } from './dto/inactivate-sector.dto';
+import {
   baseProductsOfSector,
   createSectorBaseSelection,
 } from 'src/seeds/company-base-products';
 import { PAPER_LIBRARY } from 'src/seeds/paper-library-base';
+
+export const SECTOR_CONTENTS_UNDECIDED =
+  'Este setor tem materiais ou produtos sem destino. Abra a lista de novo e escolha o que fazer com cada um';
+export const SECTOR_DESTINATION_NOT_FOUND =
+  'O setor de destino não está ativo. Escolha outro setor';
+export const SECTOR_PRODUCT_WITHOUT_GROUP =
+  'Escolha um grupo do setor de destino, ou crie um, para cada produto que muda de setor';
 
 export const BASE_PRODUCT_NOT_FOUND =
   'Um dos produtos escolhidos não é da lista deste setor';
@@ -361,19 +374,240 @@ export class SectorService {
   }
 
   /**
-   * O que inativar o setor muda, para o aviso da tela: quantos produtos
-   * ativos dele serão inativados e quantos de outros setores perdem a etapa.
+   * O que inativar o setor muda, para a janela da tela (29/12/2026): os
+   * materiais e os produtos ativos dele, pelo nome, os produtos de outros
+   * setores que perdem a etapa, os grupos que ficam inativos e os setores
+   * (com os grupos) que podem receber o que for movido. As duas contagens
+   * continuam para a tela que ainda só mostra os números.
    */
   async inactivationImpact(id: string) {
-    const [ownProducts, passingProducts] = await Promise.all([
-      this.prisma.product.count({
-        where: { ...this.ownProducts(id), isActive: true },
+    const sector = await this.prisma.companySector.findUnique({
+      where: { id },
+      select: { companyId: true },
+    });
+    if (!sector) throw new NotFoundException('Setor não encontrado');
+    const { companyId } = sector;
+
+    const [materials, products, passing, groups, destinations] =
+      await Promise.all([
+        this.prisma.material.findMany({
+          where: { sectorId: id, active: true },
+          select: { id: true, code: true, name: true },
+          orderBy: { name: 'asc' },
+        }),
+        this.prisma.product.findMany({
+          where: { ...this.ownProducts(id), isActive: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            category: { select: { name: true } },
+          },
+          orderBy: { name: 'asc' },
+        }),
+        this.prisma.product.findMany({
+          where: { ...this.passingProducts(id), isActive: true },
+          select: {
+            id: true,
+            name: true,
+            sector: { select: { name: true } },
+          },
+          orderBy: { name: 'asc' },
+        }),
+        this.prisma.category.findMany({
+          where: { sectorId: id, isActive: true },
+          select: { id: true, name: true },
+          orderBy: { name: 'asc' },
+        }),
+        this.prisma.companySector.findMany({
+          where: {
+            companyId,
+            isActive: true,
+            isSystem: false,
+            id: { not: id },
+          },
+          select: {
+            id: true,
+            name: true,
+            Category: {
+              where: { isActive: true, kind: CategoryKind.PRODUCT },
+              select: { id: true, name: true },
+              orderBy: { name: 'asc' },
+            },
+          },
+          orderBy: [{ position: 'asc' }, { name: 'asc' }],
+        }),
+      ]);
+    const usage = await materialUsageCounts(
+      this.prisma,
+      companyId,
+      materials.map((material) => material.id),
+    );
+
+    return {
+      ownProducts: products.length,
+      passingProducts: passing.length,
+      materials: materials.map((material) => ({
+        ...material,
+        usedInProducts: usage.get(material.id)?.products ?? 0,
+        usedInProcesses: usage.get(material.id)?.processes ?? 0,
+      })),
+      products: products.map(({ category, ...product }) => ({
+        ...product,
+        group: category?.name ?? '',
+      })),
+      passing: passing.map((product) => ({
+        id: product.id,
+        name: product.name,
+        sector: product.sector?.name ?? '',
+      })),
+      groups,
+      destinations: destinations.map(({ Category: groups, ...row }) => ({
+        ...row,
+        groups,
+      })),
+    };
+  }
+
+  /**
+   * Inativa o setor com o destino de cada material e produto dele (Maicol,
+   * 29/12/2026). O que tem `sectorId` muda de setor e continua ativo: o
+   * produto entra num grupo do setor novo, um que existe ou um criado aqui.
+   * O resto é inativado junto: o material sai das composições, como quando
+   * é inativado em Materiais. Material ou produto ativo do setor sem destino
+   * no corpo recusa tudo: a tela mostra a lista de novo. Os grupos do setor
+   * ficam inativos e os produtos de outros setores perdem a etapa, como
+   * antes.
+   */
+  async inactivate(id: string, dto: InactivateSectorDto) {
+    const sector = await this.prisma.companySector.findUnique({
+      where: { id },
+      select: { companyId: true, isActive: true },
+    });
+    if (!sector) throw new NotFoundException('Setor não encontrado');
+    const { companyId } = sector;
+
+    const [materials, products, destinations] = await Promise.all([
+      this.prisma.material.findMany({
+        where: { sectorId: id, active: true },
+        select: { id: true },
       }),
-      this.prisma.product.count({
-        where: { ...this.passingProducts(id), isActive: true },
+      this.prisma.product.findMany({
+        where: { ...this.ownProducts(id), isActive: true },
+        select: { id: true },
+      }),
+      this.prisma.companySector.findMany({
+        where: { companyId, isActive: true, isSystem: false, id: { not: id } },
+        select: {
+          id: true,
+          Category: {
+            where: { isActive: true, kind: CategoryKind.PRODUCT },
+            select: { id: true, name: true },
+          },
+        },
       }),
     ]);
-    return { ownProducts, passingProducts };
+
+    // Só o que ainda é do setor e está ativo: a linha de quem já saiu (outra
+    // aba, outra pessoa) é ignorada
+    const materialChoice = new Map(dto.materials.map((row) => [row.id, row]));
+    const productChoice = new Map(dto.products.map((row) => [row.id, row]));
+    const undecided =
+      materials.filter((row) => !materialChoice.has(row.id)).length +
+      products.filter((row) => !productChoice.has(row.id)).length;
+    if (undecided) throw new BadRequestException(SECTOR_CONTENTS_UNDECIDED);
+
+    const destination = new Map(destinations.map((row) => [row.id, row]));
+    const movedMaterials = materials.flatMap((row) => {
+      const sectorId = materialChoice.get(row.id)?.sectorId;
+      return sectorId ? [{ id: row.id, sectorId }] : [];
+    });
+    const movedProducts = products.flatMap((row) => {
+      const choice = productChoice.get(row.id);
+      return choice?.sectorId ? [{ ...choice, sectorId: choice.sectorId }] : [];
+    });
+    for (const row of [...movedMaterials, ...movedProducts]) {
+      if (!destination.has(row.sectorId)) {
+        throw new BadRequestException(SECTOR_DESTINATION_NOT_FOUND);
+      }
+    }
+    for (const row of movedProducts) {
+      const groups = destination.get(row.sectorId)?.Category ?? [];
+      const known =
+        !!row.categoryId && groups.some((group) => group.id === row.categoryId);
+      if (!known && !row.newGroup?.trim()) {
+        throw new BadRequestException(SECTOR_PRODUCT_WITHOUT_GROUP);
+      }
+    }
+    const inactivatedMaterials = materials.filter(
+      (row) => !materialChoice.get(row.id)?.sectorId,
+    );
+
+    return this.prisma.$transaction(async (tx) => {
+      for (const row of movedMaterials) {
+        await tx.material.update({
+          where: { id: row.id },
+          data: { sectorId: row.sectorId },
+        });
+      }
+      for (const row of inactivatedMaterials) {
+        await removeMaterialFromCompositions(tx, companyId, row.id);
+        await tx.material.update({
+          where: { id: row.id },
+          data: { active: false },
+        });
+      }
+
+      // O grupo novo é criado uma vez por setor e nome; o nome de um grupo
+      // ativo do setor (sem acento nem caixa) usa o que já existe
+      const groupIds = new Map<string, string>();
+      const groupOf = async (row: (typeof movedProducts)[number]) => {
+        const groups = destination.get(row.sectorId)?.Category ?? [];
+        if (row.categoryId && groups.some((g) => g.id === row.categoryId)) {
+          return row.categoryId;
+        }
+        const name = (row.newGroup ?? '').trim();
+        const key = `${row.sectorId}:${normalizeText(name)}`;
+        const same = groups.find(
+          (group) => normalizeText(group.name) === normalizeText(name),
+        );
+        if (same) return same.id;
+        if (!groupIds.has(key)) {
+          const created = await tx.category.create({
+            data: {
+              name,
+              kind: CategoryKind.PRODUCT,
+              companyId,
+              sectorId: row.sectorId,
+            },
+            select: { id: true },
+          });
+          groupIds.set(key, created.id);
+        }
+        return groupIds.get(key) as string;
+      };
+      for (const row of movedProducts) {
+        await tx.product.update({
+          where: { id: row.id },
+          data: { sectorId: row.sectorId, categoryId: await groupOf(row) },
+        });
+      }
+
+      // O que ficou no setor é inativado; o produto que saiu dele perde a
+      // etapa deste setor, como os outros que só passavam por aqui
+      await this.inactivateContents(tx, id);
+      const updated = await tx.companySector.update({
+        where: { id },
+        data: { isActive: false },
+      });
+      return {
+        sector: updated,
+        movedMaterials: movedMaterials.length,
+        inactivatedMaterials: inactivatedMaterials.length,
+        movedProducts: movedProducts.length,
+        inactivatedProducts: products.length - movedProducts.length,
+      };
+    });
   }
 
   /**

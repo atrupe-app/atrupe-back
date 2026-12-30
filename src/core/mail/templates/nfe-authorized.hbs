@@ -1,15 +1,19 @@
 <p>Ola, {{recipientName}}.</p>
 
-<p>A NF-e {{numero}}/{{serie}} emitida por {{emitterName}} foi autorizada.</p>
+<p>A {{documentoLabel}} {{numero}}/{{serie}} emitida por {{emitterName}} foi autorizada.</p>
 
 <p><strong>Valor:</strong> {{valorTotal}}</p>
 {{#if chaveAcesso}}
 <p><strong>Chave de acesso:</strong> {{chaveAcesso}}</p>
 {{/if}}
 
+{{#if hasDanfeAnexo}}
+<p>O {{danfeLabel}} em PDF segue anexado a este e-mail.</p>
+{{/if}}
+
 {{#if hasDanfe}}
 <p>
-  Voce pode acessar o DANFE pelo link abaixo:<br />
+  Voce pode acessar o {{danfeLabel}} pelo link abaixo:<br />
   <a href="{{danfeUrl}}">{{danfeUrl}}</a>
 </p>
 {{/if}}
