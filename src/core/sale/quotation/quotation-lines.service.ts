@@ -969,6 +969,13 @@ export class QuotationLinesService {
     let price = priced.price;
     let unitPrice = priced.unitPrice;
     let tierFrom = priced.tierFrom;
+    // O preço do produto que acompanha a composição, na medida desta linha.
+    // A tabela por tamanho da folha vale no lugar do preço do produto
+    if (followed !== null && !priced.format) {
+      const sold = partAmount(unitKind, measure) * measure.quantity;
+      unitPrice = Math.round(followed);
+      price = Math.round(followed * Math.max(sold, product.minQuantity ?? 0));
+    }
     if (product.processId) {
       const byComposition = !!product.approvedProcessId;
       try {
