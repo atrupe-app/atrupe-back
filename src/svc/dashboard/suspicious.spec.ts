@@ -168,3 +168,33 @@ describe('ações a conferir (24/12/2026)', () => {
     expect(kindsOf([cancel([paid, undone])])).toEqual([]);
   });
 });
+
+describe('transferReversalAlert (o estorno da transferência entre contas, 30/12/2026)', () => {
+  it('vira aviso com quem fez, as contas, o motivo e o valor', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { transferReversalAlert } = require('./suspicious');
+    const alert = transferReversalAlert({
+      id: 'estorno-1',
+      createdAt: new Date('2026-12-30T15:00:00Z'),
+      amount: 100,
+      description: 'Estorno · Transferência para Caixa (PIX)',
+      reason: 'lançado em dobro',
+      responsibleId: 'u1',
+      responsibleName: 'Ana',
+      accountName: 'Banco A',
+    });
+    expect(alert).toEqual({
+      key: 'transfer_reversed:estorno-1',
+      kind: 'transfer_reversed',
+      side: 'transfer',
+      at: '2026-12-30T15:00:00.000Z',
+      userId: 'u1',
+      userName: 'Ana',
+      titleId: '',
+      description: 'Banco A · Transferência para Caixa (PIX)',
+      partyName: 'motivo: lançado em dobro',
+      amount: 100,
+      date: null,
+    });
+  });
+});

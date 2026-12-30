@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -15,7 +16,9 @@ import {
   brDay,
   dayOf,
   dayRange,
+  findPostingRegister,
   postMovement,
+  reverseTransaction,
   signedCents,
   toCents,
   toReais,
@@ -28,6 +31,7 @@ import {
   CashDayOpenDto,
   CashDayReopenDto,
   CashTransferDto,
+  CashTransferReverseDto,
 } from './dto/cash-day.dto';
 
 const bad = (message: string): never => {
@@ -303,9 +307,67 @@ export class CashDayService {
           },
         ]),
     );
+    // A transferência do dia (30/12/2026): a que já foi estornada (o estorno
+    // aponta para ela pelo linkedId e pode estar no caixa de outro dia) e a
+    // que pode ser estornada, que é o par entre duas contas. A da frente de
+    // caixa (uma ponta só) e a liquidação do cartão (com a taxa) ficam fora
+    const transfers = row.transactions.filter(
+      (item) => !item.kind && item.type.startsWith('TRANSFER_'),
+    );
+    const links = transfers
+      .map((item) => item.linkedId)
+      .filter((id): id is string => !!id);
+    const [reversals, legs] = await Promise.all([
+      transfers.length
+        ? this.prisma.transaction.findMany({
+            where: {
+              kind: 'REVERSAL',
+              linkedId: { in: transfers.map((item) => item.id) },
+            },
+            select: { linkedId: true },
+          })
+        : [],
+      links.length
+        ? this.prisma.transaction.findMany({
+            where: { linkedId: { in: links } },
+            select: {
+              linkedId: true,
+              type: true,
+              kind: true,
+              bankAccountId: true,
+            },
+          })
+        : [],
+    ]);
+    const reversedIds = new Set(reversals.map((item) => item.linkedId));
+    const isPair = (linkedId: string | null) => {
+      const group = legs.filter((item) => item.linkedId === linkedId);
+      const out = group.filter(
+        (item) => !item.kind && item.type === 'TRANSFER_OUTCOME',
+      );
+      const into = group.filter(
+        (item) => !item.kind && item.type === 'TRANSFER_INCOME',
+      );
+      return (
+        !!linkedId &&
+        out.length === 1 &&
+        into.length === 1 &&
+        out[0].bankAccountId !== into[0].bankAccountId &&
+        !group.some((item) => item.kind === 'CARD_FEE')
+      );
+    };
+    const transferIds = new Set(transfers.map((item) => item.id));
     const movements: Movement[] = [
       ...row.transactions.map((item) => {
-        const view = movementView(item, names);
+        const view = {
+          ...movementView(item, names),
+          ...(reversedIds.has(item.id) ? { reversed: true } : {}),
+          ...(transferIds.has(item.id) &&
+          !reversedIds.has(item.id) &&
+          isPair(item.linkedId)
+            ? { reversible: true }
+            : {}),
+        };
         const breakage =
           item.awaitingApproval && item.linkedId
             ? breakages.get(item.linkedId)
@@ -977,5 +1039,130 @@ export class CashDayService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Estorna uma transferência entre contas (regras fechadas com o Maicol em
+   * 30/12/2026, para o estorno não virar porta de desvio):
+   * - só o administrador estorna, com o motivo escrito;
+   * - nada é apagado: entram os dois lançamentos inversos, ligados aos
+   *   originais, no caixa aberto de hoje (o dia já fechado não muda);
+   * - as duas pontas juntas, pelo valor inteiro, numa gravação só;
+   * - uma vez só: a transferência estornada não estorna de novo, e o estorno
+   *   não se estorna;
+   * - a transferência conciliada com o extrato não estorna (desfaz-se a
+   *   conciliação antes);
+   * - o que veio da frente de caixa (sangria, suprimento, fechamento) e a
+   *   liquidação do cartão ficam fora.
+   * O estorno aparece nas Ações para conferir do painel.
+   */
+  async reverseTransfer(
+    companyId: string,
+    movementId: string,
+    dto: CashTransferReverseDto,
+    actor: CashActor & { isAdmin?: boolean },
+  ) {
+    if (!actor.isAdmin) {
+      throw new ForbiddenException(
+        'Só o administrador estorna uma transferência entre contas',
+      );
+    }
+    const reason =
+      dto.reason?.trim() || bad('Informe o motivo do estorno da transferência');
+    const select = {
+      id: true,
+      type: true,
+      kind: true,
+      amount: true,
+      linkedId: true,
+      bankAccountId: true,
+      bankAccount: {
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          cashControl: true,
+          companyId: true,
+        },
+      },
+    } as const;
+    const movement = await this.prisma.transaction.findFirst({
+      where: { id: movementId, bankAccount: { companyId } },
+      select,
+    });
+    if (!movement) throw new NotFoundException('Lançamento não encontrado');
+    if (movement.kind === 'REVERSAL') {
+      bad('Este lançamento já é um estorno: o estorno não pode ser estornado');
+    }
+    if (!movement.type.startsWith('TRANSFER_')) {
+      bad('Só a transferência entre contas é estornada por aqui');
+    }
+    const legs = movement.linkedId
+      ? await this.prisma.transaction.findMany({
+          where: { linkedId: movement.linkedId },
+          select,
+        })
+      : [];
+    if (legs.some((item) => item.kind === 'CARD_FEE')) {
+      bad('A liquidação do cartão não é estornada por aqui');
+    }
+    const out = legs.filter(
+      (item) => !item.kind && item.type === 'TRANSFER_OUTCOME',
+    );
+    const into = legs.filter(
+      (item) => !item.kind && item.type === 'TRANSFER_INCOME',
+    );
+    // A transferência entre contas tem as duas pontas, uma em cada conta da
+    // empresa; a da frente de caixa tem uma ponta só (a outra é a gaveta dela)
+    if (
+      out.length !== 1 ||
+      into.length !== 1 ||
+      legs.some((item) => item.bankAccount?.companyId !== companyId) ||
+      out[0].bankAccountId === into[0].bankAccountId
+    ) {
+      bad(
+        'Esta movimentação veio da frente de caixa e não é estornada por aqui',
+      );
+    }
+    const pair = [out[0], into[0]];
+    const ids = pair.map((item) => item.id);
+    const already = await this.prisma.transaction.count({
+      where: { kind: 'REVERSAL', linkedId: { in: ids } },
+    });
+    if (already) bad('Esta transferência já foi estornada');
+    const matched = await this.prisma.bankStatementLine.findFirst({
+      where: {
+        transactionId: { in: ids },
+        status: { in: ['MATCHED', 'CREATED'] },
+      },
+      select: { bankAccount: { select: { name: true } } },
+    });
+    if (matched) {
+      bad(
+        `Esta transferência está conciliada com o extrato de ${matched.bankAccount.name}. Desfaça a conciliação antes de estornar`,
+      );
+    }
+    const now = new Date();
+    const reversals = await this.prisma.$transaction(async (tx) => {
+      // O estorno entra no caixa aberto de hoje: a conta com controle de
+      // caixa precisa de um caixa aberto, como para transferir
+      for (const leg of pair) {
+        const account = leg.bankAccount!;
+        const controlled = account.cashControl && account.kind !== 'CARD';
+        if (controlled && !(await findPostingRegister(tx, account.id, now))) {
+          bad(`Abra o caixa de ${account.name} antes de estornar`);
+        }
+      }
+      const done = [];
+      for (const leg of pair) {
+        done.push(await reverseTransaction(tx, leg.id, actor, reason));
+      }
+      return done;
+    });
+    return {
+      linkedId: movement.linkedId,
+      reversed: ids,
+      reversals: reversals.map((item) => item?.id).filter(Boolean),
+    };
   }
 }

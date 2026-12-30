@@ -44,6 +44,7 @@ import {
   CashDayOpenDto,
   CashDayReopenDto,
   CashTransferDto,
+  CashTransferReverseDto,
 } from './dto/cash-day.dto';
 
 const RESOURCE = 'cash-control';
@@ -256,6 +257,23 @@ export class CashControlController {
       dto as unknown as TransferDto,
       req.user.companyId,
     );
+  }
+
+  @Post('transfer/:movementId/reverse')
+  @HasPermission('edit', 'financial:cash_control')
+  @ApiOperation({
+    summary:
+      'Estorna uma transferência entre contas: só o administrador, com motivo',
+  })
+  async reverseTransfer(
+    @Req() req,
+    @Param('movementId') movementId: string,
+    @Body() dto: CashTransferReverseDto,
+  ) {
+    return this.cashDay.reverseTransfer(req.user.companyId, movementId, dto, {
+      ...(await this.cashDay.actorOf(req.user)),
+      isAdmin: !!req.user.isAdmin,
+    });
   }
 
   @Post('reopen/:id')

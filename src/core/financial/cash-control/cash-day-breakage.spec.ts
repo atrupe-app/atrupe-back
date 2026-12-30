@@ -68,6 +68,8 @@ describe('CashDayService.detail — quebra ligada ao fechamento', () => {
       cashRegister: { findFirst: jest.fn().mockResolvedValue(day) },
       receivableInstallment: { findMany: jest.fn().mockResolvedValue([]) },
       payableInstallment: { findMany: jest.fn().mockResolvedValue([]) },
+      // Os estornos das transferências do dia (30/12/2026): nenhum aqui
+      transaction: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new CashDayService(prisma as any);
 
@@ -83,5 +85,103 @@ describe('CashDayService.detail — quebra ligada ao fechamento', () => {
     );
     expect(byId.get('outro')).not.toHaveProperty('breakage');
     expect(byId.get('quebra')).not.toHaveProperty('breakage');
+    expect(byId.get('transfer')).not.toHaveProperty('reversed');
+    // O dinheiro que veio da frente de caixa não oferece o estorno
+    expect(byId.get('transfer')).not.toHaveProperty('reversible');
+  });
+
+  it('a transferência que já foi estornada sai marcada (30/12/2026)', async () => {
+    const day = {
+      id: 'dia-1',
+      number: 1,
+      bankAccountId: 'conta-1',
+      status: 'OPEN',
+      openingDate: new Date('2026-10-27T03:00:00Z'),
+      closingDate: null,
+      openingBalance: 0,
+      createdAt: new Date('2026-10-27T11:00:00Z'),
+      openedByName: 'Ana',
+      closedByName: null,
+      closedBySystem: false,
+      informed: null,
+      notes: null,
+      reopenings: [],
+      transactions: [
+        movement({
+          id: 'estornada',
+          type: 'TRANSFER_OUTCOME',
+          amount: 100,
+          linkedId: 'par-1',
+        }),
+        movement({
+          id: 'de-pe',
+          type: 'TRANSFER_OUTCOME',
+          amount: 200,
+          linkedId: 'par-2',
+        }),
+      ],
+      bankAccount: {
+        id: 'conta-1',
+        name: 'Banco',
+        kind: 'BANK',
+        cashControl: true,
+        shortageTolerance: 0,
+      },
+    };
+    const prisma = {
+      cashRegister: { findFirst: jest.fn().mockResolvedValue(day) },
+      receivableInstallment: { findMany: jest.fn().mockResolvedValue([]) },
+      payableInstallment: { findMany: jest.fn().mockResolvedValue([]) },
+      transaction: {
+        // Duas consultas: os estornos das transferências do dia e as pontas
+        // de cada ligação
+        findMany: jest.fn(({ where }) =>
+          Promise.resolve(
+            where.kind === 'REVERSAL'
+              ? [{ linkedId: 'estornada' }]
+              : [
+                  {
+                    linkedId: 'par-1',
+                    type: 'TRANSFER_OUTCOME',
+                    kind: null,
+                    bankAccountId: 'conta-1',
+                  },
+                  {
+                    linkedId: 'par-1',
+                    type: 'TRANSFER_INCOME',
+                    kind: null,
+                    bankAccountId: 'conta-2',
+                  },
+                  {
+                    linkedId: 'par-2',
+                    type: 'TRANSFER_OUTCOME',
+                    kind: null,
+                    bankAccountId: 'conta-1',
+                  },
+                  {
+                    linkedId: 'par-2',
+                    type: 'TRANSFER_INCOME',
+                    kind: null,
+                    bankAccountId: 'conta-2',
+                  },
+                ],
+          ),
+        ),
+      },
+    };
+    const service = new CashDayService(prisma as any);
+
+    const view = await service.detail('empresa-a', 'dia-1');
+    const byId = new Map(view.movements.map((m: any) => [m.id, m]));
+
+    expect(prisma.transaction.findMany).toHaveBeenCalledWith({
+      where: { kind: 'REVERSAL', linkedId: { in: ['estornada', 'de-pe'] } },
+      select: { linkedId: true },
+    });
+    expect(byId.get('estornada')).toHaveProperty('reversed', true);
+    expect(byId.get('de-pe')).not.toHaveProperty('reversed');
+    // Só o par que ainda não foi estornado oferece o estorno
+    expect(byId.get('estornada')).not.toHaveProperty('reversible');
+    expect(byId.get('de-pe')).toHaveProperty('reversible', true);
   });
 });

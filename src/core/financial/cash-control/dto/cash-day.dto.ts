@@ -119,6 +119,15 @@ export class CashDayReopenDto {
   reason?: string;
 }
 
+/** O estorno de uma transferência entre contas (30/12/2026): pede o motivo. */
+export class CashTransferReverseDto {
+  @ApiProperty()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
 /**
  * A transferência: o corpo novo (fromId, toId, method, amount em centavos,
  * date) ou o da tela antiga (sourceBankAccountId…, em reais), que convive
