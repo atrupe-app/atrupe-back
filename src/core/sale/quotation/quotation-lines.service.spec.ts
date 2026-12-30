@@ -624,6 +624,45 @@ describe('QuotationLinesService', () => {
     );
   });
 
+  it('a medida nova do item refaz o processo pelo perímetro novo', async () => {
+    prisma.quotationProduct.findUnique = jest.fn().mockResolvedValue({
+      quantity: 1,
+      items: [{ width: 1000, height: 2000 }],
+      quotation: { companyId: 'c-1', subCompanyId: null },
+      lines: [
+        {
+          id: 'l-10',
+          kind: 'PART',
+          processId: null,
+          productId: 'pr-3',
+          variationId: null,
+          measure: { quantity: 1, width: 3000, height: 0 },
+          fields: null,
+          price: 1500,
+          cost: 0,
+        },
+      ],
+    });
+    prisma.quotationItemLine.update = jest.fn();
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({
+        id: 'pr-3',
+        items: [{ unitKind: 'LENGTH', unitCost: 0.5 }],
+        complementLengthBy: 'PERIMETER',
+      }),
+    );
+    expect(await service.recalculate(itemId)).toBe(1);
+    expect(prisma.quotationItemLine.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          measure: { quantity: 1, width: 6000, height: 0 },
+          tags: ['1 un', '6 m de perímetro'],
+          price: 3000, // 6 m × R$ 5,00
+        }),
+      }),
+    );
+  });
+
   it('o terceirizado de quem não vê valores grava o preço sugerido', async () => {
     const res = await service.add(
       quotationId,
