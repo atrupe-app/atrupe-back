@@ -235,9 +235,9 @@ export class AiActionService {
     }
   }
 
-  /** A chave global, o assistente no plano e o recurso do tipo. */
+  /** A chave do Super Admin, o assistente no plano e o recurso do tipo. */
   private async ensureAccess(user: AiRequestUser, type: AiActionType) {
-    if (!(await this.settings.isAiAccessEnabled())) {
+    if (!(await this.settings.isAiAccessEnabled(user.companyId))) {
       throw new ServiceUnavailableException(
         'O Assistente IA esta temporariamente indisponivel.',
       );

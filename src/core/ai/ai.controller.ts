@@ -23,6 +23,7 @@ import {
 import { SystemAdminGuard } from '../auth/guards/system-admin.guard';
 import { AiModelSelectionService } from './ai-model-selection.service';
 import { AiService } from './ai.service';
+import { AiProviderChain } from './providers/ai-provider-chain';
 import { aiUsageMonth, isAiUsageMonth } from './ai-usage-month';
 import { AiChatRequestDto } from './dto/ai-chat.dto';
 import {
@@ -46,12 +47,20 @@ export class AiController {
     private readonly notices: AiNoticeService,
     private readonly quality: AiQualityService,
     private readonly media: AiMediaService,
+    private readonly providers: AiProviderChain,
   ) {}
 
   // A chave global, o plano (ai_assistant) e a cota do mês da empresa
   @Get('access-status')
   getAccessStatus(@Req() req: Request) {
     return this.aiService.accessStatus((req as any).user);
+  }
+
+  // Quem responde, na ordem, e se cada um tem chave (superadmin; sem a chave)
+  @Get('providers')
+  @UseGuards(SystemAdminGuard)
+  getProviders() {
+    return this.providers.status();
   }
 
   // O consumo do assistente por empresa no mês (padrão: o mês atual)

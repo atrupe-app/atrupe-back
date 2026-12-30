@@ -121,7 +121,8 @@ export class AiService {
   ) {}
 
   /**
-   * Para o widget: ligado é a chave global e o plano, com cota no mês. Cota
+   * Para o widget: ligado é a chave do Super Admin (para todas as contas ou
+   * só para as escolhidas) e o plano, com cota no mês. Cota
    * estourada desliga o envio (QUOTA_EXCEEDED), mas as conversas continuam
    * abertas para leitura.
    */
@@ -130,7 +131,7 @@ export class AiService {
     reason?: AiAccessReason;
     quota: AiQuota | null;
   }> {
-    const systemEnabled = await this.settings.isAiAccessEnabled();
+    const systemEnabled = await this.settings.isAiAccessEnabled(user.companyId);
     const plan = user.companyId
       ? await this.planControl.getCompanyPlanInfo(user.companyId)
       : null;
@@ -151,16 +152,13 @@ export class AiService {
 
   /**
    * O provedor fora do ar (Maicol, 21/12/2026: o botão fica apagado até
-   * funcionar): sem a chave configurada, ou com uma falha nos últimos
-   * minutos. A próxima resposta boa libera de novo.
+   * funcionar): sem nenhuma chave configurada, ou com todos os provedores
+   * em falha nos últimos minutos. A próxima resposta boa libera de novo.
    */
   private providerDownUntil = 0;
 
   private providerOff(): boolean {
-    return (
-      !this.config.get<string>('ai.apiKey') ||
-      Date.now() < this.providerDownUntil
-    );
+    return !this.provider.isConfigured() || Date.now() < this.providerDownUntil;
   }
 
   private async askProvider(
@@ -273,6 +271,7 @@ export class AiService {
         role: 'assistant',
         content: response.content || '',
         tool_calls: response.toolCalls,
+        native: response.native,
       });
 
       for (const toolCall of response.toolCalls) {
@@ -327,8 +326,8 @@ export class AiService {
           ...(tool.action ? { actionId: tool.action.id } : {}),
         })) as any,
         metadata: {
-          provider: this.config.get<string>('ai.provider'),
-          model: response.model || this.config.get<string>('ai.model'),
+          provider: response.provider ?? null,
+          model: response.model ?? null,
           modelAttempts: response.modelAttempts || [],
           safety: {
             input: safetyResult,
@@ -466,7 +465,7 @@ export class AiService {
     await this.ensureAccess(user);
 
     await this.ensureConversationAccess(conversationId, user);
-    return this.prisma.aiMessage.findMany({
+    const messages = await this.prisma.aiMessage.findMany({
       where: { conversationId },
       orderBy: { createdAt: 'asc' },
       select: {
@@ -477,6 +476,17 @@ export class AiService {
         metadata: true,
         createdAt: true,
       },
+    });
+    // A falha de um provedor (saldo, limite, chave) é assunto da Atrupe
+    return messages.map((message) => {
+      if (!message.metadata || typeof message.metadata !== 'object') {
+        return message;
+      }
+      const { modelAttempts: _, ...metadata } = message.metadata as Record<
+        string,
+        unknown
+      >;
+      return { ...message, metadata };
     });
   }
 
@@ -576,12 +586,12 @@ export class AiService {
   }
 
   /**
-   * A chave global (interruptor de emergência: desligada, ninguém usa) e o
-   * plano da empresa (ai_assistant). Devolve o plano para a mensagem não
+   * A chave do Super Admin (desligada, só para as contas escolhidas ou para
+   * todas) e o plano da empresa (ai_assistant). Devolve o plano para a mensagem não
    * ler de novo.
    */
   private async ensureAccess(user: AiRequestUser): Promise<AiAccess> {
-    const enabled = await this.settings.isAiAccessEnabled();
+    const enabled = await this.settings.isAiAccessEnabled(user.companyId);
     if (!enabled) {
       throw new ServiceUnavailableException(
         'O Assistente IA esta temporariamente indisponivel.',

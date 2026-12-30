@@ -34,6 +34,10 @@ import { AiService } from './ai.service';
 import { AiToolRegistry } from './ai-tool-registry.service';
 import { AiUsageService } from './ai-usage.service';
 import { AI_PROVIDER } from './providers/ai-provider.interface';
+import { AiProviderChain } from './providers/ai-provider-chain';
+import { AnthropicAiProvider } from './providers/anthropic-ai.provider';
+import { GeminiAiProvider } from './providers/gemini-ai.provider';
+import { OpenAiProvider } from './providers/openai-ai.provider';
 import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
 
 @Module({
@@ -78,10 +82,14 @@ import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
     AiSafetyService,
     AiToolRegistry,
     AiUsageService,
+    AnthropicAiProvider,
+    OpenAiProvider,
+    GeminiAiProvider,
     OpenRouterAiProvider,
+    AiProviderChain,
     {
       provide: AI_PROVIDER,
-      useExisting: OpenRouterAiProvider,
+      useExisting: AiProviderChain,
     },
   ],
 })
