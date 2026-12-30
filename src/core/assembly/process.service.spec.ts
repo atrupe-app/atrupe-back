@@ -124,6 +124,7 @@ describe('ProcessService', () => {
           .mockResolvedValue({ id: 's-1', name: 'Impressão' }),
       },
       assemblyBlock: { findMany: jest.fn().mockResolvedValue([]) },
+      productComplement: { findMany: jest.fn().mockResolvedValue([]) },
       assemblyLine: {
         findFirst: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
@@ -451,6 +452,65 @@ describe('ProcessService', () => {
         where: { id: 'prod-1' },
         data: { name: 'Bainha' },
       });
+    });
+  });
+
+  describe('onde o processo é usado (30/12/2026)', () => {
+    const stage = (productId: string, name: string) => ({
+      processId: 'p-1',
+      localName: null,
+      assembly: { productId, product: { name }, variation: null },
+    });
+    const offer = (id: string, name: string) => ({
+      product: { id, name },
+      complement: { complementProcess: { id: 'p-1' } },
+    });
+
+    it('o produto que só oferece o processo no pedido também conta', async () => {
+      prisma.assemblyBlock.findMany.mockResolvedValue([
+        stage('pr-1', 'Banner'),
+      ]);
+      prisma.productComplement.findMany.mockResolvedValue([
+        // Tem a etapa e também oferece: conta uma vez, como etapa
+        offer('pr-1', 'Banner'),
+        offer('pr-2', 'Adesivo'),
+      ]);
+
+      expect(await service.affectedProducts('c-1', 'p-1')).toBe(2);
+      expect(prisma.productComplement.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            product: { companyId: 'c-1' },
+            complement: { complementProcess: { id: { in: ['p-1'] } } },
+          },
+        }),
+      );
+    });
+
+    it('o diálogo de inativar lista as etapas e os produtos que oferecem', async () => {
+      prisma.assemblyBlock.findMany.mockResolvedValue([
+        stage('pr-1', 'Banner'),
+      ]);
+      prisma.productComplement.findMany.mockResolvedValue([
+        offer('pr-2', 'Adesivo'),
+      ]);
+
+      const { data } = await service.usage('c-1', 'p-1');
+
+      expect(data).toEqual([
+        expect.objectContaining({
+          productId: 'pr-1',
+          name: 'Banner',
+          offered: false,
+        }),
+        {
+          productId: 'pr-2',
+          name: 'Adesivo',
+          variation: null,
+          stage: null,
+          offered: true,
+        },
+      ]);
     });
   });
 

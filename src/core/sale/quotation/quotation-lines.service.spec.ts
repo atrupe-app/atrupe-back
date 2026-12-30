@@ -289,6 +289,24 @@ describe('QuotationLinesService', () => {
       );
     });
 
+    it('o processo inativo não entra em linha nova (PAD-7, 30/12/2026)', async () => {
+      prisma.product.findFirst.mockResolvedValue(
+        finishing({
+          complementProcess: {
+            id: 'p-9',
+            isActive: false,
+            complementApprovedAt: null,
+            closedPrice: null,
+          },
+        }),
+      );
+
+      await expect(service.add(quotationId, itemId, dto, true)).rejects.toThrow(
+        'Este processo está inativo e não entra no orçamento',
+      );
+      expect(prisma.quotationItemLine.create).not.toHaveBeenCalled();
+    });
+
     it('a composição que não fecha a conta não derruba a venda pelo preço tabelado', async () => {
       prisma.product.findFirst.mockResolvedValue(withProcess(false));
       processes.lineQuote.mockRejectedValueOnce(new Error('inativo'));

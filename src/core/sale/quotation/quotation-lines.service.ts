@@ -860,6 +860,8 @@ export class QuotationLinesService {
       processId: product.complementProcess?.isActive
         ? product.complementProcess.id
         : null,
+      processInactive:
+        !!product.complementProcess && !product.complementProcess.isActive,
       // O preço pela composição (23/12/2026; em 30/12 o "aprovado" passou a
       // querer dizer só isto): marcado, o processo vende pela conta dele;
       // sem marcar, pelo preço tabelado do cadastro
@@ -883,6 +885,11 @@ export class QuotationLinesService {
     const product = await this.partProduct(item.companies, dto.productId!);
     if (!product) throw new NotFoundException('Produto não encontrado');
     if (!product.isActive) bad('Produto inativo não entra no orçamento');
+    // O processo inativo não é mais oferecido (PAD-7, 30/12/2026). As linhas
+    // que já estão nos orçamentos ficam: só a nova é recusada
+    if (product.processInactive) {
+      bad('Este processo está inativo e não entra no orçamento');
+    }
     const { unitKind } = product;
 
     // A variação de gráfica sem preço não fica à venda, como na inclusão do

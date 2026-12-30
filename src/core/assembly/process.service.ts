@@ -415,9 +415,12 @@ export class ProcessService {
       resourceSummary: computed.resourceSummary.map(summaryView),
       cost: block.cost,
       sale: block.sale,
-      usedIn: [...(used ?? new Map<string, string>())].map(
-        ([productId, name]) => ({ productId, name }),
-      ),
+      // `offered`: o produto só oferece o processo no pedido, sem etapa
+      usedIn: [...(used ?? new Map())].map(([productId, product]) => ({
+        productId,
+        name: product.name,
+        offered: !product.stage,
+      })),
     };
     return options.values
       ? result
@@ -549,13 +552,33 @@ export class ProcessService {
         },
       },
     });
+    // Os produtos que oferecem o processo no pedido (30/12/2026): inativo,
+    // ele sai da lista deles
+    const offers = await this.prisma.productComplement.findMany({
+      where: {
+        product: { companyId },
+        complement: { complementProcess: { id } },
+      },
+      orderBy: { product: { name: 'asc' } },
+      select: { product: { select: { id: true, name: true } } },
+    });
     return {
-      data: blocks.map((block) => ({
-        productId: block.assembly.productId,
-        name: block.assembly.product.name,
-        variation: block.assembly.variation?.name ?? null,
-        stage: block.localName || process.name,
-      })),
+      data: [
+        ...blocks.map((block) => ({
+          productId: block.assembly.productId,
+          name: block.assembly.product.name,
+          variation: block.assembly.variation?.name ?? null,
+          stage: (block.localName || process.name) as string | null,
+          offered: false,
+        })),
+        ...offers.map((offer) => ({
+          productId: offer.product.id,
+          name: offer.product.name,
+          variation: null,
+          stage: null,
+          offered: true,
+        })),
+      ],
     };
   }
 
@@ -1229,28 +1252,65 @@ export class ProcessService {
   }
 
   /**
-   * Os produtos com etapa ligada a cada processo, um por produto: a
-   * composição padrão e as próprias das variações contam juntas.
+   * Os produtos que usam cada processo, um por produto. São dois vínculos:
+   * a etapa da composição (a padrão e as próprias das variações contam
+   * juntas) e o processo oferecido no pedido. O segundo ficava de fora, e a
+   * tela dizia "ainda não é usado em produtos" de um processo que os
+   * produtos ofereciam (30/12/2026). `stage` diz se o produto tem a etapa.
    */
   private async linkedProducts(companyId: string, processIds: string[]) {
-    const byProcess = new Map<string, Map<string, string>>();
+    const byProcess = new Map<
+      string,
+      Map<string, { name: string; stage: boolean }>
+    >();
     if (!processIds.length) return byProcess;
-    const blocks = await this.prisma.assemblyBlock.findMany({
-      where: {
-        processId: { in: processIds },
-        assembly: { companyId, productId: { not: null } },
-      },
-      select: {
-        processId: true,
-        assembly: {
-          select: { productId: true, product: { select: { name: true } } },
+    const [blocks, offers] = await Promise.all([
+      this.prisma.assemblyBlock.findMany({
+        where: {
+          processId: { in: processIds },
+          assembly: { companyId, productId: { not: null } },
         },
-      },
-    });
+        select: {
+          processId: true,
+          assembly: {
+            select: { productId: true, product: { select: { name: true } } },
+          },
+        },
+      }),
+      this.prisma.productComplement.findMany({
+        where: {
+          product: { companyId },
+          complement: { complementProcess: { id: { in: processIds } } },
+        },
+        select: {
+          product: { select: { id: true, name: true } },
+          complement: {
+            select: { complementProcess: { select: { id: true } } },
+          },
+        },
+      }),
+    ]);
+    const productsOf = (processId: string) => {
+      const products = byProcess.get(processId) ?? new Map();
+      byProcess.set(processId, products);
+      return products;
+    };
     for (const block of blocks) {
-      const products = byProcess.get(block.processId!) ?? new Map();
-      products.set(block.assembly.productId, block.assembly.product.name);
-      byProcess.set(block.processId!, products);
+      productsOf(block.processId!).set(block.assembly.productId, {
+        name: block.assembly.product.name,
+        stage: true,
+      });
+    }
+    for (const offer of offers) {
+      const processId = offer.complement.complementProcess?.id;
+      if (!processId) continue;
+      const products = productsOf(processId);
+      if (!products.has(offer.product.id)) {
+        products.set(offer.product.id, {
+          name: offer.product.name,
+          stage: false,
+        });
+      }
     }
     return byProcess;
   }
