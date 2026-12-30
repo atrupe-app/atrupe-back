@@ -660,11 +660,20 @@ export class ProcessService {
     if (dto.rules) data.rules = mergeRules(rulesOf(row.rules), dto.rules);
 
     await this.prisma.process.update({ where: { id }, data });
-    // O nome é um só: o cadastro de venda do processo acompanha (29/12/2026)
-    if (typeof data.name === 'string' && row.complementProductId) {
+    // O cadastro de venda do processo acompanha. O nome é um só (29/12/2026).
+    // A origem das medidas também (30/12/2026): o orçamento lê dele se o
+    // processo usa a medida e a quantidade do item. O processo novo já
+    // gravava os dois; a edição só mudava o processo, e o orçamento
+    // continuava pedindo a medida de quem passou a vir "da etapa anterior"
+    const sale: Prisma.ProductUpdateInput = {};
+    if (typeof data.name === 'string') sale.name = data.name;
+    if (dto.afterBase !== undefined) {
+      sale.complementFollowsItem = dto.afterBase === 'INHERIT';
+    }
+    if (row.complementProductId && Object.keys(sale).length) {
       await this.prisma.product.update({
         where: { id: row.complementProductId },
-        data: { name: data.name },
+        data: sale,
       });
     }
     return { id, affectedProducts: await this.affectedProducts(companyId, id) };

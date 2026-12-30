@@ -454,6 +454,58 @@ describe('ProcessService', () => {
     });
   });
 
+  describe('origem das medidas na venda (30/12/2026)', () => {
+    beforeEach(() => {
+      prisma.product = { update: jest.fn() };
+      prisma.process.findFirst.mockResolvedValue({
+        id: 'p-1',
+        rules: BASE_RULES,
+        complementProductId: 'prod-1',
+      });
+    });
+
+    it('"da etapa anterior" faz o cadastro de venda usar a medida do item', async () => {
+      await service.update('c-1', 'p-1', { afterBase: 'INHERIT' });
+
+      expect(prisma.process.update).toHaveBeenCalledWith({
+        where: { id: 'p-1' },
+        data: { afterBase: 'INHERIT' },
+      });
+      expect(prisma.product.update).toHaveBeenCalledWith({
+        where: { id: 'prod-1' },
+        data: { complementFollowsItem: true },
+      });
+    });
+
+    it('"medida própria" volta a pedir a medida no orçamento', async () => {
+      await service.update('c-1', 'p-1', { afterBase: 'OWN' });
+
+      expect(prisma.product.update).toHaveBeenCalledWith({
+        where: { id: 'prod-1' },
+        data: { complementFollowsItem: false },
+      });
+    });
+
+    it('sem mexer na origem, o cadastro de venda fica como está', async () => {
+      await service.update('c-1', 'p-1', { setupMinutes: 5 });
+
+      expect(prisma.product.update).not.toHaveBeenCalled();
+    });
+
+    it('o nome e a origem vão juntos, numa gravação só', async () => {
+      await service.update('c-1', 'p-1', {
+        name: ' Bainha ',
+        afterBase: 'OWN',
+      });
+
+      expect(prisma.product.update).toHaveBeenCalledTimes(1);
+      expect(prisma.product.update).toHaveBeenCalledWith({
+        where: { id: 'prod-1' },
+        data: { name: 'Bainha', complementFollowsItem: false },
+      });
+    });
+  });
+
   describe('"costuma vir depois de" (FL-7)', () => {
     const pair = { fromProcessId: 'p-1', toProcessId: 'p-2' };
 
