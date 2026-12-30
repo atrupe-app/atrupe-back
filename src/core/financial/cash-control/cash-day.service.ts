@@ -873,7 +873,13 @@ export class CashDayService {
         companyId,
         isActive: true,
       },
-      select: { id: true, name: true, kind: true },
+      select: {
+        id: true,
+        name: true,
+        kind: true,
+        cashControl: true,
+        openingDate: true,
+      },
     });
     const from = accounts.find((item) => item.id === dto.fromId);
     const to = accounts.find((item) => item.id === dto.toId);
@@ -902,6 +908,22 @@ export class CashDayService {
     const date = dto.date
       ? new Date(dayRange(dto.date).gte.getTime() + 12 * 3600000)
       : new Date();
+    // Na conta sem controle de caixa o saldo conta só o que vem depois do
+    // saldo inicial: uma transferência com data anterior ficaria de fora de
+    // um dos lados e mudaria o saldo total da empresa (30/12/2026)
+    for (const account of [from, to]) {
+      const withoutRegister = !(account.cashControl && account.kind !== 'CARD');
+      if (
+        withoutRegister &&
+        account.openingDate &&
+        date < account.openingDate
+      ) {
+        bad(
+          // A data do saldo inicial como a tela da conta a mostra (o dia UTC)
+          `A data da transferência é anterior ao saldo inicial de ${account.name} (${brDay(account.openingDate.toISOString().slice(0, 10))}). Use uma data a partir desse dia`,
+        );
+      }
+    }
     const linkedId = randomUUID();
     const method = dto.method ? ` (${dto.method})` : '';
     try {
