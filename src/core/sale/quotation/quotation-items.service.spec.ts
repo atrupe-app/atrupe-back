@@ -474,6 +474,96 @@ describe('QuotationItemsService', () => {
     });
   });
 
+  describe('quantidade mínima do produto (27/10/2026)', () => {
+    // R$ 100,00 o m², mínimo de 0,5 m², uma peça de 0,2 × 0,3 m
+    const perMm2 = 10_000 / 1_000_000;
+    const add = async (
+      salePrice: number,
+      extra: Record<string, unknown> = {},
+    ) => {
+      prisma.quotation.findUnique.mockResolvedValue(mockQuotation);
+      prisma.product.findFirst.mockResolvedValue({
+        ...mockProduct,
+        minQuantity: 0.5,
+        items: [{ id: 'item-1', unitKind: 'AREA', unitCost: perMm2 }],
+      });
+      prisma.quotationProduct.create.mockResolvedValue(mockQuotationProduct);
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotationProductItem.createMany.mockResolvedValue({ count: 1 });
+      await service.addProductToQuotation(mockQuotationId, {
+        productId: mockProductId,
+        quantity: 1,
+        items: [
+          {
+            id: 'item-1',
+            quantity: 1,
+            width: 200,
+            height: 300,
+            unitCost: perMm2,
+            salePrice,
+          },
+        ],
+        ...extra,
+      } as any);
+      return {
+        item: prisma.quotationProduct.create.mock.calls[0][0].data,
+        line: prisma.quotationProductItem.createMany.mock.calls[0][0].data[0],
+      };
+    };
+
+    it('o item que chega valendo preço × medida entra pelo mínimo', async () => {
+      const { item, line } = await add(600);
+      expect(item).toMatchObject({ totalValue: 5000, finalValue: 5000 });
+      expect(line).toMatchObject({ salePrice: 5000, totalValue: 5000 });
+    });
+
+    it('o total que veio junto, sem o mínimo, é corrigido com ele', async () => {
+      const { item } = await add(600, { totalValue: 600, finalValue: 600 });
+      expect(item).toMatchObject({ totalValue: 5000, finalValue: 5000 });
+    });
+
+    it('o valor que já veio com o mínimo, ou digitado, fica como veio', async () => {
+      expect((await add(5000)).item.totalValue).toBe(5000);
+      prisma.quotationProduct.create.mockClear();
+      expect((await add(3000)).item.totalValue).toBe(3000);
+    });
+
+    it('na edição, a medida abaixo do mínimo também vale o mínimo', async () => {
+      const stored = {
+        id: 'qp-item-1',
+        unitKind: 'AREA',
+        unitCost: perMm2,
+        width: 1000,
+        height: 1000,
+        quantity: 1,
+        salePrice: 10000,
+        totalValue: 10000,
+      };
+      prisma.quotationProduct.findUnique.mockResolvedValue({
+        ...mockQuotationProduct,
+        quotation: mockQuotation,
+        product: { ...mockProduct, minQuantity: 0.5 },
+        items: [stored],
+      });
+      prisma.quotationProductItem.findMany.mockResolvedValue([
+        { ...stored, totalValue: 5000 },
+      ]);
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotation.update.mockResolvedValue(mockQuotation);
+
+      await service.updateProductInQuotation(mockQuotationProductId, {
+        items: [{ id: 'qp-item-1', width: 200, height: 300, salePrice: 600 }],
+      } as any);
+
+      expect(prisma.quotationProductItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'qp-item-1' },
+          data: expect.objectContaining({ salePrice: 5000, totalValue: 5000 }),
+        }),
+      );
+    });
+  });
+
   describe('addProductToQuotation', () => {
     it('should add product to quotation', async () => {
       prisma.quotation.findUnique.mockResolvedValue(mockQuotation);

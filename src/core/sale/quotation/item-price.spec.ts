@@ -1,4 +1,8 @@
-import { priceMultiRowItem, priceSimpleItem } from './item-price';
+import {
+  minimumCharge,
+  priceMultiRowItem,
+  priceSimpleItem,
+} from './item-price';
 
 describe('priceSimpleItem: a conta do formulário do item no servidor', () => {
   // R$ 100,00 o m² = 10.000 centavos por 1.000.000 mm²
@@ -159,5 +163,66 @@ describe('priceMultiRowItem', () => {
         3,
       ),
     ).toBe(3_000 + 15_000);
+  });
+});
+
+describe('minimumCharge: o item que chegou sem a quantidade mínima', () => {
+  // R$ 100,00 o m², mínimo de 0,5 m²
+  const base = {
+    unitKind: 'AREA',
+    unitCost: 10_000 / 1_000_000,
+    measure: { width: 200, height: 300 },
+    quantity: 1,
+    minQuantity: 0.5,
+  };
+
+  it('0,2 × 0,3 m valendo preço × medida (R$ 6,00): cobra o mínimo (R$ 50,00)', () => {
+    expect(minimumCharge({ ...base, total: 600 })).toBe(5_000);
+  });
+
+  it('o valor que já veio com o mínimo fica', () => {
+    expect(minimumCharge({ ...base, total: 5_000 })).toBeNull();
+  });
+
+  it('o valor digitado pelo vendedor não é preço × medida e fica', () => {
+    expect(minimumCharge({ ...base, total: 3_000 })).toBeNull();
+  });
+
+  it('a medida no mínimo ou acima dele não muda', () => {
+    expect(
+      minimumCharge({
+        ...base,
+        measure: { width: 1000, height: 500 },
+        total: 5_000,
+      }),
+    ).toBeNull();
+    expect(
+      minimumCharge({
+        ...base,
+        measure: { width: 1000, height: 1000 },
+        total: 10_000,
+      }),
+    ).toBeNull();
+  });
+
+  it('produto sem mínimo, item sem preço ou sem valor: nada a corrigir', () => {
+    expect(
+      minimumCharge({ ...base, minQuantity: null, total: 600 }),
+    ).toBeNull();
+    expect(minimumCharge({ ...base, unitCost: 0, total: 0 })).toBeNull();
+    expect(minimumCharge({ ...base, total: undefined })).toBeNull();
+  });
+
+  it('por unidade: 3 unidades com mínimo de 5 valem as 5', () => {
+    expect(
+      minimumCharge({
+        unitKind: 'UNITY',
+        unitCost: 200,
+        measure: {},
+        quantity: 3,
+        minQuantity: 5,
+        total: 600,
+      }),
+    ).toBe(1_000);
   });
 });
