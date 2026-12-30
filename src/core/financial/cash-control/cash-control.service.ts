@@ -207,6 +207,17 @@ export class CashControlService {
   }
 
   async transferFunds(transferDto: TransferDto, companyId: string) {
+    // As mesmas travas da transferência em par (30/12/2026): o corpo antigo
+    // aceitava a mesma conta nas duas pontas e valor zero ou negativo
+    if (!transferDto.sourceBankAccountId || !transferDto.targetBankAccountId) {
+      throw new BadRequestException('Escolha a origem e o destino');
+    }
+    if (transferDto.sourceBankAccountId === transferDto.targetBankAccountId) {
+      throw new BadRequestException('Origem e destino precisam ser diferentes');
+    }
+    if (!(transferDto.amount > 0)) {
+      throw new BadRequestException('O valor precisa ser maior que zero');
+    }
     // As duas contas precisam ser da empresa: com a de outra, a saída ou a
     // entrada da transferência caía no caixa aberto dela
     await assertBelongsToCompany(

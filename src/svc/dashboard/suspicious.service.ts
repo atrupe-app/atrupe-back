@@ -1,7 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
-import { SuspiciousAlert, TitleEvent, suspiciousOf } from './suspicious';
+import {
+  SuspiciousAlert,
+  TitleEvent,
+  suspiciousOf,
+  transferReversalAlert,
+} from './suspicious';
 
 /** Até onde o quadro olha para trás */
 const WINDOW_DAYS = 60;
@@ -43,7 +48,7 @@ export class SuspiciousService {
 
   private async alertsOf(companyId: string, today = new Date()) {
     const since = new Date(today.getTime() - WINDOW_DAYS * 86400000);
-    const [payable, receivable, cash] = await Promise.all([
+    const [payable, receivable, cash, reversals] = await Promise.all([
       this.prisma.payableHistory.findMany({
         where: {
           createdAt: { gte: since },
@@ -120,6 +125,28 @@ export class SuspiciousService {
       this.prisma.paymentCondition.findMany({
         where: { companyId, paymentMethod: { code: 'DIN' } },
         select: { id: true },
+      }),
+      // Os estornos de transferência entre contas (30/12/2026). Um aviso por
+      // transferência: o estorno da saída, que devolve o valor à origem
+      this.prisma.transaction.findMany({
+        where: {
+          kind: 'REVERSAL',
+          type: 'TRANSFER_INCOME',
+          createdAt: { gte: since },
+          bankAccount: { companyId },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 500,
+        select: {
+          id: true,
+          createdAt: true,
+          amount: true,
+          description: true,
+          reason: true,
+          responsibleId: true,
+          responsibleName: true,
+          bankAccount: { select: { name: true } },
+        },
       }),
     ]);
 
@@ -207,7 +234,17 @@ export class SuspiciousService {
         },
       })),
     ];
-    return suspiciousOf(events, new Set(cash.map((row) => row.id)));
+    // Os avisos dos títulos e os dos estornos de transferência, do mais novo
+    // ao mais antigo
+    return [
+      ...suspiciousOf(events, new Set(cash.map((row) => row.id))),
+      ...reversals.map(({ bankAccount, ...row }) =>
+        transferReversalAlert({
+          ...row,
+          accountName: bankAccount?.name ?? null,
+        }),
+      ),
+    ].sort((a, b) => b.at.localeCompare(a.at));
   }
 
   /** Os avisos sem resposta e, à parte, os já respondidos (os mais novos antes). */

@@ -1,5 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { QuotationCrudService } from './quotation-crud.service';
+import {
+  QuotationCrudService,
+  editedFieldLabel,
+} from './quotation-crud.service';
 import { PrismaService } from 'nestjs-prisma';
 import { NotFoundException, BadRequestException } from '@nestjs/common';
 import { QuotationStatus } from '@prisma/client';
@@ -631,7 +634,7 @@ describe('QuotationCrudService', () => {
           before: { serie: '38-T1' },
           after: { serie: '12-V1' },
         });
-        expect(data.description).toContain('campos: serie');
+        expect(data.description).toContain('campos: série');
       });
     });
   });
@@ -844,5 +847,17 @@ describe('QuotationCrudService', () => {
 
       expect(result).toBeNull();
     });
+  });
+});
+
+describe('editedFieldLabel (linha do tempo do orçamento)', () => {
+  it('mostra o nome que a pessoa lê, não o nome interno do campo', () => {
+    expect(editedFieldLabel('nextContactAt')).toBe('próximo contato');
+    expect(editedFieldLabel('nextContactNote')).toBe('lembrete');
+    expect(editedFieldLabel('tagId')).toBe('fase');
+  });
+
+  it('o campo sem nome cadastrado sai como veio', () => {
+    expect(editedFieldLabel('outroCampo')).toBe('outroCampo');
   });
 });

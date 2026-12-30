@@ -115,6 +115,17 @@ const LIST_INCLUDE = {
 
 type Measure = { quantity: number; width: number; height: number };
 
+/**
+ * A escolha numa linha "Escolha de um" do processo, na venda (30/12/2026):
+ * pela opção, quando o vendedor escolhe, ou pelo recurso já gravado na linha
+ * do orçamento, quando a conta é refeita com a medida nova.
+ */
+export type LineChoice = {
+  lineId: string;
+  optionId?: string;
+  resourceId?: string | null;
+};
+
 /** A marca de complemento do processo: o produto e se já vende por ele. */
 const complementOf = (row: {
   complementProductId: string | null;
@@ -415,9 +426,12 @@ export class ProcessService {
       resourceSummary: computed.resourceSummary.map(summaryView),
       cost: block.cost,
       sale: block.sale,
-      usedIn: [...(used ?? new Map<string, string>())].map(
-        ([productId, name]) => ({ productId, name }),
-      ),
+      // `offered`: o produto só oferece o processo no pedido, sem etapa
+      usedIn: [...(used ?? new Map())].map(([productId, product]) => ({
+        productId,
+        name: product.name,
+        offered: !product.stage,
+      })),
     };
     return options.values
       ? result
@@ -443,7 +457,7 @@ export class ProcessService {
      * que vende pelo preço tabelado: o preço não depende da composição, o
      * custo sim. Sem `tolerant`, a regra de antes: linha sem recurso é erro.
      */
-    options: { tolerant?: boolean } = {},
+    options: { tolerant?: boolean; choices?: LineChoice[] } = {},
   ) {
     const found = await this.findProcess(companyId, id);
     // Inativo não entra na venda (PAD-7); linha sem recurso é erro de
@@ -469,6 +483,7 @@ export class ProcessService {
         price: 0,
         cost: 0,
         resolved: [],
+        choices: [],
       };
     }
     const values = new Map<string, number>();
@@ -493,6 +508,28 @@ export class ProcessService {
       ...field,
       defaultValue: values.get(field.id) ?? field.defaultValue,
     }));
+    // O que o vendedor escolheu nas linhas "Escolha de um" (30/12/2026).
+    // Antes a venda não mandava escolha nenhuma, e a conta saía sempre com
+    // a opção padrão (a primeira chapa da lista)
+    const chosen = engine.blocks.find((item) => item.id !== SIM_BASE_ID)!;
+    for (const choice of options.choices ?? []) {
+      const line = chosen.lines.find((item) => item.id === choice.lineId);
+      const option =
+        line?.mode === 'CHOOSE'
+          ? line.options.find((item) =>
+              choice.optionId
+                ? item.id === choice.optionId
+                : !!choice.resourceId && item.resourceId === choice.resourceId,
+            )
+          : undefined;
+      if (line && option) {
+        line.selectedId = option.id;
+      } else if (choice.optionId) {
+        // A escolha feita agora precisa existir; a gravada que saiu do
+        // processo (conta refeita) volta à opção padrão sem travar
+        bad('Escolha uma das opções do processo');
+      }
+    }
     const computed = computeAssembly(engine, {
       referenceMarkup: await this.pricing.referenceMarkupOf(companyId),
       partOf: () => null,
@@ -525,6 +562,19 @@ export class ProcessService {
         actualQuantity: null,
         actualCost: null,
       })),
+      // As linhas "Escolha de um" com as opções e a que valeu nesta conta:
+      // a venda mostra a lista para o vendedor escolher
+      choices: chosen.lines
+        .filter((line) => line.mode === 'CHOOSE' && line.options.length > 1)
+        .map((line) => ({
+          lineId: line.id,
+          name: line.name,
+          selectedId: line.selectedId,
+          options: line.options.map((option) => ({
+            id: option.id,
+            name: option.name,
+          })),
+        })),
     };
   }
 
@@ -549,13 +599,33 @@ export class ProcessService {
         },
       },
     });
+    // Os produtos que oferecem o processo no pedido (30/12/2026): inativo,
+    // ele sai da lista deles
+    const offers = await this.prisma.productComplement.findMany({
+      where: {
+        product: { companyId },
+        complement: { complementProcess: { id } },
+      },
+      orderBy: { product: { name: 'asc' } },
+      select: { product: { select: { id: true, name: true } } },
+    });
     return {
-      data: blocks.map((block) => ({
-        productId: block.assembly.productId,
-        name: block.assembly.product.name,
-        variation: block.assembly.variation?.name ?? null,
-        stage: block.localName || process.name,
-      })),
+      data: [
+        ...blocks.map((block) => ({
+          productId: block.assembly.productId,
+          name: block.assembly.product.name,
+          variation: block.assembly.variation?.name ?? null,
+          stage: (block.localName || process.name) as string | null,
+          offered: false,
+        })),
+        ...offers.map((offer) => ({
+          productId: offer.product.id,
+          name: offer.product.name,
+          variation: null,
+          stage: null,
+          offered: true,
+        })),
+      ],
     };
   }
 
@@ -660,11 +730,20 @@ export class ProcessService {
     if (dto.rules) data.rules = mergeRules(rulesOf(row.rules), dto.rules);
 
     await this.prisma.process.update({ where: { id }, data });
-    // O nome é um só: o cadastro de venda do processo acompanha (29/12/2026)
-    if (typeof data.name === 'string' && row.complementProductId) {
+    // O cadastro de venda do processo acompanha. O nome é um só (29/12/2026).
+    // A origem das medidas também (30/12/2026): o orçamento lê dele se o
+    // processo usa a medida e a quantidade do item. O processo novo já
+    // gravava os dois; a edição só mudava o processo, e o orçamento
+    // continuava pedindo a medida de quem passou a vir "da etapa anterior"
+    const sale: Prisma.ProductUpdateInput = {};
+    if (typeof data.name === 'string') sale.name = data.name;
+    if (dto.afterBase !== undefined) {
+      sale.complementFollowsItem = dto.afterBase === 'INHERIT';
+    }
+    if (row.complementProductId && Object.keys(sale).length) {
       await this.prisma.product.update({
         where: { id: row.complementProductId },
-        data: { name: data.name },
+        data: sale,
       });
     }
     return { id, affectedProducts: await this.affectedProducts(companyId, id) };
@@ -1220,28 +1299,65 @@ export class ProcessService {
   }
 
   /**
-   * Os produtos com etapa ligada a cada processo, um por produto: a
-   * composição padrão e as próprias das variações contam juntas.
+   * Os produtos que usam cada processo, um por produto. São dois vínculos:
+   * a etapa da composição (a padrão e as próprias das variações contam
+   * juntas) e o processo oferecido no pedido. O segundo ficava de fora, e a
+   * tela dizia "ainda não é usado em produtos" de um processo que os
+   * produtos ofereciam (30/12/2026). `stage` diz se o produto tem a etapa.
    */
   private async linkedProducts(companyId: string, processIds: string[]) {
-    const byProcess = new Map<string, Map<string, string>>();
+    const byProcess = new Map<
+      string,
+      Map<string, { name: string; stage: boolean }>
+    >();
     if (!processIds.length) return byProcess;
-    const blocks = await this.prisma.assemblyBlock.findMany({
-      where: {
-        processId: { in: processIds },
-        assembly: { companyId, productId: { not: null } },
-      },
-      select: {
-        processId: true,
-        assembly: {
-          select: { productId: true, product: { select: { name: true } } },
+    const [blocks, offers] = await Promise.all([
+      this.prisma.assemblyBlock.findMany({
+        where: {
+          processId: { in: processIds },
+          assembly: { companyId, productId: { not: null } },
         },
-      },
-    });
+        select: {
+          processId: true,
+          assembly: {
+            select: { productId: true, product: { select: { name: true } } },
+          },
+        },
+      }),
+      this.prisma.productComplement.findMany({
+        where: {
+          product: { companyId },
+          complement: { complementProcess: { id: { in: processIds } } },
+        },
+        select: {
+          product: { select: { id: true, name: true } },
+          complement: {
+            select: { complementProcess: { select: { id: true } } },
+          },
+        },
+      }),
+    ]);
+    const productsOf = (processId: string) => {
+      const products = byProcess.get(processId) ?? new Map();
+      byProcess.set(processId, products);
+      return products;
+    };
     for (const block of blocks) {
-      const products = byProcess.get(block.processId!) ?? new Map();
-      products.set(block.assembly.productId, block.assembly.product.name);
-      byProcess.set(block.processId!, products);
+      productsOf(block.processId!).set(block.assembly.productId, {
+        name: block.assembly.product.name,
+        stage: true,
+      });
+    }
+    for (const offer of offers) {
+      const processId = offer.complement.complementProcess?.id;
+      if (!processId) continue;
+      const products = productsOf(processId);
+      if (!products.has(offer.product.id)) {
+        products.set(offer.product.id, {
+          name: offer.product.name,
+          stage: false,
+        });
+      }
     }
     return byProcess;
   }

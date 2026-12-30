@@ -308,6 +308,7 @@ export class ProductService {
           freePieceSize: createProductDto.freePieceSize ?? false,
           isComplement: createProductDto.isComplement ?? false,
           complementFollowsItem: createProductDto.complementFollowsItem ?? true,
+          complementLengthBy: createProductDto.complementLengthBy ?? 'WIDTH',
           ...outsourced,
           imageUrl: createProductDto.imageUrl || undefined,
           imageSize: createProductDto.imageSize || undefined,
@@ -962,6 +963,9 @@ export class ProductService {
           }),
           ...(updateProductDto.complementFollowsItem !== undefined && {
             complementFollowsItem: updateProductDto.complementFollowsItem,
+          }),
+          ...(updateProductDto.complementLengthBy !== undefined && {
+            complementLengthBy: updateProductDto.complementLengthBy,
           }),
           // Corpo sem `items` não mexe nos itens
           ...(items && {
