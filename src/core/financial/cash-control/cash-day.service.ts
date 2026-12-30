@@ -25,6 +25,7 @@ import {
 } from './cash-ledger';
 import { attachPaidTitle } from './paid-title';
 import {
+  AccountMovementsFilterDto,
   CashAdjustmentDto,
   CashDayCloseDto,
   CashDayFilterDto,
@@ -39,6 +40,8 @@ const bad = (message: string): never => {
 };
 
 const DAY_NOT_FOUND = 'Caixa não encontrado';
+/** Quantos lançamentos a lista da conta traz de uma vez */
+const ACCOUNT_MOVEMENTS_LIMIT = 300;
 const ACCOUNT_NOT_FOUND = 'Conta não encontrada';
 
 export type { CashActor };
@@ -283,35 +286,14 @@ export class CashDayService {
     ];
   }
 
-  private async dayView(companyId: string, row: DayRow) {
-    const names = await this.names(companyId, [
-      ...row.transactions.map((item) => item.paymentConditionId),
-      ...row.transactions.map((item) => item.subCategoryId),
-    ]);
-    const day = dayOf(row.openingDate);
-    // A quebra do fechamento da frente de caixa vem no valor a aprovar
-    // (4.1.3): quanto, o sentido e no nome de quem
-    const breakages = new Map(
-      row.transactions
-        .filter(
-          (item) =>
-            item.linkedId &&
-            (item.kind === 'SHORTAGE' || item.kind === 'OVERAGE'),
-        )
-        .map((item) => [
-          item.linkedId,
-          {
-            amount: Math.abs(movementView(item).amount),
-            direction: item.kind as 'SHORTAGE' | 'OVERAGE',
-            responsible: item.responsibleName ?? '',
-          },
-        ]),
-    );
-    // A transferência do dia (30/12/2026): a que já foi estornada (o estorno
-    // aponta para ela pelo linkedId e pode estar no caixa de outro dia) e a
-    // que pode ser estornada, que é o par entre duas contas. A da frente de
-    // caixa (uma ponta só) e a liquidação do cartão (com a taxa) ficam fora
-    const transfers = row.transactions.filter(
+  /**
+   * A marca de cada transferência (30/12/2026): a que já foi estornada (o
+   * estorno aponta para ela pelo linkedId e pode estar no caixa de outro dia)
+   * e a que pode ser estornada, que é o par entre duas contas. A da frente de
+   * caixa (uma ponta só) e a liquidação do cartão (com a taxa) ficam fora.
+   */
+  private async transferMarksOf(rows: MovementRow[]) {
+    const transfers = rows.filter(
       (item) => !item.kind && item.type.startsWith('TRANSFER_'),
     );
     const links = transfers
@@ -357,17 +339,44 @@ export class CashDayService {
       );
     };
     const transferIds = new Set(transfers.map((item) => item.id));
+    return (item: MovementRow) => ({
+      ...(reversedIds.has(item.id) ? { reversed: true } : {}),
+      ...(transferIds.has(item.id) &&
+      !reversedIds.has(item.id) &&
+      isPair(item.linkedId)
+        ? { reversible: true }
+        : {}),
+    });
+  }
+
+  private async dayView(companyId: string, row: DayRow) {
+    const names = await this.names(companyId, [
+      ...row.transactions.map((item) => item.paymentConditionId),
+      ...row.transactions.map((item) => item.subCategoryId),
+    ]);
+    const day = dayOf(row.openingDate);
+    // A quebra do fechamento da frente de caixa vem no valor a aprovar
+    // (4.1.3): quanto, o sentido e no nome de quem
+    const breakages = new Map(
+      row.transactions
+        .filter(
+          (item) =>
+            item.linkedId &&
+            (item.kind === 'SHORTAGE' || item.kind === 'OVERAGE'),
+        )
+        .map((item) => [
+          item.linkedId,
+          {
+            amount: Math.abs(movementView(item).amount),
+            direction: item.kind as 'SHORTAGE' | 'OVERAGE',
+            responsible: item.responsibleName ?? '',
+          },
+        ]),
+    );
+    const transferMarks = await this.transferMarksOf(row.transactions);
     const movements: Movement[] = [
       ...row.transactions.map((item) => {
-        const view = {
-          ...movementView(item, names),
-          ...(reversedIds.has(item.id) ? { reversed: true } : {}),
-          ...(transferIds.has(item.id) &&
-          !reversedIds.has(item.id) &&
-          isPair(item.linkedId)
-            ? { reversible: true }
-            : {}),
-        };
+        const view = { ...movementView(item, names), ...transferMarks(item) };
         const breakage =
           item.awaitingApproval && item.linkedId
             ? breakages.get(item.linkedId)
@@ -540,6 +549,90 @@ export class CashDayService {
       page,
       lastPage: Math.max(1, Math.ceil(total / limit)),
       total,
+    };
+  }
+
+  /**
+   * Os lançamentos de uma conta num período (30/12/2026): a consulta que
+   * faltava para a conta sem controle de caixa, que não tem caixa do dia. É
+   * onde a transferência entre contas aparece e pode ser estornada. Só
+   * consulta: nenhum saldo ou cálculo sai daqui. Do mais novo ao mais antigo.
+   */
+  async accountMovements(
+    companyId: string,
+    bankAccountId: string,
+    filter: AccountMovementsFilterDto,
+  ) {
+    const account = await this.prisma.bankAccount.findFirst({
+      where: { id: bankAccountId, companyId },
+      select: {
+        id: true,
+        name: true,
+        kind: true,
+        cashControl: true,
+        openingBalance: true,
+        openingDate: true,
+      },
+    });
+    if (!account) throw new NotFoundException(ACCOUNT_NOT_FOUND);
+    const today = dayOf(new Date());
+    const from = filter.from ?? `${today.slice(0, 8)}01`;
+    const to = filter.to ?? today;
+    if (from > to) bad('A data inicial precisa ser anterior à final');
+    const range = { gte: dayRange(from).gte, lte: dayRange(to).lte };
+    const rows = await this.prisma.transaction.findMany({
+      where: {
+        // O lançamento antigo do caixa guarda só o caixa, sem a conta
+        OR: [
+          { bankAccountId: account.id },
+          { cashRegister: { bankAccountId: account.id } },
+        ],
+        AND: [
+          {
+            OR: [
+              { operationDate: range },
+              { operationDate: null, transactionDate: range },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ transactionDate: 'desc' }, { createdAt: 'desc' }],
+      take: ACCOUNT_MOVEMENTS_LIMIT + 1,
+      select: MOVEMENT_SELECT,
+    });
+    const shown = rows.slice(0, ACCOUNT_MOVEMENTS_LIMIT);
+    const [names, transferMarks] = await Promise.all([
+      this.names(companyId, [
+        ...shown.map((item) => item.paymentConditionId),
+        ...shown.map((item) => item.subCategoryId),
+      ]),
+      this.transferMarksOf(shown),
+    ]);
+    const movements = shown.map((item) => ({
+      ...movementView(item, names),
+      ...transferMarks(item),
+    }));
+    const settled = movements.filter((item) => item.settled);
+    return {
+      account: {
+        id: account.id,
+        name: account.name,
+        kind: account.kind,
+        cashControl: account.cashControl,
+      },
+      from,
+      to,
+      // O que entrou e o que saiu no período (só o compensado)
+      entries: settled
+        .filter((item) => item.amount > 0)
+        .reduce((sum, item) => sum + item.amount, 0),
+      exits: settled
+        .filter((item) => item.amount < 0)
+        .reduce((sum, item) => sum - item.amount, 0),
+      // O saldo de hoje da conta, o mesmo da tela de contas
+      balance: await this.accountBalance(account),
+      truncated: rows.length > ACCOUNT_MOVEMENTS_LIMIT,
+      movements,
     };
   }
 

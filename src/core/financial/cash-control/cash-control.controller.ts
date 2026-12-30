@@ -38,6 +38,7 @@ import { AbacService } from 'src/core/auth/abac/abac.service';
 import { canViewValues } from 'src/core/auth/abac/values-visibility.interceptor';
 import { CashDayService } from './cash-day.service';
 import {
+  AccountMovementsFilterDto,
   CashAdjustmentDto,
   CashDayCloseDto,
   CashDayFilterDto,
@@ -154,6 +155,24 @@ export class CashControlController {
       id,
       movementId,
       await this.cashDay.actorOf(req.user),
+    );
+  }
+
+  @Get('account/:bankAccountId/movements')
+  @HasPermission('view', 'financial:cash_control')
+  @ApiOperation({
+    summary:
+      'Os lançamentos de uma conta num período, com ou sem controle de caixa',
+  })
+  async accountMovements(
+    @Req() req,
+    @Param('bankAccountId') bankAccountId: string,
+    @Query() query: AccountMovementsFilterDto,
+  ) {
+    return this.cashDay.accountMovements(
+      req.user.companyId,
+      bankAccountId,
+      query,
     );
   }
 
