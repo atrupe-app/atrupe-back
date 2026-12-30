@@ -21,6 +21,7 @@ type OrderRaw = {
 };
 
 type QuotationRaw = {
+  approvalPending?: unknown;
   id: string;
   companyId: string;
   sellerId: string;
@@ -490,6 +491,9 @@ export function transformOrderQuotation(
     totalValue: quotation.totalValue,
     contactSource: quotation.contactSource,
     quickSale: quotation.quickSale || false,
+    // A aprovação que ficou pela metade (29/12/2026): a tela avisa e
+    // oferece tentar de novo; nulo, nada pendente
+    approvalPending: quotation.approvalPending ?? null,
     serie: transformOrderSeries(quotation.series, quotation.quotationNumber),
     seller: transformOrderSeller(quotation.seller),
     contact: transformOrderContact(quotation.contact),

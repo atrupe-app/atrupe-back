@@ -10,6 +10,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
+import { Cron } from '@nestjs/schedule';
 import {
   Prisma,
   QuotationStatus,
@@ -91,6 +92,9 @@ export const INACTIVE_PRODUCT_ITEMS =
 
 // A conta a pagar do terceirizado avulso (T-3): fora da conta "tem
 // financeiro?" da venda, que decide se gera receber e pagar no pedido
+// A aprovação pela metade tenta de novo sozinha por estes dias, em lotes
+const APPROVAL_RETRY_DAYS = 7;
+const APPROVAL_RETRY_BATCH = 20;
 const OUTSOURCED = 'OUTSOURCED' as const;
 const NOT_OUTSOURCED = { not: OUTSOURCED };
 
@@ -883,9 +887,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
 
     // Fora da transação: uma falha aqui não desfaz a venda, e o reprocesso
     // cria o que faltar
-    for (const failure of await this.afterApproval(quotationId)) {
+    for (const failure of await this.afterApprovalTracked(quotationId)) {
       this.logger.error(
-        `${failure.step} não criado na aprovação do orçamento ${quotationId} (o reprocesso refaz): ${failure.message}`,
+        `${failure.step} não criado na aprovação do orçamento ${quotationId} (o sistema tenta de novo): ${failure.message}`,
       );
     }
 
@@ -1027,6 +1031,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
 
     const failed: ApprovalReprocessResult['failed'] =
       await this.afterApproval(quotationId);
+    await this.saveApprovalPending(quotationId, failed);
     for (const failure of failed) {
       this.logger.error(
         `Reprocesso da aprovação do orçamento ${quotationId}: ${failure.step}: ${failure.message}`,
@@ -1091,6 +1096,88 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       outsourcedPayables,
       productionProject,
     };
+  }
+
+  /**
+   * Os passos de depois da aprovação, sem falha silenciosa (Maicol,
+   * 29/12/2026): o que falhou é tentado mais uma vez na hora; o que continuar
+   * faltando fica registrado no orçamento, com o motivo, para a tarefa
+   * agendada tentar de novo e a ordem de serviço avisar.
+   */
+  private async afterApprovalTracked(
+    quotationId: string,
+  ): Promise<ApprovalReprocessResult['failed']> {
+    let failed = await this.afterApproval(quotationId);
+    if (failed.length) failed = await this.afterApproval(quotationId);
+    await this.saveApprovalPending(quotationId, failed);
+    return failed;
+  }
+
+  /** Grava (ou limpa) a pendência da aprovação; não derruba quem chamou. */
+  private async saveApprovalPending(
+    quotationId: string,
+    failed: ApprovalReprocessResult['failed'],
+  ) {
+    try {
+      await this.prisma.quotation.update({
+        where: { id: quotationId },
+        data: {
+          approvalPending: failed.length
+            ? { at: new Date().toISOString(), failed }
+            : Prisma.DbNull,
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Pendência da aprovação do orçamento ${quotationId} não gravada: ${error.message}`,
+      );
+    }
+  }
+
+  /**
+   * Completa sozinho as aprovações que ficaram pela metade: a cada dez
+   * minutos, as vendas aprovadas com pendência registrada nos últimos
+   * `APPROVAL_RETRY_DAYS` dias tentam de novo os passos que faltam. Cada
+   * passo é idempotente, então rodar de novo não duplica nada.
+   */
+  @Cron('*/10 * * * *', { name: 'approval-pending-retry' })
+  async retryPendingApprovals(now = new Date()) {
+    const since = new Date(now.getTime() - APPROVAL_RETRY_DAYS * 86_400_000);
+    let pending: { id: string }[] = [];
+    try {
+      pending = await this.prisma.quotation.findMany({
+        where: {
+          status: QuotationStatus.APPROVED,
+          approvalPending: { not: Prisma.DbNull },
+          // Pela data da ordem, e não pela do orçamento: gravar a pendência
+          // de novo mexe no `updatedAt` e a janela nunca fecharia
+          order: {
+            is: {
+              createdAt: { gte: since },
+              status: { not: OrderStatus.CANCELED },
+            },
+          },
+        },
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+        take: APPROVAL_RETRY_BATCH,
+      });
+    } catch (error) {
+      this.logger.error(`Aprovações pendentes não lidas: ${error.message}`);
+      return { tried: 0, completed: 0 };
+    }
+    let completed = 0;
+    for (const { id } of pending) {
+      const failed = await this.afterApproval(id);
+      await this.saveApprovalPending(id, failed);
+      if (!failed.length) completed++;
+    }
+    if (pending.length) {
+      this.logger.log(
+        `Aprovações pendentes: ${completed} de ${pending.length} completadas`,
+      );
+    }
+    return { tried: pending.length, completed };
   }
 
   /**
@@ -2480,9 +2567,9 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     );
     if (!order) return { released: false };
 
-    for (const failure of await this.afterApproval(quotationId)) {
+    for (const failure of await this.afterApprovalTracked(quotationId)) {
       this.logger.error(
-        `${failure.step} não criado na liberação da venda ${quotationId} (o reprocesso refaz): ${failure.message}`,
+        `${failure.step} não criado na liberação da venda ${quotationId} (o sistema tenta de novo): ${failure.message}`,
       );
     }
 

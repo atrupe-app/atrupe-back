@@ -1704,6 +1704,9 @@ model Quotation {
   clientId          String?
   companyId         String
   status            QuotationStatus      @default(OPEN)
+  /// Os passos de depois da aprovação que falharam, com o motivo:
+  /// { at, failed: [{ step, message }] }. Nulo, nada pendente (29/12/2026)
+  approvalPending   Json?
   totalValue        Float                @default(0)
   dueDate           DateTime?
   approvedAt        DateTime?

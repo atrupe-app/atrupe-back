@@ -25,7 +25,7 @@ import {
   ConflictException,
   Logger,
 } from '@nestjs/common';
-import { QuotationStatus, OrderStatus } from '@prisma/client';
+import { Prisma, QuotationStatus, OrderStatus } from '@prisma/client';
 
 // A reserva do bem único tem os testes dela (rental-item.spec): aqui a
 // trava e a conferência não fazem nada
@@ -99,6 +99,7 @@ const createMockPrismaService = () => ({
   quotation: {
     findUnique: jest.fn(),
     update: jest.fn(),
+    findMany: jest.fn(),
   },
   company: {
     findUnique: jest.fn(),
@@ -1469,7 +1470,13 @@ describe('QuotationWorkflowService', () => {
           },
         ],
       });
-      expect(prisma.quotation.update).not.toHaveBeenCalled();
+      // O orçamento só é tocado para limpar a pendência (29/12/2026): status
+      // e data de aprovação continuam como estavam
+      expect(prisma.quotation.update).toHaveBeenCalledTimes(1);
+      expect(prisma.quotation.update).toHaveBeenCalledWith({
+        where: { id: mockQuotationId },
+        data: { approvalPending: Prisma.DbNull },
+      });
       expect(prisma.quotationHistory.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           action: 'APPROVAL_REPROCESSED',
@@ -1705,6 +1712,90 @@ describe('QuotationWorkflowService', () => {
       expect(result.failed).toEqual([
         { step: 'productionStages', message: 'banco fora' },
       ]);
+      // Sem falha silenciosa (29/12/2026): o que faltou fica no orçamento
+      expect(prisma.quotation.update).toHaveBeenCalledWith({
+        where: { id: mockQuotationId },
+        data: {
+          approvalPending: {
+            at: expect.any(String),
+            failed: [{ step: 'productionStages', message: 'banco fora' }],
+          },
+        },
+      });
+    });
+  });
+
+  describe('aprovação pela metade completa sozinha (29/12/2026)', () => {
+    let after: jest.SpyInstance;
+
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      after = jest.spyOn(service as any, 'afterApproval');
+    });
+
+    it('tenta de novo as vendas com pendência e limpa a que completou', async () => {
+      prisma.quotation.findMany.mockResolvedValue([
+        { id: 'q-1' },
+        { id: 'q-2' },
+      ]);
+      after
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ step: 'productionProject', message: 'x' }]);
+
+      const result = await service.retryPendingApprovals(
+        new Date('2026-12-30T12:00:00Z'),
+      );
+
+      expect(result).toEqual({ tried: 2, completed: 1 });
+      const where = prisma.quotation.findMany.mock.calls[0][0].where;
+      expect(where.status).toBe(QuotationStatus.APPROVED);
+      expect(where.order.is.createdAt.gte).toEqual(
+        new Date('2026-12-23T12:00:00Z'),
+      );
+      expect(where.order.is.status).toEqual({ not: OrderStatus.CANCELED });
+      expect(prisma.quotation.update).toHaveBeenNthCalledWith(1, {
+        where: { id: 'q-1' },
+        data: { approvalPending: Prisma.DbNull },
+      });
+      expect(prisma.quotation.update).toHaveBeenNthCalledWith(2, {
+        where: { id: 'q-2' },
+        data: {
+          approvalPending: {
+            at: expect.any(String),
+            failed: [{ step: 'productionProject', message: 'x' }],
+          },
+        },
+      });
+    });
+
+    it('sem pendência, não roda nada; a leitura que falha não derruba a tarefa', async () => {
+      prisma.quotation.findMany.mockResolvedValueOnce([]);
+      expect(await service.retryPendingApprovals()).toEqual({
+        tried: 0,
+        completed: 0,
+      });
+      prisma.quotation.findMany.mockRejectedValueOnce(new Error('banco fora'));
+      expect(await service.retryPendingApprovals()).toEqual({
+        tried: 0,
+        completed: 0,
+      });
+      expect(after).not.toHaveBeenCalled();
+    });
+
+    it('na aprovação, o passo que falha é tentado mais uma vez antes de virar pendência', async () => {
+      after
+        .mockResolvedValueOnce([{ step: 'productionStages', message: 'x' }])
+        .mockResolvedValueOnce([]);
+
+      const failed = await (service as any).afterApprovalTracked('q-1');
+
+      expect(after).toHaveBeenCalledTimes(2);
+      expect(failed).toEqual([]);
+      expect(prisma.quotation.update).toHaveBeenCalledWith({
+        where: { id: 'q-1' },
+        data: { approvalPending: Prisma.DbNull },
+      });
     });
   });
 

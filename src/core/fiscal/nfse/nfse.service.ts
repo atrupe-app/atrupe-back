@@ -3100,14 +3100,21 @@ export class NfseService {
    */
   private readonly PDF_LOOKUP_TIMEOUT_MS = 12000;
 
-  private async resolveNfsePdf(nfse: {
-    id: string;
-    companyId: string;
-    rpsNumero: number;
-    rpsSerie: string;
-    ambiente: number;
-    invoicyConfigId?: string | null;
-  }): Promise<Buffer | null> {
+  // No e-mail ninguém está olhando a tela esperar: vale dar ao provedor o
+  // tempo que ele precisa, porque o anexo é o que o destinatário quer.
+  private readonly PDF_EMAIL_TIMEOUT_MS = 30000;
+
+  private async resolveNfsePdf(
+    nfse: {
+      id: string;
+      companyId: string;
+      rpsNumero: number;
+      rpsSerie: string;
+      ambiente: number;
+      invoicyConfigId?: string | null;
+    },
+    timeoutMs: number = this.PDF_LOOKUP_TIMEOUT_MS,
+  ): Promise<Buffer | null> {
     let timer: NodeJS.Timeout | undefined;
 
     try {
@@ -3127,13 +3134,13 @@ export class NfseService {
       const responses = await Promise.race([
         consulta,
         new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), this.PDF_LOOKUP_TIMEOUT_MS);
+          timer = setTimeout(() => resolve(null), timeoutMs);
         }),
       ]);
 
       if (!responses) {
         this.logger.warn(
-          `Consulta do PDF da NFS-e ${nfse.id} passou de ${this.PDF_LOOKUP_TIMEOUT_MS}ms; ` +
+          `Consulta do PDF da NFS-e ${nfse.id} passou de ${timeoutMs}ms; ` +
             'respondendo com o link do portal.',
         );
         return null;
@@ -3252,15 +3259,41 @@ export class NfseService {
     // A ação se chama "Enviar PDF/XML por e-mail" e não anexava nenhum dos
     // dois: o XML ficava de fora (hasXml fixo em false) e o PDF ia só como
     // link. O XML segue anexado como na NF-e, já decodificado.
-    const attachments = nfse.xmlRetorno
-      ? [
-          {
-            filename: `NFSe_${nfse.numero}_${nfse.serie}.xml`,
-            content: this.decodeXmlRetorno(nfse.xmlRetorno),
-            contentType: 'application/xml',
-          },
-        ]
-      : [];
+    //
+    // O link do PDF (DocPDFDownload) é página de portal com reCAPTCHA, não
+    // arquivo: quem recebia abria a página, não conseguia o PDF e pedia o
+    // arquivo de volta a quem emitiu (GEN/Carbel, 22/12/2026). O PDF vai
+    // anexado, buscado no provedor como no botão "Ver PDF"; o link só
+    // aparece quando o provedor não devolve os bytes.
+    const pdf = await this.resolveNfsePdf(nfse, this.PDF_EMAIL_TIMEOUT_MS);
+
+    if (!pdf) {
+      this.logger.warn(
+        `NFS-e ${nfse.id}: e-mail sai sem o PDF anexado, só com o link do portal.`,
+      );
+    }
+
+    const attachments: {
+      filename: string;
+      content: string | Buffer;
+      contentType: string;
+    }[] = [];
+
+    if (pdf) {
+      attachments.push({
+        filename: `NFSe_${nfse.numero}_${nfse.serie}.pdf`,
+        content: pdf,
+        contentType: 'application/pdf',
+      });
+    }
+
+    if (nfse.xmlRetorno) {
+      attachments.push({
+        filename: `NFSe_${nfse.numero}_${nfse.serie}.xml`,
+        content: this.decodeXmlRetorno(nfse.xmlRetorno),
+        contentType: 'application/xml',
+      });
+    }
 
     await this.mailService.sendEmail(
       recipients,
@@ -3273,9 +3306,12 @@ export class NfseService {
         serie: nfse.serie,
         chaveAcesso: nfse.codigoVerificacao || '',
         valorTotal,
-        danfeUrl: nfse.pdfUrl || '',
-        hasDanfe: !!nfse.pdfUrl,
-        hasXml: attachments.length > 0,
+        documentoLabel: 'NFS-e',
+        danfeLabel: 'DANFSe',
+        hasDanfeAnexo: !!pdf,
+        danfeUrl: pdf ? '' : nfse.pdfUrl || '',
+        hasDanfe: !pdf && !!nfse.pdfUrl,
+        hasXml: !!nfse.xmlRetorno,
       },
       attachments,
     );
