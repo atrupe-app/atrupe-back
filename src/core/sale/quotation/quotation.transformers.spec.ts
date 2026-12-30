@@ -134,6 +134,29 @@ describe('Quotation Transformers', () => {
         phoneNumber: '11999998888',
       });
     });
+
+    it('usa o celular do cliente e, sem ele, o telefone', () => {
+      const base = {
+        id: 'client-1',
+        type: 'PJ',
+        name: 'Cliente ABC',
+        status: 'ACTIVE',
+        cnpj: null,
+        cpf: null,
+        email: null,
+      };
+      expect(
+        transformClient({ ...base, phone: '1133334444', mobile: '11999990000' })
+          .phoneNumber,
+      ).toBe('11999990000');
+      expect(
+        transformClient({ ...base, phone: '1133334444', mobile: null })
+          .phoneNumber,
+      ).toBe('1133334444');
+      expect(
+        transformClient({ ...base, phone: null, mobile: '' }).phoneNumber,
+      ).toBeNull();
+    });
   });
 
   describe('transformDeliveryInfo', () => {
@@ -724,6 +747,19 @@ describe('Quotation Transformers', () => {
       expect(result.status).toBe('DRAFT');
       expect(result.orderId).toBeNull();
       expect(result.quickSale).toBe(false);
+    });
+
+    it('devolve a fase da negociação no formato da lista, ou nulo', () => {
+      expect(transformQuotationToResponse(baseQuotation).tag).toBeNull();
+      const result = transformQuotationToResponse({
+        ...baseQuotation,
+        tag: { id: 'tag-1', title: 'Em negociação', color: '#F79009' },
+      });
+      expect(result.tag).toEqual({
+        id: 'tag-1',
+        text: 'Em negociação',
+        color: '#F79009',
+      });
     });
 
     it('should mark quotation as OVERDUE when past dueDate and status DONE', () => {
