@@ -209,14 +209,23 @@ describe('payroll-math', () => {
     // 13º e férias levam o INSS da empresa e o FGTS (decisão do PO, 14/10)
     const RATES = { inss: 8, inssEmployer: 20, fgts: 8 };
 
-    it('INSS, INSS da empresa e FGTS pela alíquota; 13º e férias 1/12 com os encargos da empresa', () => {
+    it('INSS, INSS da empresa e FGTS pela alíquota; 13º 1/12 e férias só o terço, com os encargos da empresa', () => {
       expect(chargesOf('CLT', 500000, RATES)).toEqual({
         INSS: { increase: 40000, discount: 40000 },
         INSS_EMPLOYER: { increase: 100000, discount: 0 },
         FGTS: { increase: 40000, discount: 0 },
         THIRTEENTH: { increase: 53333, discount: 0 },
-        VACATION: { increase: 53333, discount: 0 },
+        VACATION: { increase: 17778, discount: 0 },
       });
+    });
+
+    // Os valores da tela do legado (30/12/2026): com o FGTS de 8 % e sem o
+    // INSS da empresa, as férias de R$ 5.000,00 são R$ 150,00 e as de
+    // R$ 3.000,00 são R$ 90,00, o terço de 1/12 do salário mais o FGTS
+    it('as férias são o terço, como no legado: 150,00 para 5.000,00 e 90,00 para 3.000,00', () => {
+      const simples = { ...RATES, inssEmployer: 0 };
+      expect(chargesOf('CLT', 500000, simples)!.VACATION.increase).toBe(15000);
+      expect(chargesOf('CLT', 300000, simples)!.VACATION.increase).toBe(9000);
     });
 
     it('no Simples, o INSS da empresa é zero e o 13º leva só o FGTS', () => {
