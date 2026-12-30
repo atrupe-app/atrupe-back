@@ -148,15 +148,35 @@ const QUOTATION_SELECT = {
       },
       snapshot: { select: { data: true } },
       lines: {
-        where: { kind: 'PROCESS' },
+        // O processo acrescentado no item e o complemento (23/12/2026): o
+        // complemento com etapa de produção também vira tarefa do setor dele
+        where: {
+          OR: [
+            { kind: 'PROCESS' },
+            { kind: 'PART', product: { isComplement: true } },
+          ],
+        },
         orderBy: { createdAt: 'asc' },
         select: {
           id: true,
+          kind: true,
           name: true,
           sector: true,
           resolved: true,
           process: {
             select: { taskType: true, sectorId: true, setupMinutes: true },
+          },
+          product: {
+            select: {
+              items: {
+                orderBy: { position: 'asc' },
+                take: 1,
+                select: { sector: { select: { id: true, name: true } } },
+              },
+              complementProcess: {
+                select: { taskType: true, setupMinutes: true },
+              },
+            },
           },
         },
       },
@@ -906,6 +926,38 @@ export class ProductionProjectService {
       // O processo acrescentado no item: uma etapa a mais, sobre a base
       const base = planStages.find((stage) => !stage.dependsOn.length);
       for (const line of item.lines) {
+        if (line.kind === 'PART') {
+          // O complemento: a etapa é a do cadastro dele; sem etapa (um
+          // pedágio), não vai à produção. Os recursos vêm da composição do
+          // processo dele, com o que estiver cadastrado (30/12/2026)
+          const stage = line.product?.items[0]?.sector;
+          if (!stage) continue;
+          const own = line.product?.complementProcess;
+          const resources = Array.isArray(line.resolved)
+            ? (line.resolved as unknown as { lineId?: string }[])
+            : [];
+          planStages.push({
+            blockId: `line:${line.id}`,
+            name: line.name,
+            sector: stage.name,
+            sectorId: stage.id,
+            taskType: own?.taskType ?? stage.name,
+            dependsOn: base ? [base.blockId] : [],
+            baseBlockId: base?.blockId ?? null,
+            fields: [],
+            note: null,
+            setupMinutes: own?.setupMinutes ?? 0,
+            lines: resources.every((row) => !!row?.lineId)
+              ? (resources as unknown as PlanStage['lines'])
+              : [],
+            // O processo escolhido no pedido é trabalho do setor dele mesmo
+            // sem recursos (vende pelo preço de venda, a composição ainda
+            // não foi aprovada): a etapa sem linhas não pode sumir
+            // (29/12/2026)
+            emptyBlock: true,
+          });
+          continue;
+        }
         planStages.push({
           blockId: `line:${line.id}`,
           name: line.name,

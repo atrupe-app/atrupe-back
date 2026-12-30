@@ -1,5 +1,14 @@
-import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
-import { IsDateString, IsOptional } from 'class-validator';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { IsDateString, IsIn, IsOptional, IsString } from 'class-validator';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../../core/auth/guards/jwt.guard';
 import { PermissionsGuard } from '../../core/auth/abac/permissions.guard';
@@ -11,6 +20,7 @@ import {
 } from '../../core/auth/abac/money-fields.decorator';
 import { AbacService } from '../../core/auth/abac/abac.service';
 import { DashboardService } from './dashboard.service';
+import { SuspiciousService, VERDICTS, Verdict } from './suspicious.service';
 
 export class DashboardPeriodDto {
   @IsOptional()
@@ -20,6 +30,14 @@ export class DashboardPeriodDto {
   @IsOptional()
   @IsDateString()
   endDate?: string;
+}
+
+export class SuspiciousReviewDto {
+  @IsString()
+  key: string;
+
+  @IsIn(VERDICTS)
+  verdict: Verdict;
 }
 
 /**
@@ -32,7 +50,36 @@ export class DashboardController {
   constructor(
     private readonly dashboard: DashboardService,
     private readonly abac: AbacService,
+    private readonly suspiciousService: SuspiciousService,
   ) {}
+
+  // As ações a conferir: só o administrador vê e responde (24/12/2026)
+  private adminOf(req: Request) {
+    const user = (req as any).user;
+    if (!user?.isAdmin) {
+      throw new ForbiddenException(
+        'Só o administrador vê as ações a conferir.',
+      );
+    }
+    return user;
+  }
+
+  @Get('suspicious')
+  @MoneyFields('amount')
+  suspicious(@Req() req: Request) {
+    return this.suspiciousService.list(this.adminOf(req).companyId);
+  }
+
+  @Post('suspicious/review')
+  reviewSuspicious(@Req() req: Request, @Body() dto: SuspiciousReviewDto) {
+    const user = this.adminOf(req);
+    return this.suspiciousService.review(
+      user.companyId,
+      { id: user.userId, name: user.name },
+      dto.key,
+      dto.verdict,
+    );
+  }
 
   @Get('finance')
   @ValuesOnly()

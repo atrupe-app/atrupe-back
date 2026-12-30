@@ -14,6 +14,7 @@ export const PDF_COMPANY_SELECT = {
   mobile: true,
   siteUrl: true,
   logoUrl: true,
+  headerImageUrl: true,
   // A cor da marca da emissora: a faixa do cabeçalho da proposta
   theme: true,
   textBeforeItems: true,

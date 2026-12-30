@@ -36,8 +36,15 @@ describe('ProductionStageService: etapas das agendas da empresa', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         update: jest.fn(),
       },
-      companySector: { count: jest.fn().mockResolvedValue(1) },
+      companySector: {
+        count: jest.fn().mockResolvedValue(1),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       productionProject: { count: jest.fn().mockResolvedValue(0) },
+      // O nome do gerenciador de cada setor (26/12/2026)
+      productionManager: { findMany: jest.fn().mockResolvedValue([]) },
+      // O histórico das ações na etapa (26/12/2026)
+      productionItemStageHistory: { create: jest.fn(), createMany: jest.fn() },
       productionItemStage: {
         findFirst: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
@@ -661,8 +668,9 @@ describe('ProductionStageService: etapas das agendas da empresa', () => {
           doneByName: null,
         }),
       });
-      // Sem concluir, o nome nem é buscado
-      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+      // O nome é buscado também sem concluir: o histórico grava quem fez
+      // cada ação (26/12/2026)
+      expect(prisma.user.findUnique).toHaveBeenCalledTimes(1);
     });
 
     it('concluir tudo busca o nome uma vez e grava em todas as etapas', async () => {

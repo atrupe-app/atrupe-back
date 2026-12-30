@@ -446,7 +446,11 @@ describe('AiOperationalQueryService', () => {
         id: 'payable-installment-1',
         titleId: 'payable-1',
         amount: 80,
-        party: { id: 'supplier-1', name: 'Fornecedor teste' },
+        party: {
+          id: 'supplier-1',
+          name: 'Fornecedor teste',
+          url: '/cadastros/fornecedores/supplier-1/financeiro',
+        },
       }),
     );
     expect(prisma.payableInstallment.findMany).toHaveBeenCalledWith(

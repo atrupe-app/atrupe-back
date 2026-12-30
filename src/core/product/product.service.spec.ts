@@ -12,6 +12,7 @@ describe('ProductService.update', () => {
       findFirst: jest.fn(),
       update: jest.fn(),
     },
+    process: { updateMany: jest.fn() },
     productItem: { deleteMany: jest.fn() },
     quotationProductItem: { deleteMany: jest.fn() },
   };
@@ -32,6 +33,15 @@ describe('ProductService.update', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('o nome é um só: mudar o do cadastro muda o do processo dele (29/12/2026)', async () => {
+    await service.update('produto-1', { name: 'Bainha' } as any);
+
+    expect(prisma.process.updateMany).toHaveBeenCalledWith({
+      where: { complementProductId: 'produto-1' },
+      data: { name: 'Bainha' },
+    });
   });
 
   it('corpo sem itens não apaga itens nem composições das O.S.', async () => {

@@ -2,6 +2,7 @@ import { ApiProperty, PartialType } from '@nestjs/swagger';
 import {
   AssetCostNature,
   AssetKind,
+  AssetRegisterType,
   AssetUnit,
   AssetYieldUnit,
 } from '@prisma/client';
@@ -90,6 +91,11 @@ export class CreateAssetDto {
   @ApiProperty({ enum: AssetKind })
   kind: AssetKind;
 
+  @IsOptional()
+  @IsEnum(AssetRegisterType, { message: 'Tipo de patrimônio inválido' })
+  @ApiProperty({ required: false, enum: AssetRegisterType })
+  registerType?: AssetRegisterType;
+
   @IsUUID('all', { message: 'Setor não encontrado' })
   @ApiProperty()
   sectorId: string;
@@ -123,6 +129,40 @@ export class CreateAssetDto {
   @IsUUID('all', { message: 'Grupo não encontrado' })
   @ApiProperty({ required: false })
   groupId?: string | null;
+}
+
+/** Duplicar um patrimônio (Maicol, 24/12/2026) */
+export class DuplicateAssetDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Informe o nome do novo patrimônio' })
+  @MaxLength(120)
+  @ApiProperty()
+  name: string;
+
+  /// Liga a cópia ao original: os dois passam a ter um custo e um preço só
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  link?: boolean;
+
+  /// O ok para levar as composições do original para o grupo
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  confirmed?: boolean;
+}
+
+/** Ligar dois equipamentos equivalentes (Maicol, 24/12/2026) */
+export class LinkAssetDto {
+  @IsUUID('all', { message: 'Equipamento não encontrado' })
+  @ApiProperty()
+  otherId: string;
+
+  /// O ok para levar as composições para os dois equipamentos juntos
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({ required: false })
+  confirmed?: boolean;
 }
 
 export class UpdateAssetDto extends PartialType(CreateAssetDto) {

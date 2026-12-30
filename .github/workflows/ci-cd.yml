@@ -8,6 +8,25 @@ on:
       # A versão beta (plano de 02/12/2026): o dev num SHA fixo, sobre o banco
       # da produção. O push desta branch publica a API do beta.
       - beta
+  # O PR para o dev passa pelas mesmas checagens antes do merge (28/12/2026):
+  # build-and-test, migrate-diff e beta-compat são as checagens obrigatórias
+  # da regra do dev no GitHub. No PR só elas rodam; imagem e deploy ficam
+  # para o push no dev, que vem do merge.
+  pull_request:
+    branches:
+      - dev
+
+# O token da CI só lê, a não ser nos jobs que declaram mais (as imagens
+# escrevem no GHCR). Os jobs que rodam o código do PR (npm ci, testes) não
+# recebem segredo nem token com escrita.
+permissions:
+  contents: read
+
+# No PR, um push novo cancela a rodada anterior do mesmo PR. No push em
+# dev/main/beta o grupo é a própria execução, e nada se cancela.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.run_id }}
+  cancel-in-progress: true
 
 env:
   REGISTRY: ghcr.io
@@ -18,12 +37,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Dois commits: no PR, o HEAD é o merge com o dev, e HEAD^1 é o dev.
+          fetch-depth: 2
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24.22.1
           cache: 'npm'
       - run: npm ci
+      # ESLint (com o Prettier) só nos arquivos que o PR muda, como se faz à
+      # mão antes de cada commit: a árvore inteira tem pendências antigas.
+      - name: ESLint nos arquivos do PR
+        if: github.event_name == 'pull_request'
+        run: |
+          mapfile -t ARQUIVOS < <(git diff --name-only --diff-filter=ACMR HEAD^1 HEAD -- 'src/*.ts' 'test/*.ts')
+          if [ ${#ARQUIVOS[@]} -eq 0 ]; then
+            echo "Nenhum arquivo .ts de src/ ou test/ no PR."
+            exit 0
+          fi
+          printf '%s\n' "${ARQUIVOS[@]}"
+          node node_modules/eslint/bin/eslint.js "${ARQUIVOS[@]}"
       - run: npm run build
       # Os tipos do projeto inteiro, specs incluídos (o build não checa os
       # specs). Pede 1,8 GB de heap (01/12/2026), e o padrão do runner é 2 GB.
@@ -43,14 +78,14 @@ jobs:
   # descartável, o SQL que falta para as migrations chegarem ao schema.prisma
   # e o compara com a linha de base versionada (prisma/migrate-diff-baseline.sql:
   # os desvios antigos e conhecidos). Linha a mais é migration faltando.
+  # Aplicar todas as migrations no banco descartável também barra migration
+  # com SQL quebrado.
   #
-  # AVISO: a linha de base ainda não existe. Até ela ser versionada (a partir do
-  # diff completo que este job imprime), o job só avisa; e o continue-on-error
-  # mantém qualquer falha dele sem barrar o pipeline. Com a linha de base no
-  # repositório, tire o continue-on-error para o job barrar o build da imagem.
+  # A linha de base saiu do diff do dev 932a97a5 (28/12/2026), com 4 desvios
+  # antigos. Desde então o job barra: no PR (checagem obrigatória) e no push
+  # (a imagem do homolog depende dele).
   migrate-diff:
     runs-on: ubuntu-latest
-    continue-on-error: true
     services:
       postgres:
         image: postgres:15-alpine
@@ -71,6 +106,8 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shadow
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -97,8 +134,8 @@ jobs:
         run: |
           BASELINE=prisma/migrate-diff-baseline.sql
           if [ ! -f "$BASELINE" ]; then
-            echo "::warning title=migrate diff sem linha de base::$BASELINE ainda não existe: este job só avisa. Gere a linha de base com o diff completo impresso no passo anterior (só os desvios antigos e conhecidos), versione o arquivo e tire o continue-on-error do job migrate-diff."
-            exit 0
+            echo "::error title=migrate diff sem linha de base::$BASELINE não existe. Ela guarda os desvios antigos e conhecidos entre as migrations e o schema.prisma; sem ela o job não sabe o que é migration faltando."
+            exit 1
           fi
           # Compara sem CR, espaço no fim de linha nem linhas vazias.
           normalize() { sed -e 's/\r$//' -e 's/[[:space:]]*$//' "$1" | grep -v '^$' || true; }
@@ -164,12 +201,7 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     environment: Test
-    # Um deploy de homolog por vez, sem cancelar o que começou. Cada ambiente
-    # tem o seu grupo: num grupo cabem um job rodando e um pendente, e o job
-    # que chega cancela o pendente. Com um grupo só para os dois, um push em
-    # dev cancelaria o deploy de produção que estava na fila. Homolog e
-    # produção fazem checkout na mesma pasta da VPS (/home/ubuntu/atrupe-back):
-    # quem põe um depois do outro é a trava (flock) no começo do script.
+    # Um deploy de homolog por vez, sem cancelar o que começou.
     concurrency:
       group: vps-deploy-homolog
       cancel-in-progress: false
@@ -177,107 +209,32 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Set lower case owner and repo names
-        run: |
-          echo "GHCR_IMAGE=ghcr.io/${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+      # Desde 28/12/2026 a chave do ambiente Test está presa, no authorized_keys
+      # da VPS, ao script fixo /home/ubuntu/homolog-deploy/deploy.sh
+      # (restrict,command=...). Ela não roda outro comando: o que vai abaixo
+      # depois do host é ignorado pela VPS. O script faz backup do banco do
+      # homolog, baixa a imagem :dev e sobe o stack atrupe-dev com a cópia do
+      # docker-stack.dev.yml que fica na VPS, na rede atrupe_homolog.
+      # A entrada padrão leva o GITHUB_TOKEN do job (pull no GHCR) e o usuário.
+      - name: Deploy via SSH (script fixo na VPS)
         env:
-          IMAGE_NAME: '${{ github.repository }}'
-
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USERNAME }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          script_stop: true
-          # O padrão da action é 10m; aqui cabem a espera pela trava (até
-          # 15 min) e o próprio deploy.
-          command_timeout: 30m
-          envs: GHCR_PAT,GHCR_USER,GHCR_IMAGE
-          script: |
-            set -Eeuo pipefail
-
-            # === UM DEPLOY POR VEZ NA VPS ===
-            # Homolog e produção fazem checkout na mesma pasta (dev e main). A
-            # trava fica na VPS, fora do repositório, e é solta quando este
-            # shell e os processos abertos por ele terminam.
-            exec 9>/home/ubuntu/atrupe-back.deploy.lock
-            flock -n 9 || echo "Outro deploy está usando a pasta da VPS: esperando a vez (até 15 min)."
-            flock -w 900 9 || { echo "A pasta da VPS continuou ocupada por 15 min: deploy interrompido."; exit 1; }
-
-            wait_for_service() {
-              SERVICE_NAME="$1"
-              TIMEOUT_SECONDS="${2:-240}"
-              END_TIME=$((SECONDS + TIMEOUT_SECONDS))
-
-              while [ "$SECONDS" -lt "$END_TIME" ]; do
-                UPDATE_STATE=$(docker service inspect "$SERVICE_NAME" --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{else}}completed{{end}}')
-                REPLICAS=$(docker service ls --filter "name=$SERVICE_NAME" --format '{{.Replicas}}' | head -1)
-                RUNNING_REPLICAS="${REPLICAS%/*}"
-                DESIRED_REPLICAS="${REPLICAS#*/}"
-
-                if [ "$UPDATE_STATE" = "completed" ] && [ "$RUNNING_REPLICAS" = "$DESIRED_REPLICAS" ] && [ "$DESIRED_REPLICAS" != "0" ]; then
-                  echo "Service $SERVICE_NAME updated successfully ($REPLICAS)."
-                  return 0
-                fi
-
-                if echo "$UPDATE_STATE" | grep -Eq 'rollback|paused'; then
-                  echo "Service $SERVICE_NAME update failed with state: $UPDATE_STATE"
-                  docker service ps "$SERVICE_NAME" --no-trunc
-                  return 1
-                fi
-
-                sleep 5
-              done
-
-              echo "Timed out waiting for $SERVICE_NAME to converge."
-              docker service ps "$SERVICE_NAME" --no-trunc
-              return 1
-            }
-
-            free_disk_if_needed() {
-              AVAILABLE_KB=$(df -Pk / | awk 'NR == 2 { print $4 }')
-              MIN_AVAILABLE_KB=5242880
-
-              if [ "$AVAILABLE_KB" -lt "$MIN_AVAILABLE_KB" ]; then
-                echo "Less than 5 GB free on /. Pruning Docker build cache before pulling the image."
-                docker builder prune -af || true
-              fi
-            }
-
-            # === BACKUP DO BANCO ANTES DO DEPLOY ===
-            BACKUP_DIR=/home/ubuntu/db-backups/dev
-            mkdir -p "$BACKUP_DIR"
-            BACKUP_FILE="$BACKUP_DIR/backup-$(date +%Y%m%d-%H%M%S).sql.gz"
-            POSTGRES_CONTAINER=$(docker ps --filter name=postgres --format '{{.Names}}' | grep dev | head -1 || true)
-            if [ -n "$POSTGRES_CONTAINER" ]; then
-              DB_USER=$(docker exec "$POSTGRES_CONTAINER" env | grep POSTGRES_USER | cut -d= -f2 | tr -d '[:space:]' || true)
-              DB_NAME=$(docker exec "$POSTGRES_CONTAINER" env | grep POSTGRES_DB | cut -d= -f2 | tr -d '[:space:]' || true)
-              docker exec "$POSTGRES_CONTAINER" pg_dump -U "${DB_USER:-postgres}" "${DB_NAME:-atrupeDbDev}" | gzip -c > "$BACKUP_FILE" \
-                && echo "✅ Backup salvo: $BACKUP_FILE" \
-                || echo "⚠️  Backup falhou — continuando deploy..."
-              ls -t "$BACKUP_DIR"/backup-*.sql.gz 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
-            else
-              echo "⚠️  Container postgres (dev) não encontrado — backup pulado..."
-            fi
-            # === ATUALIZAR REPOSITÓRIO LOCAL NA VPS ===
-            cd /home/ubuntu/atrupe-back || exit 1
-            git fetch origin
-            git checkout dev
-            git pull --ff-only
-
-            # === DEPLOY VIA DOCKER STACK ===
-            echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            free_disk_if_needed
-            docker pull "$GHCR_IMAGE":dev
-            export GHCR_IMAGE="$GHCR_IMAGE"
-            python3 scripts/prepare-stack.py docker-stack.dev.yml /home/ubuntu/atrupe-back/.env.dev | docker stack deploy -c - atrupe-dev --with-registry-auth
-            wait_for_service atrupe-dev_atrupe 240
-            docker image prune -f
-        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USERNAME: ${{ secrets.VPS_USERNAME }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           GHCR_PAT: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
-          GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Chave pública do servidor, para não aceitar outro no lugar dele.
+          echo "$VPS_HOST ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGcB0MeMidMu6UtF1wwMMR7L2lEK84reNYUd53rcO8kA" > ~/.ssh/known_hosts
+          printf '%s\n%s\n' "$GHCR_PAT" "$GHCR_USER" | ssh -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            "$VPS_USERNAME@$VPS_HOST" /home/ubuntu/homolog-deploy/deploy.sh
+          rm -f ~/.ssh/deploy_key
 
   smoke-test-homolog:
     needs: deploy-homolog
@@ -485,11 +442,12 @@ jobs:
 
   # A regra da seção 2.4: as migrações que o main não tem precisam continuar
   # legíveis e graváveis pelo main (scripts/check-beta-compat.mjs). Na branch
-  # beta, barra o build da imagem. No dev, só avisa: é o alerta de que a
-  # próxima atualização do beta pede uma ponte antes.
+  # beta, barra o build da imagem. No PR para o dev também barra (28/12/2026):
+  # migração que o main não lê precisa de uma ponte no main antes, e isso é
+  # decisão do dono da conta. No push em dev, só avisa.
   beta-compat:
-    if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/dev'
-    continue-on-error: ${{ github.ref != 'refs/heads/beta' }}
+    if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/dev' || github.event_name == 'pull_request'
+    continue-on-error: ${{ github.event_name == 'push' && github.ref != 'refs/heads/beta' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

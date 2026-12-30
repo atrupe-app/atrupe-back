@@ -1,11 +1,77 @@
 import { CostCriterion } from '@prisma/client';
-import { monthsUpTo, shiftMonth } from './months';
+import { monthOfDate, monthsUpTo, shiftMonth } from './months';
 
 /**
- * As despesas administrativas (DC-17, BC-T5, BC-T6): o realizado da conta no
+ * As despesas administrativas (DC-17, BC-T5, BC-T6): o pago da conta no
  * último mês completo e as médias de 3, 6 e 12 meses, e o custo mensal de
  * referência pelo critério da conta. Valores em centavos.
  */
+
+/** A parcela de um título do contas a pagar, com a conta do título. */
+export type ExpenseInstallment = {
+  accountId: string;
+  status: string;
+  dueDate: Date;
+  paidDate: Date | null;
+  provisionDate: Date | null;
+  amount: number;
+  paidAmount: number | null;
+  additionalFee: number | null;
+};
+
+export type AccountMovement = {
+  /** O pago por mês (AAAA-MM) */
+  byMonth: Map<string, number>;
+  /** O primeiro mês com pagamento */
+  firstMonth: string | null;
+  /** O vencido e não pago até hoje: só aviso, fora da média */
+  overdue: number;
+};
+
+/**
+ * O que entra na média de cada conta (Maicol, 24/12/2026): o valor pago,
+ * parcela por parcela, no mês em que foi paga. A parcela em aberto ou vencida
+ * não entra; a vencida soma no aviso de "vencido e não pago". A data do
+ * pagamento é a do fluxo financeiro: a da provisão (cartão) e, sem ela, a da
+ * baixa. O título cancelado não chega aqui.
+ */
+export const movementsOf = (
+  installments: ExpenseInstallment[],
+  today: Date,
+  untilMonth: string,
+) => {
+  const dayStart = new Date(today);
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const byAccount = new Map<string, AccountMovement>();
+  for (const row of installments) {
+    const movement = byAccount.get(row.accountId) ?? {
+      byMonth: new Map<string, number>(),
+      firstMonth: null,
+      overdue: 0,
+    };
+    byAccount.set(row.accountId, movement);
+    const owed = row.amount + (row.additionalFee || 0);
+    if (row.status === 'PAID' || row.status === 'PROVISIONED') {
+      const paidOn = row.provisionDate ?? row.paidDate;
+      if (!paidOn) continue;
+      const month = monthOfDate(paidOn);
+      if (month > untilMonth) continue;
+      movement.byMonth.set(
+        month,
+        (movement.byMonth.get(month) ?? 0) + Math.round(row.paidAmount ?? owed),
+      );
+      if (movement.firstMonth === null || month < movement.firstMonth) {
+        movement.firstMonth = month;
+      }
+    } else if (
+      (row.status === 'PENDING' || row.status === 'OVERDUE') &&
+      row.dueDate < dayStart
+    ) {
+      movement.overdue += Math.round(owed);
+    }
+  }
+  return byAccount;
+};
 
 export type ExpenseStats = {
   lastMonth: number | null;
@@ -15,9 +81,9 @@ export type ExpenseStats = {
 };
 
 /**
- * `byMonth` é o realizado da conta por mês; `firstMonth`, o primeiro mês com
- * lançamento nela. A média de N meses só existe com N meses de histórico
- * (antes disso, nula); o mês sem lançamento dentro do histórico conta zero.
+ * `byMonth` é o pago da conta por mês; `firstMonth`, o primeiro mês com
+ * pagamento nela. A média de N meses só existe com N meses de histórico
+ * (antes disso, nula); o mês sem pagamento dentro do histórico conta zero.
  */
 export const statsOf = (
   byMonth: Map<string, number>,

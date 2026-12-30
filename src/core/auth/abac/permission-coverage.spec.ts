@@ -44,6 +44,10 @@ const ROTAS_LIVRES: Record<string, string> = {
   'CompanyController.findAll': APOIO,
   'ConditionController.findInUse': APOIO,
   'ConditionController.findAvailable': APOIO,
+  'DashboardController.suspicious':
+    'ações a conferir: só o administrador da empresa, conferido na rota',
+  'DashboardController.reviewSuspicious':
+    'ações a conferir: só o administrador da empresa, conferido na rota',
   'ConditionController.findAll': APOIO,
   'ConditionController.findDownPayment': APOIO,
   'ConditionController.findOne': APOIO,

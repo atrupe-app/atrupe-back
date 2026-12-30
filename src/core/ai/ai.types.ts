@@ -46,12 +46,19 @@ export interface AiProviderResponse {
   }[];
 }
 
+/** O período que a consulta usou (AAAA-MM-DD), para a tela dizer qual foi. */
+export interface AiToolPeriod {
+  startDate?: string;
+  endDate?: string;
+}
+
 export interface AiToolExecutionResult {
   name: string;
   status: 'success' | 'denied' | 'error';
   content: unknown;
   /** A proposta criada pela ferramenta (propose_*) */
   action?: { id: string; type: string; summary: string };
+  period?: AiToolPeriod;
 }
 
 export interface AiRequestUser {

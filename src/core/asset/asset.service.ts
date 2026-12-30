@@ -38,6 +38,8 @@ import {
   ToggleAssetDto,
   UpdateAssetCostDto,
   UpdateAssetDto,
+  DuplicateAssetDto,
+  LinkAssetDto,
   UpdateAssetSetupDto,
 } from './dto/asset.dto';
 
@@ -438,6 +440,7 @@ export class AssetService {
         name: dto.name,
         imageUrl: dto.imageUrl || null,
         kind: dto.kind,
+        registerType: dto.registerType ?? null,
         sectorId: dto.sectorId,
         groupId: dto.groupId || null,
         detailed: dto.detailed,
@@ -464,6 +467,260 @@ export class AssetService {
       after: view,
     });
     return view;
+  }
+
+  /**
+   * Duplica o patrimônio (Maicol, 24/12/2026): a segunda máquina igual nasce
+   * com o cadastro, os custos e as configurações produtivas da primeira,
+   * sem a foto, as leituras e a venda. Com `link`, as duas ficam ligadas: um
+   * custo e um preço só, que é o grupo de bens equivalentes criado aqui (ou o
+   * grupo em que a primeira já está). Ligar pode levar as composições da
+   * primeira para o grupo, e isso pede o ok de quem grava; sem o ok, nada é
+   * criado.
+   */
+  async duplicate(
+    companyId: string,
+    userId: string,
+    id: string,
+    dto: DuplicateAssetDto,
+  ) {
+    const row = await this.findRow(companyId, id);
+    if (!row.active) bad('Reative o patrimônio antes de duplicar');
+    const name = dto.name.trim();
+    if (!name) bad('Informe o nome do novo patrimônio');
+    if (dto.link && !row.detailed) {
+      bad('Só o patrimônio que produz pode ser ligado a outro');
+    }
+
+    const copy = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.asset.create({
+        data: {
+          companyId,
+          name,
+          kind: row.kind,
+          registerType: row.registerType,
+          sectorId: row.sectorId,
+          detailed: row.detailed,
+          unit: row.unit,
+          monthlyProductivity: row.monthlyProductivity,
+          acquisitionDate: row.acquisitionDate,
+          acquisitionValue: row.acquisitionValue,
+          usefulLifeMonths: row.usefulLifeMonths,
+          residualPercent: row.residualPercent,
+          offset: row.offset ?? Prisma.DbNull,
+          digitalPrint: row.digitalPrint ?? Prisma.DbNull,
+        },
+        select: { id: true },
+      });
+      // As configurações primeiro: o custo por configuração aponta para elas
+      const setupOf = new Map<string, string>();
+      for (const setup of row.setups) {
+        const made = await tx.assetSetup.create({
+          data: {
+            assetId: created.id,
+            name: setup.name,
+            abbreviation: setup.abbreviation,
+            unit: setup.unit,
+            timePerUnit: setup.timePerUnit,
+            monthlyProductivity: setup.monthlyProductivity,
+            priceRule: setup.priceRule,
+            salePrice: setup.salePrice,
+            profit: setup.profit,
+          },
+          select: { id: true },
+        });
+        setupOf.set(setup.id, made.id);
+      }
+      const costs = await tx.assetCost.findMany({ where: { assetId: id } });
+      if (costs.length) {
+        await tx.assetCost.createMany({
+          data: costs.map((cost) => ({
+            assetId: created.id,
+            name: cost.name,
+            nature: cost.nature,
+            unitCost: cost.unitCost,
+            yieldAmount: cost.yieldAmount,
+            yieldUnit: cost.yieldUnit,
+            subCategoryId: cost.subCategoryId,
+            blocksSchedule: cost.blocksSchedule,
+            blockStart: cost.blockStart,
+            blockMinutes: cost.blockMinutes,
+            setupId: cost.setupId ? (setupOf.get(cost.setupId) ?? null) : null,
+          })),
+        });
+      }
+      return created;
+    });
+
+    if (dto.link) {
+      try {
+        await this.link(companyId, userId, id, {
+          otherId: copy.id,
+          confirmed: dto.confirmed,
+        });
+      } catch (error) {
+        // Sem o ok (ou sem afinidade), a cópia não fica
+        await this.prisma.asset.delete({ where: { id: copy.id } });
+        throw error;
+      }
+    }
+
+    const created = await this.findRow(companyId, copy.id);
+    if (created.detailed) await this.markAllocationOutdated(created.sectorId);
+    const view = await this.detailView(created);
+    await this.audit.record({
+      companyId,
+      userId,
+      entity: 'ASSET',
+      entityId: created.id,
+      action: 'CREATE',
+      after: view,
+    });
+    return view;
+  }
+
+  /**
+   * Os equipamentos ligados a este, e os equivalentes que dá para ligar
+   * (Maicol, 24/12/2026). Equivalente é o que justifica vender junto: mesmo
+   * tipo, mesmo setor, mesma unidade de venda e os mesmos modos de trabalho.
+   * A tela só mostra a ligação quando há o que ligar ou desligar: a partir
+   * do segundo equipamento equivalente.
+   */
+  async links(companyId: string, id: string) {
+    const row = await this.findRow(companyId, id);
+    if (!row.active || !row.detailed || !row.unit) {
+      return { linked: [], candidates: [] };
+    }
+    const others = await this.prisma.asset.findMany({
+      where: {
+        companyId,
+        active: true,
+        detailed: true,
+        id: { not: id },
+        unit: row.unit,
+        sectorId: row.sectorId,
+      },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        groupId: true,
+        registerType: true,
+        setups: { select: { name: true, unit: true } },
+      },
+    });
+    const me = { id: row.id, name: row.name, setups: row.setups };
+    const brief = (asset: { id: string; name: string }) => ({
+      id: asset.id,
+      name: asset.name,
+    });
+    return {
+      linked: others
+        .filter((other) => !!row.groupId && other.groupId === row.groupId)
+        .map(brief),
+      candidates: others
+        .filter(
+          (other) =>
+            (!row.groupId || other.groupId !== row.groupId) &&
+            other.registerType === row.registerType &&
+            !groupAffinityProblem(me, [other]),
+        )
+        .map(brief),
+    };
+  }
+
+  /**
+   * Liga dois equipamentos equivalentes: um custo e um preço só. Por baixo é
+   * o grupo de bens: o que um deles já tem, ou um novo com o nome do
+   * primeiro. A entrada do segundo leva as composições para os dois juntos,
+   * e isso pede o ok de quem grava; sem o ok, nada muda.
+   */
+  async link(companyId: string, userId: string, id: string, dto: LinkAssetDto) {
+    if (dto.otherId === id) bad('Escolha outro equipamento');
+    const [row, other] = await Promise.all([
+      this.findRow(companyId, id),
+      this.findRow(companyId, dto.otherId),
+    ]);
+    if (!row.active || !other.active) {
+      bad('Reative o patrimônio antes de ligar');
+    }
+    if (!row.detailed || !other.detailed || !row.unit) {
+      bad('Só o patrimônio que produz pode ser ligado a outro');
+    }
+    if (
+      row.unit !== other.unit ||
+      row.sectorId !== other.sectorId ||
+      row.registerType !== other.registerType
+    ) {
+      bad(
+        'Estes dois equipamentos não são equivalentes. Para ligar, eles precisam ter o mesmo tipo, o mesmo setor e a mesma unidade de venda',
+      );
+    }
+    if (row.groupId && other.groupId && row.groupId !== other.groupId) {
+      bad(
+        'Os dois já estão ligados a outros equipamentos. Desligue um deles antes',
+      );
+    }
+    if (row.groupId && row.groupId === other.groupId) {
+      return this.detailView(row);
+    }
+
+    let groupId = other.groupId ?? row.groupId;
+    let madeGroup = false;
+    const moved: string[] = [];
+    try {
+      if (!groupId) {
+        const taken = new Set(
+          (
+            await this.prisma.assetGroup.findMany({
+              where: { companyId },
+              select: { name: true },
+            })
+          ).map((group) => group.name.toLowerCase()),
+        );
+        let groupName = row.name;
+        for (let n = 2; taken.has(groupName.toLowerCase()); n += 1) {
+          groupName = `${row.name} (${n})`;
+        }
+        const group = await this.prisma.assetGroup.create({
+          data: {
+            companyId,
+            name: groupName,
+            unit: row.unit!,
+            sectorId: row.sectorId,
+          },
+          select: { id: true },
+        });
+        groupId = group.id;
+        madeGroup = true;
+      }
+      // Quem já está no grupo fica; o outro entra. É a entrada da segunda
+      // máquina que leva as composições para o grupo: o ok é de quem grava
+      for (const asset of [row, other]) {
+        if (asset.groupId === groupId) continue;
+        await this.update(companyId, userId, asset.id, {
+          groupId,
+          confirmed: dto.confirmed,
+        });
+        moved.push(asset.id);
+      }
+    } catch (error) {
+      // Nada fica pela metade: quem entrou sai pelo caminho normal, que
+      // devolve as composições a cada máquina
+      for (const assetId of moved) {
+        await this.update(companyId, userId, assetId, {
+          groupId: null,
+          confirmed: true,
+        }).catch(() => undefined);
+      }
+      if (madeGroup && groupId) {
+        await this.prisma.assetGroup
+          .delete({ where: { id: groupId } })
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+    return this.detailView(await this.findRow(companyId, id));
   }
 
   async update(
@@ -565,6 +822,9 @@ export class AssetService {
           ...(dto.name !== undefined && { name: dto.name }),
           ...(dto.imageUrl !== undefined && { imageUrl: dto.imageUrl || null }),
           ...(dto.kind !== undefined && { kind: dto.kind }),
+          ...(dto.registerType !== undefined && {
+            registerType: dto.registerType,
+          }),
           sectorId,
           groupId,
           detailed,
@@ -1179,6 +1439,7 @@ export class AssetService {
       name: row.name,
       imageUrl: row.imageUrl,
       kind: row.kind,
+      registerType: row.registerType,
       sector: row.sector?.name ?? null,
       sectorId: row.sectorId,
       groupId: row.groupId,

@@ -53,6 +53,7 @@ import {
   ProcessSimulationDto,
   UpdateProcessDto,
   UsualNextDto,
+  ClosedPriceDto,
 } from './dto/process.dto';
 import {
   computeAssembly,
@@ -65,6 +66,8 @@ import {
   normalizeName,
 } from './engine/formula';
 import { EngineAssembly, EngineBlock } from './engine/types';
+import { ClosedPrice, closedPriceOf } from './closed-price';
+import { ensureComplementProcesses } from './complement-process';
 import { BASE_RULES, mergeRules, rulesByPosition, rulesOf } from './sale-rules';
 
 export const PROCESS_NOT_FOUND = 'Processo não encontrado';
@@ -111,6 +114,20 @@ const LIST_INCLUDE = {
 } satisfies Prisma.ProcessInclude;
 
 type Measure = { quantity: number; width: number; height: number };
+
+/** A marca de complemento do processo: o produto e se já vende por ele. */
+const complementOf = (row: {
+  complementProductId: string | null;
+  complementApprovedAt: Date | null;
+  closedPrice: unknown;
+}) =>
+  row.complementProductId
+    ? {
+        productId: row.complementProductId,
+        approved: !!row.complementApprovedAt,
+        closedPrice: closedPriceOf(row.closedPrice),
+      }
+    : null;
 
 const bad = (message: string): never => {
   throw new BadRequestException(message);
@@ -245,6 +262,11 @@ export class ProcessService {
     filter: ProcessFilterDto,
     options: { onlyActive: boolean },
   ) {
+    // Todo complemento tem o processo dele (23/12/2026): o criado depois da
+    // subida para o PRO ganha o seu aqui, na leitura do cadastro
+    if (!options.onlyActive) {
+      await ensureComplementProcesses(this.prisma, companyId);
+    }
     const page = filter.page ?? 1;
     const limit = Math.min(filter.limit ?? 50, PROCESS_PAGE_LIMIT);
     const inactive = !options.onlyActive && filter.status === 'inativos';
@@ -288,6 +310,7 @@ export class ProcessService {
         incomplete:
           !row.lines.length || row.lines.some((line) => !line._count.options),
         isActive: row.isActive,
+        complement: complementOf(row),
         usedIn: linked.get(row.id)?.size ?? 0,
       })),
       page,
@@ -413,13 +436,40 @@ export class ProcessService {
     measure: Measure,
     fieldValues: { fieldId: string; value: number }[],
     followsBase: boolean,
+    /**
+     * `tolerant`: o custo conta com o que estiver cadastrado (Maicol,
+     * 30/12/2026). A linha sem recurso fica de fora da conta, em vez de
+     * derrubá-la, e a composição vazia dá custo zero. Serve para o processo
+     * que vende pelo preço tabelado: o preço não depende da composição, o
+     * custo sim. Sem `tolerant`, a regra de antes: linha sem recurso é erro.
+     */
+    options: { tolerant?: boolean } = {},
   ) {
-    const row = await this.findProcess(companyId, id);
+    const found = await this.findProcess(companyId, id);
     // Inativo não entra na venda (PAD-7); linha sem recurso é erro de
     // cadastro (IP-37)
-    if (!row.isActive) bad('Este processo está inativo');
-    if (!row.lines.length || row.lines.some((line) => !line.options.length)) {
+    if (!found.isActive) bad('Este processo está inativo');
+    const usable = found.lines.filter((line) => line.options.length);
+    if (
+      !options.tolerant &&
+      (!found.lines.length || usable.length !== found.lines.length)
+    ) {
       bad('Este processo tem linha sem recurso');
+    }
+    const row = options.tolerant ? { ...found, lines: usable } : found;
+    if (!row.lines.length) {
+      const instructions = row.sellerInstructions.trim();
+      return {
+        name: row.name,
+        sector: row.sector.name,
+        followsBaseDefault: row.afterBase === 'INHERIT',
+        instructions: instructions
+          ? [{ stage: row.name, text: instructions }]
+          : [],
+        price: 0,
+        cost: 0,
+        resolved: [],
+      };
     }
     const values = new Map<string, number>();
     for (const item of fieldValues) {
@@ -588,7 +638,7 @@ export class ProcessService {
   async update(companyId: string, id: string, dto: UpdateProcessDto) {
     const row = await this.prisma.process.findFirst({
       where: { id, companyId },
-      select: { id: true, rules: true },
+      select: { id: true, rules: true, complementProductId: true },
     });
     if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
 
@@ -610,7 +660,66 @@ export class ProcessService {
     if (dto.rules) data.rules = mergeRules(rulesOf(row.rules), dto.rules);
 
     await this.prisma.process.update({ where: { id }, data });
+    // O nome é um só: o cadastro de venda do processo acompanha (29/12/2026)
+    if (typeof data.name === 'string' && row.complementProductId) {
+      await this.prisma.product.update({
+        where: { id: row.complementProductId },
+        data: { name: data.name },
+      });
+    }
     return { id, affectedProducts: await this.affectedProducts(companyId, id) };
+  }
+
+  /**
+   * Passa a oferecer no pedido um processo que já existe (Maicol,
+   * 29/12/2026): complemento e processo são a mesma coisa, então quem já
+   * montou o processo não cadastra outro com o mesmo nome. O cadastro de
+   * venda (preço e tabelas) é criado pela tela e ligado aqui. Se a leitura
+   * da lista já tinha criado um processo vazio para esse cadastro, ele sai.
+   */
+  async offerInSale(companyId: string, id: string, productId: string) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: { id: true, complementProductId: true },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (row.complementProductId) {
+      bad('Este processo já é oferecido no pedido');
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, companyId, isComplement: true },
+      select: {
+        id: true,
+        complementProcess: {
+          select: { id: true, _count: { select: { lines: true } } },
+        },
+      },
+    });
+    if (!product) bad('Cadastro de venda do processo não encontrado');
+    const other = product!.complementProcess;
+    if (other && other._count.lines > 0) {
+      bad('Este cadastro de venda já é de outro processo montado');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      if (other) {
+        await tx.process.update({
+          where: { id: other.id },
+          data: { complementProductId: null, isActive: false },
+        });
+      }
+      await tx.process.update({
+        where: { id },
+        data: { complementProductId: productId, complementApprovedAt: null },
+      });
+    });
+    if (other) {
+      // O vazio criado sozinho não serve a ninguém: apaga; se algo ainda
+      // aponta para ele, fica inativo
+      await this.prisma.process
+        .delete({ where: { id: other.id } })
+        .catch(() => undefined);
+    }
+    return { id, productId };
   }
 
   /**
@@ -621,6 +730,97 @@ export class ProcessService {
     await this.processForWrite(companyId, id);
     await this.prisma.process.update({ where: { id }, data: { isActive } });
     return { id, isActive };
+  }
+
+  /**
+   * Aprova o processo do complemento para a venda, ou volta atrás (Maicol,
+   * 23/12/2026). Aprovado, o complemento vende pela conta do processo; sem
+   * aprovar, pelo preço e pelas tabelas do cadastro, como o produto com a
+   * composição em montagem. Só aprova o processo completo.
+   */
+  async setComplementApproval(
+    companyId: string,
+    id: string,
+    approved: boolean,
+  ) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: {
+        id: true,
+        complementProductId: true,
+        lines: { select: { _count: { select: { options: true } } } },
+      },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (!row.complementProductId) {
+      bad('Este processo não é de um complemento');
+    }
+    if (
+      approved &&
+      (!row.lines.length || row.lines.some((line) => !line._count.options))
+    ) {
+      bad(
+        'Monte a composição antes de cobrar por ela: ela precisa de pelo menos uma linha, e toda linha com recurso',
+      );
+    }
+    const updated = await this.prisma.process.update({
+      where: { id },
+      data: { complementApprovedAt: approved ? new Date() : null },
+      select: { id: true, complementApprovedAt: true },
+    });
+    return { id, approved: !!updated.complementApprovedAt };
+  }
+
+  /**
+   * Grava o valor fechado por faixa do complemento (23/12/2026); sem
+   * faixas, a tabela sai e o complemento volta ao preço de antes.
+   */
+  async setClosedPrice(companyId: string, id: string, dto: ClosedPriceDto) {
+    const row = await this.prisma.process.findFirst({
+      where: { id, companyId },
+      select: { id: true, complementProductId: true },
+    });
+    if (!row) throw new NotFoundException(PROCESS_NOT_FOUND);
+    if (!row.complementProductId) {
+      bad('Este processo não é de um complemento');
+    }
+    const fieldName = dto.fieldName.trim();
+    const froms = dto.tiers.map((tier) => tier.from);
+    if (new Set(froms).size !== froms.length) {
+      bad('Duas faixas começam no mesmo número');
+    }
+    if (dto.tiers.length && !fieldName) {
+      bad('Informe o nome do campo que o vendedor preenche');
+    }
+    if (dto.limit && dto.tiers.some((tier) => tier.from > dto.limit!)) {
+      bad('Há faixa começando acima do limite');
+    }
+    const closedPrice: ClosedPrice | null = dto.tiers.length
+      ? {
+          fieldName,
+          limit: dto.limit ?? null,
+          tiers: [...dto.tiers]
+            .sort((a, b) => a.from - b.from)
+            .map((tier) => ({ from: tier.from, price: tier.price })),
+        }
+      : null;
+    // Com a tabela, a quantidade é a informada na venda (as apostilas), e
+    // não a do item (as folhas impressas)
+    await this.prisma.$transaction([
+      this.prisma.process.update({
+        where: { id },
+        data: { closedPrice: closedPrice ?? Prisma.DbNull },
+      }),
+      ...(closedPrice
+        ? [
+            this.prisma.product.update({
+              where: { id: row.complementProductId! },
+              data: { complementFollowsItem: false },
+            }),
+          ]
+        : []),
+    ]);
+    return { id, closedPrice };
   }
 
   /** O par "vem depois de" (FL-7), guardado uma vez. */
@@ -1057,6 +1257,7 @@ export class ProcessService {
       taskType: row.taskType,
       sellerInstructions: row.sellerInstructions,
       isActive: row.isActive,
+      complement: complementOf(row),
       category: categoryOf(row),
       rules: rulesOf(row.rules),
     };

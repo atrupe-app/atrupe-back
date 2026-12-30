@@ -65,7 +65,7 @@ export class ProductionAccessService {
   }): Promise<ProductionViewer> {
     const companyId = user.companyId;
     const userId = user.userId ?? null;
-    const [employee, editor, timeEntry, productivity, canView, elite] =
+    const [employee, editor, timeEntry, productivity, canView, elite, seesAll] =
       await Promise.all([
         userId
           ? this.prisma.employee.findFirst({
@@ -86,6 +86,9 @@ export class ProductionAccessService {
         this.abac.hasPermission(user, 'view', PRODUCTIVITY),
         this.abac.hasPermission(user, 'view', PRODUCTION),
         this.plan.hasFeature(companyId, 'production_manager'),
+        // "Ver todos os gerenciadores de produção" no cargo (26/12/2026):
+        // vale também no ELITE, onde o acesso é por pessoa
+        this.abac.hasPermission(user, 'view', 'production:all_managers'),
       ]);
     const userName =
       employee?.name ||
@@ -109,7 +112,7 @@ export class ProductionAccessService {
       timeEditor: manager || timeEntry,
       // Provisória da tela: quem edita a produção também vê (contrato)
       productivity: productivity || editor,
-      allSectors: !elite && (canView || editor),
+      allSectors: (!elite && (canView || editor)) || seesAll,
       access: new Map(
         (employee?.productionManagerUsers ?? []).map((row) => [
           row.managerId,

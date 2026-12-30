@@ -46,6 +46,8 @@ export type PartProduct = {
   }[];
   /** As faixas do produto, sem variação */
   tiers: Tier[];
+  /** O preço por tamanho da folha do item (complemento, 23/12/2026) */
+  formatPrices?: { format: string; unitPrice: number }[];
 };
 
 export type PartPrice = {
@@ -58,6 +60,8 @@ export type PartPrice = {
   tierFrom: number | null;
   /** A quantidade mínima cobrada, quando a vendida ficou abaixo dela */
   minimum: number | null;
+  /** O tamanho da folha que deu o preço, quando foi a tabela por tamanho */
+  format: string | null;
 };
 
 /** Por área ou por metro, a parte tem medida; o resto, só quantidade. */
@@ -90,6 +94,7 @@ export function pricePart(
   product: PartProduct,
   variationId: string | null | undefined,
   measure: PartMeasure,
+  format?: string | null,
 ): PartPrice {
   const variations = product.single ? product.variations : [];
   const variation = variationId
@@ -121,7 +126,16 @@ export function pricePart(
     product.single && !isMeasured(product.unitKind)
       ? (product.minQuantity ?? 0)
       : 0;
-  const tier = activeTier(tiers, Math.max(measure.quantity, minUnits));
+  // O tamanho da folha do item com preço na tabela do complemento vale no
+  // lugar do preço do cadastro e da faixa de quantidade: é uma tabela ou a
+  // outra (Maicol, 23/12/2026). Sem preço para o tamanho, segue como antes
+  const sized = format
+    ? (product.formatPrices?.find((row) => row.format === format) ?? null)
+    : null;
+  const tier = sized
+    ? null
+    : activeTier(tiers, Math.max(measure.quantity, minUnits));
+  if (sized) unitPrice = sized.unitPrice;
   if (tier) unitPrice = tier.unitPrice;
   if (unitPrice === null || !(unitPrice >= 0)) {
     throw new BadRequestException(PART_WITHOUT_PRICE);
@@ -140,5 +154,6 @@ export function pricePart(
     price: Math.round(unitPrice * (minimum ?? sold)),
     tierFrom: tier?.from ?? null,
     minimum,
+    format: sized?.format ?? null,
   };
 }

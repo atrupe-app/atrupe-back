@@ -179,6 +179,8 @@ describe('AiRegistrationQueryService', () => {
         hasAddress: true,
         fiscalReadiness: 'INCOMPLETE',
         missingFields: ['Numero', 'Inscricao Estadual (IE)'],
+        // O link para a ficha do cliente, montado pelo servidor
+        url: '/cadastros/clientes/client-1',
       },
     ]);
     expect(result.records[0]).not.toHaveProperty('cnpj');

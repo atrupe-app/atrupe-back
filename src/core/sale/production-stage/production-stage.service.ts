@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -48,6 +49,23 @@ const CLOSED_SCHEDULE: DeliveryScheduleStatus[] = [
  * traz o nome; o serviço o busca pelo userId (withName).
  */
 export type StageActor = { userId?: string | null; name?: string | null };
+
+/** Quem pede a lista do setor: o usuário da sessão (o cargo diz se é admin). */
+export type SectorViewer = {
+  companyId: string;
+  userId?: string | null;
+  role?: string | null;
+  isAdmin?: boolean;
+  isSystemAdmin?: boolean;
+  /** Tem no cargo a permissão de ver todos os gerenciadores */
+  seesAll?: boolean;
+};
+
+// O fluxo dos gerenciadores criados pelo LITE: o mesmo nome do padrão do
+// ELITE (production-config.service)
+const LITE_FLOW = 'Comunicação Visual';
+
+export const NO_SECTOR_ACCESS = 'Você não tem acesso a este setor.';
 
 /**
  * Concluir grava quem e quando; sair de concluído limpa. Sem mudança de
@@ -253,17 +271,23 @@ export class ProductionStageService {
     dto: UpdateItemStageDto,
     companyId: string,
     actor?: StageActor,
+    // Pela lista do setor, o servidor confere o acesso de quem pediu
+    viewer?: SectorViewer,
   ) {
     const item = await this.prisma.productionItemStage.findFirst({
       where: { id, schedule: scheduleOfCompany(companyId) },
     });
     if (!item) throw new NotFoundException(ITEM_STAGE_NOT_FOUND);
     await this.assertNotManaged(item.scheduleId);
-    // Só concluir grava quem: o nome vem do cadastro só nesse caso
-    const who =
-      dto.status === 'DONE' && item.status !== 'DONE'
-        ? await this.withName(actor)
-        : actor;
+    if (viewer) {
+      const allowed = await this.allowedSectors(viewer);
+      if (allowed && !allowed.includes(item.stageId)) {
+        throw new ForbiddenException(NO_SECTOR_ACCESS);
+      }
+    }
+    // O nome vem do cadastro em toda ação: o histórico grava quem fez
+    // (26/12/2026); antes, só ao concluir
+    const who = await this.withName(actor);
     await this.prisma.productionItemStage.update({
       where: { id },
       data: {
@@ -274,6 +298,7 @@ export class ProductionStageService {
         ...doneData(dto.status, who, item.status),
       },
     });
+    await this.logItem(id, item.status, dto.status, dto.notes, who);
     await this.syncOrderStage(item.scheduleId, item.stageId);
     await this.updateStatusIfAllStagesAreDone(item.scheduleId);
     return { ok: true };
@@ -312,6 +337,14 @@ export class ProductionStageService {
           ),
         },
       });
+      await this.logItem(
+        item.id,
+        items.find((row) => row.id === item.id)?.status ?? null,
+        item.status,
+        notes,
+        actor,
+        true,
+      );
     }
     await this.syncOrderStage(scheduleId, stageId, next);
   }
@@ -379,6 +412,12 @@ export class ProductionStageService {
     }
     if (ids.length) {
       const who = await this.withName(actor);
+      // O histórico de cada etapa, marcado como conclusão agrupada
+      // (26/12/2026): lido antes, porque o updateMany não devolve as linhas
+      const concluded = await this.prisma.productionItemStage.findMany({
+        where: { scheduleId: { in: ids }, status: { in: [...OPEN] } },
+        select: { id: true, status: true },
+      });
       // Um updateMany por estado aberto: cada etapa grava o próprio anterior
       await this.prisma.$transaction([
         ...OPEN.map((status) =>
@@ -405,6 +444,16 @@ export class ProductionStageService {
             data: { status: 'DONE', prevStatus: status },
           }),
         ),
+        this.prisma.productionItemStageHistory.createMany({
+          data: concluded.map((row) => ({
+            itemStageId: row.id,
+            fromStatus: row.status,
+            toStatus: 'DONE',
+            byId: who?.userId ?? null,
+            byName: who?.name ?? null,
+            grouped: true,
+          })),
+        }),
       ]);
     }
     for (const id of ids) await this.updateStatusIfAllStagesAreDone(id);
@@ -510,13 +559,277 @@ export class ProductionStageService {
   }
 
   /**
+   * O histórico da etapa do item (26/12/2026): cada troca de estado, com
+   * quem fez e quando. Gravar a mesma situação sem nota não gera linha.
+   */
+  private async logItem(
+    itemStageId: string,
+    from: string | null | undefined,
+    to: string | null | undefined,
+    notes: string | undefined,
+    actor?: StageActor,
+    // Veio de uma ação em grupo: pela linha da ordem ou por vários pedidos
+    grouped = false,
+  ) {
+    if (!to || (from === to && notes === undefined)) return;
+    const who = await this.withName(actor);
+    await this.prisma.productionItemStageHistory.create({
+      data: {
+        itemStageId,
+        fromStatus: from ?? null,
+        toStatus: to,
+        notes: notes?.trim() || null,
+        byId: who?.userId ?? null,
+        byName: who?.name ?? null,
+        grouped,
+      },
+    });
+  }
+
+  async itemHistory(id: string, companyId: string) {
+    const item = await this.prisma.productionItemStage.findFirst({
+      where: { id, schedule: scheduleOfCompany(companyId) },
+      select: { id: true },
+    });
+    if (!item) throw new NotFoundException(ITEM_STAGE_NOT_FOUND);
+    return this.prisma.productionItemStageHistory.findMany({
+      where: { itemStageId: id },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        fromStatus: true,
+        toStatus: true,
+        notes: true,
+        byName: true,
+        grouped: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  /**
+   * Os setores que a pessoa vê na lista de trabalhos (gerenciador
+   * simplificado do LITE, 26/12/2026); null = todos. O acesso vem dos
+   * gerenciadores de produção, os mesmos do ELITE: no LITE há um por setor.
+   * Veem todos o administrador, quem tem a permissão "ver todos os
+   * gerenciadores" no cargo e o perfil de gerente do ELITE. O gerenciador
+   * sem ninguém adicionado fica só com eles (27/12/2026, igual ao ELITE);
+   * o setor sem gerenciador ativo segue aberto.
+   */
+  async allowedSectors(viewer: SectorViewer): Promise<string[] | null> {
+    if (viewer.isSystemAdmin || viewer.isAdmin || viewer.seesAll) return null;
+    const [role, employee, managed] = await Promise.all([
+      viewer.role
+        ? this.prisma.role.findUnique({
+            where: { id: viewer.role },
+            select: { isAdmin: true },
+          })
+        : null,
+      viewer.userId
+        ? this.prisma.employee.findFirst({
+            where: {
+              companyId: viewer.companyId,
+              userId: viewer.userId,
+              isActive: true,
+            },
+            select: {
+              productionProfile: { select: { role: true } },
+              productionManagerUsers: {
+                where: { manager: { isActive: true } },
+                select: { manager: { select: { sectorId: true } } },
+              },
+            },
+          })
+        : null,
+      this.prisma.productionManager.findMany({
+        where: {
+          companyId: viewer.companyId,
+          isActive: true,
+        },
+        distinct: ['sectorId'],
+        select: { sectorId: true },
+      }),
+    ]);
+    if (role?.isAdmin || employee?.productionProfile?.role === 'MANAGER') {
+      return null;
+    }
+    if (!managed.length) return null;
+    const closed = new Set(managed.map((row) => row.sectorId));
+    const mine = new Set(
+      (employee?.productionManagerUsers ?? []).map(
+        (row) => row.manager.sectorId,
+      ),
+    );
+    const sectors = await this.prisma.companySector.findMany({
+      where: { companyId: viewer.companyId, isProductionStage: true },
+      select: { id: true },
+    });
+    return sectors
+      .map((sector) => sector.id)
+      .filter((id) => !closed.has(id) || mine.has(id));
+  }
+
+  /**
+   * Os gerenciadores do LITE: um por setor de produção ativo, criado na
+   * primeira vez com o nome do setor. São os mesmos cadastros que o ELITE
+   * edita livremente (nome, setor, tempo), então nada se refaz ao subir de
+   * plano.
+   */
+  private async ensureSectorManagers(companyId: string) {
+    const sectors = await this.prisma.companySector.findMany({
+      where: { companyId, isProductionStage: true, isActive: true },
+      select: {
+        id: true,
+        name: true,
+        productionManagers: { select: { id: true }, take: 1 },
+      },
+    });
+    const missing = sectors.filter(
+      (sector) =>
+        !sector.productionManagers.length &&
+        !DELIVERY_STAGES.includes(sector.name),
+    );
+    if (!missing.length) return;
+    const flow =
+      (await this.prisma.productionFlow.findFirst({
+        where: { companyId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      })) ??
+      (await this.prisma.productionFlow.upsert({
+        where: { companyId_name: { companyId, name: LITE_FLOW } },
+        create: { companyId, name: LITE_FLOW },
+        update: {},
+        select: { id: true },
+      }));
+    await this.prisma.productionManager.createMany({
+      data: missing.map((sector) => ({
+        companyId,
+        name: sector.name,
+        sectorId: sector.id,
+        flowId: flow.id,
+      })),
+    });
+  }
+
+  /** A configuração dos gerenciadores: cada um com o setor e quem acessa. */
+  async accessConfig(companyId: string) {
+    await this.ensureSectorManagers(companyId);
+    const [people, managers] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: {
+          companyId,
+          isActive: true,
+          userId: { not: null },
+          user: { isActive: true },
+        },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, user: { select: { name: true } } },
+      }),
+      this.prisma.productionManager.findMany({
+        where: { companyId, sector: { isProductionStage: true } },
+        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          isActive: true,
+          sector: { select: { id: true, name: true, icon: true } },
+          users: { select: { employeeId: true } },
+        },
+      }),
+    ]);
+    return {
+      people: people.map((person) => ({
+        id: person.id,
+        name: person.name || person.user?.name || '',
+      })),
+      managers: managers.map((manager) => ({
+        id: manager.id,
+        name: manager.name,
+        active: manager.isActive,
+        sector: manager.sector,
+        employeeIds: manager.users.map((row) => row.employeeId),
+      })),
+    };
+  }
+
+  private async companyEmployees(companyId: string, ids: string[]) {
+    const unique = [...new Set(ids)];
+    const found = await this.prisma.employee.findMany({
+      where: {
+        id: { in: unique },
+        companyId,
+        isActive: true,
+        userId: { not: null },
+      },
+      select: { id: true },
+    });
+    if (found.length !== unique.length) {
+      throw new BadRequestException(
+        'Só entra no gerenciador quem tem usuário ativo nesta empresa.',
+      );
+    }
+    return unique;
+  }
+
+  /** Grava o nome, a situação e quem acessa o gerenciador. */
+  async saveManager(
+    companyId: string,
+    managerId: string,
+    dto: { name?: string; active?: boolean; employeeIds?: string[] },
+  ) {
+    const manager = await this.prisma.productionManager.findFirst({
+      where: { id: managerId, companyId },
+      select: { id: true },
+    });
+    if (!manager) throw new NotFoundException('Gerenciador não encontrado.');
+    const name = dto.name?.trim();
+    if (dto.name !== undefined && !name) {
+      throw new BadRequestException('Informe o nome do gerenciador.');
+    }
+    const ids =
+      dto.employeeIds !== undefined
+        ? await this.companyEmployees(companyId, dto.employeeIds)
+        : null;
+    await this.prisma.$transaction([
+      this.prisma.productionManager.update({
+        where: { id: managerId },
+        data: {
+          ...(name ? { name } : {}),
+          ...(dto.active !== undefined ? { isActive: dto.active } : {}),
+        },
+      }),
+      ...(ids
+        ? [
+            this.prisma.productionManagerUser.deleteMany({
+              where: { managerId, employeeId: { notIn: ids } },
+            }),
+            this.prisma.productionManagerUser.createMany({
+              data: ids.map((employeeId) => ({ managerId, employeeId })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
+    ]);
+    return this.accessConfig(companyId);
+  }
+
+  /**
    * A lista de trabalhos do LITE (área 9 §4.16; Maicol, 26/11/2026): as
    * etapas dos itens, de todos os setores ou de um, na ordem da entrega. É o
    * mesmo registro da Agenda de entrega: concluir aqui conclui lá. A venda
    * que segue o gerenciador (ELITE) fica de fora.
    */
-  async workList(companyId: string, query: WorkListQueryDto) {
+  async workList(
+    companyId: string,
+    query: WorkListQueryDto,
+    viewer?: SectorViewer,
+  ) {
     const done = query.view === 'done';
+    // Os gerenciadores nascem aqui também: a regra de acesso não pode
+    // depender de alguém ter aberto a configuração antes (27/12/2026)
+    await this.ensureSectorManagers(companyId);
+    const allowed = viewer ? await this.allowedSectors(viewer) : null;
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const base: Prisma.ProductionItemStageWhereInput = {
       schedule: {
@@ -538,12 +851,20 @@ export class ProductionStageService {
       },
       status: done ? 'DONE' : { in: WORK_OPEN },
       ...(done ? { updatedAt: { gte: since } } : {}),
+      ...(allowed ? { stageId: { in: allowed } } : {}),
     };
     const [rows, counts] = await Promise.all([
       this.prisma.productionItemStage.findMany({
         where: {
           ...base,
-          ...(query.stageId ? { stageId: query.stageId } : {}),
+          ...(query.stageId
+            ? {
+                stageId:
+                  allowed && !allowed.includes(query.stageId)
+                    ? { in: [] }
+                    : query.stageId,
+              }
+            : {}),
         },
         include: {
           stage: { select: { id: true, name: true, icon: true, color: true } },
@@ -555,6 +876,10 @@ export class ProductionStageService {
               id: true,
               description: true,
               quantity: true,
+              // A imagem do trabalho (Maicol, 27/12/2026): a trocada no
+              // orçamento ou, sem ela, a do cadastro do produto
+              imageUrl: true,
+              product: { select: { imageUrl: true } },
               items: {
                 select: { quantity: true, width: true, height: true },
                 orderBy: { createdAt: 'asc' },
@@ -582,6 +907,7 @@ export class ProductionStageService {
                   id: true,
                   quotationNumber: true,
                   description: true,
+                  approvedAt: true,
                   series: { select: { code: true } },
                   client: { select: { name: true } },
                 },
@@ -592,7 +918,17 @@ export class ProductionStageService {
         // Nos concluídos, o sem data (de antes da coluna) vai para o fim
         orderBy: done
           ? [{ doneAt: { sort: 'desc', nulls: 'last' } }, { updatedAt: 'desc' }]
-          : [{ schedule: { scheduledDate: 'asc' } }, { order: 'asc' }],
+          : query.order === 'approval'
+            ? [
+                {
+                  quotationProduct: {
+                    quotation: { approvedAt: { sort: 'asc', nulls: 'last' } },
+                  },
+                },
+                { schedule: { scheduledDate: 'asc' } },
+                { order: 'asc' },
+              ]
+            : [{ schedule: { scheduledDate: 'asc' } }, { order: 'asc' }],
         take: 300,
       }),
       done
@@ -626,7 +962,22 @@ export class ProductionStageService {
         })
       : [];
 
+    // O nome do gerenciador de cada setor (Configurações › Produção): o
+    // cartão e o título do setor acompanham quando ele é renomeado
+    const managers = await this.prisma.productionManager.findMany({
+      where: { companyId, isActive: true },
+      orderBy: { createdAt: 'asc' },
+      select: { sectorId: true, name: true },
+    });
+    const names: Record<string, string> = {};
+    for (const manager of managers) {
+      if (!names[manager.sectorId]) names[manager.sectorId] = manager.name;
+    }
+
     return {
+      // Os setores que a pessoa vê; null = todos
+      allowed,
+      names,
       counts: Object.fromEntries(
         (counts as { stageId: string; _count: { _all: number } }[]).map(
           (row) => [row.stageId, row._count._all],
@@ -645,6 +996,7 @@ export class ProductionStageService {
           scheduleId: row.scheduleId,
           scheduledDate: row.schedule.scheduledDate,
           addScheduleTime: row.schedule.addScheduleTime,
+          approvedAt: quotation.approvedAt,
           quotationId: quotation.id,
           reference: [quotation.quotationNumber, quotation.series?.code]
             .filter(
@@ -654,6 +1006,10 @@ export class ProductionStageService {
           client: quotation.client?.name ?? null,
           description: quotation.description,
           item: row.quotationProduct.description ?? '',
+          image:
+            row.quotationProduct.imageUrl ||
+            row.quotationProduct.product?.imageUrl ||
+            null,
           // O que este setor faz a mais neste item: os complementos da etapa
           // dele. Dois do mesmo setor ficam no mesmo trabalho
           complements: (row.quotationProduct.lines ?? [])

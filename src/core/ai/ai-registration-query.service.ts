@@ -4,6 +4,7 @@ import { PrismaService } from 'nestjs-prisma';
 import { AbacService } from '../auth/abac/abac.service';
 import { BASE_PRODUCT_WHERE } from '../product/product.service';
 import { normalizeText } from './ai-text-match';
+import { aiLinks } from './ai-links';
 import { AiRequestUser } from './ai.types';
 
 /** Quantos cadastros a revisão lê, e quantos exemplos devolve por grupo. */
@@ -511,6 +512,10 @@ export class AiRegistrationQueryService {
 
     return {
       id: record.id,
+      url:
+        entity === 'clients'
+          ? aiLinks.client(record.id)
+          : aiLinks.supplier(record.id),
       name: record.name,
       status: record.status,
       type: record.type,

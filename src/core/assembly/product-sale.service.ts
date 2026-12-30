@@ -694,6 +694,8 @@ export class ProductSaleService {
         optionals: choices.optionals ?? [],
         lists: choices.lists ?? [],
         notes: choices.notes ?? [],
+        // As imagens de produção por etapa (28/12/2026)
+        images: choices.images ?? [],
         summary,
         // A contagem de folhas do item (orçamento, O.S. e PDF), sem custo
         sheets: compositionSheetsOf(computed),
@@ -946,6 +948,7 @@ export class ProductSaleService {
       optionOf(lineOf(item.blockId, item.lineId), item.optionId);
     }
     for (const item of dto.notes ?? []) blockOf(item.blockId);
+    for (const item of dto.images ?? []) blockOf(item.blockId);
 
     // O relatório mostra o que foi vendido: sem linha vazia e sem a
     // opcional que ficou de fora

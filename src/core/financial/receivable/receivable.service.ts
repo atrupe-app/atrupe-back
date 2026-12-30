@@ -2177,6 +2177,7 @@ export class ReceivableService {
         phone: true,
         siteUrl: true,
         logoUrl: true,
+        headerImageUrl: true,
         instagram: true,
         facebook: true,
         linkedin: true,
@@ -2262,6 +2263,7 @@ export class ReceivableService {
               zipCode: '',
             },
         logo: company.logoUrl || undefined,
+        headerImageUrl: company.headerImageUrl || undefined,
         socialNetworks: {
           instagram: company.instagram || undefined,
           facebook: company.facebook || undefined,
@@ -2348,6 +2350,7 @@ export class ReceivableService {
         phone: true,
         siteUrl: true,
         logoUrl: true,
+        headerImageUrl: true,
         instagram: true,
         facebook: true,
         linkedin: true,
@@ -2445,6 +2448,7 @@ export class ReceivableService {
               zipCode: '',
             },
         logo: company.logoUrl || undefined,
+        headerImageUrl: company.headerImageUrl || undefined,
         socialNetworks: {
           instagram: company.instagram || undefined,
           facebook: company.facebook || undefined,

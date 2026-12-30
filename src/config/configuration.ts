@@ -47,6 +47,9 @@ export default () => ({
     maxHistoryMessages: parseInt(process.env.AI_MAX_HISTORY_MESSAGES, 10) || 20,
     // Só endpoints de retenção zero no provedor; 'false' desliga
     zeroDataRetention: process.env.AI_ZERO_DATA_RETENTION !== 'false',
+    // O áudio e a foto do pedido (15/12/2026): um modelo que ouve e lê
+    // imagem, da lista de retenção zero aprovada pelo PO em 14/10
+    mediaModel: process.env.AI_MEDIA_MODEL || 'google/gemini-3.1-flash-lite',
   },
 });
 

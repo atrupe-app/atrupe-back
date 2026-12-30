@@ -27,12 +27,66 @@ import {
   AiRequestUser,
   AiToolDefinition,
   AiToolExecutionResult,
+  AiToolPeriod,
 } from './ai.types';
+import { nextStepSuggestions } from './ai-suggestions';
 import { AI_PROVIDER, AiProvider } from './providers/ai-provider.interface';
 import { SystemSettingsService } from '../system-settings/system-settings.service';
 import { PlanControlService } from '../plan/plan-control.service';
 
 const DRAFT_TOOL = 'propose_quotation_draft';
+
+const NO_ANSWER_MESSAGE =
+  'Não consegui concluir a resposta com segurança. Tente reformular a pergunta.';
+
+const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+/** O período que o modelo pediu à consulta, quando pediu um. */
+export function periodOf(
+  args: Record<string, unknown>,
+): AiToolPeriod | undefined {
+  const pick = (...keys: string[]) =>
+    keys
+      .map((key) => args?.[key])
+      .find(
+        (value): value is string =>
+          typeof value === 'string' && DATE.test(value),
+      );
+  const startDate = pick('startDate', 'receivedStartDate');
+  const endDate = pick('endDate', 'receivedEndDate');
+  if (!startDate && !endDate) return undefined;
+  return {
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+  };
+}
+
+/**
+ * O que a resposta não resolveu, para o painel de qualidade do Super Admin:
+ * a ajuda sem artigo para a pergunta, a consulta negada ou com erro e a
+ * resposta vazia do modelo.
+ */
+export function gapsOf(
+  tools: AiToolExecutionResult[],
+  noAnswer: boolean,
+): string[] {
+  const gaps = new Set<string>();
+  for (const tool of tools) {
+    if (tool.status === 'denied') gaps.add('tool_denied');
+    if (tool.status === 'error') gaps.add('tool_error');
+    if (tool.name === 'search_help_content' && tool.status === 'success') {
+      const found = tool.content as {
+        processes?: unknown[];
+        academy?: unknown[];
+      } | null;
+      if (!found?.processes?.length && !found?.academy?.length) {
+        gaps.add('help_not_found');
+      }
+    }
+  }
+  if (noAnswer) gaps.add('no_answer');
+  return [...gaps];
+}
 
 /** Por que o assistente está desligado para a empresa (access-status). */
 export type AiAccessReason =
@@ -45,7 +99,7 @@ export type AiAccessReason =
 const PROVIDER_DOWN_MS = 5 * 60 * 1000;
 
 /** O plano da empresa, lido uma vez por requisição. */
-interface AiAccess {
+export interface AiAccess {
   features: AiPlanFeatures;
   limits: Record<string, number>;
 }
@@ -152,7 +206,7 @@ export class AiService {
         safetyResult.reason ||
         'Posso ajudar com dúvidas sobre operação, relatórios e uso do Atrupe.';
 
-      await this.prisma.aiMessage.create({
+      const blockedReply = await this.prisma.aiMessage.create({
         data: {
           conversationId: conversation.id,
           role: 'assistant',
@@ -168,10 +222,12 @@ export class AiService {
 
       return {
         conversationId: conversation.id,
+        messageId: blockedReply.id,
         message: blockedMessage,
         sources: [],
         toolCalls: [],
         actions: [],
+        suggestions: [],
       };
     }
 
@@ -220,9 +276,10 @@ export class AiService {
       });
 
       for (const toolCall of response.toolCalls) {
+        const args = this.parseToolArguments(toolCall.function.arguments);
         const result = await this.tools.execute(
           toolCall.function.name,
-          this.parseToolArguments(toolCall.function.arguments),
+          args,
           user,
           access.features,
           {
@@ -234,7 +291,7 @@ export class AiService {
             payableId: dto.context?.payableId,
           },
         );
-        executedTools.push(result);
+        executedTools.push({ ...result, period: periodOf(args) });
         if (result.status === 'denied' || result.status === 'error') {
           suspiciousToolCalls.push(toolCall.function.name);
         }
@@ -248,11 +305,16 @@ export class AiService {
       response = await this.complete(conversation.id, messages, tools, user);
     }
 
-    const finalMessage =
-      response.content ||
-      'Não consegui concluir a resposta com segurança. Tente reformular a pergunta.';
+    const finalMessage = response.content || NO_ANSWER_MESSAGE;
 
     const actions = this.actionsOf(executedTools);
+    const suggestions = nextStepSuggestions(executedTools, access.features);
+    const gaps = gapsOf(executedTools, !response.content);
+    const toolCalls = executedTools.map((tool) => ({
+      name: tool.name,
+      status: tool.status,
+      ...(tool.period ? { period: tool.period } : {}),
+    }));
     const assistantMessage = await this.prisma.aiMessage.create({
       data: {
         conversationId: conversation.id,
@@ -261,6 +323,7 @@ export class AiService {
         toolCalls: executedTools.map((tool) => ({
           name: tool.name,
           status: tool.status,
+          ...(tool.period ? { period: tool.period } : {}),
           ...(tool.action ? { actionId: tool.action.id } : {}),
         })) as any,
         metadata: {
@@ -271,6 +334,9 @@ export class AiService {
             input: safetyResult,
             suspiciousToolCalls,
           },
+          // O que o painel de qualidade do Super Admin lista
+          ...(gaps.length ? { gaps } : {}),
+          ...(suggestions.length ? { suggestions } : {}),
         } as any,
       },
     });
@@ -282,13 +348,12 @@ export class AiService {
 
     return {
       conversationId: conversation.id,
+      messageId: assistantMessage.id,
       message: finalMessage,
       sources: this.extractSources(executedTools),
-      toolCalls: executedTools.map((tool) => ({
-        name: tool.name,
-        status: tool.status,
-      })),
+      toolCalls,
       actions,
+      suggestions,
     };
   }
 
@@ -500,6 +565,14 @@ export class AiService {
           .map((tool) => tool.name),
       ),
     );
+  }
+
+  /**
+   * O acesso para as rotas vizinhas do chat (resumo do dia, avaliação, áudio
+   * e foto): as mesmas travas, sem a cota, que cada rota confere se gastar.
+   */
+  access(user: AiRequestUser): Promise<AiAccess> {
+    return this.ensureAccess(user);
   }
 
   /**

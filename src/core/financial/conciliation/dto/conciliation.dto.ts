@@ -31,6 +31,13 @@ export class ConciliationFilterDto {
   @IsOptional()
   @Matches(DAY, { message: 'Data inválida' })
   to?: string;
+
+  @ApiPropertyOptional({
+    description: 'No cartão de crédito: a fatura a mostrar (a última, sem ela)',
+  })
+  @IsOptional()
+  @IsUUID()
+  invoiceId?: string;
 }
 
 export class ConciliationImportDto {

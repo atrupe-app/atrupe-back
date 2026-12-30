@@ -10,6 +10,7 @@ datasource db {
 
 model Company {
   id                     String                         @id @default(uuid())
+  suspiciousReviews      SuspiciousActionReview[]
   name                   String // Nome Fantasia
   createdAt              DateTime                       @default(now())
   isActive               Boolean                        @default(true)
@@ -25,6 +26,9 @@ model Company {
   favIconUrl             String?
   logoUrl                String?
   logoDarkUrl            String? // logo para o tema escuro da plataforma
+  // Cabeçalho personalizado dos documentos (23/12/2026): uma imagem da
+  // empresa no lugar da faixa automática (logo, dados e redes sociais)
+  headerImageUrl         String?
   // Cor da marca (whitelabel): só as entradas do motor de tons do front,
   // { engine, brand, accent, background }. Sem ela, vale o laranja da Atrupe
   theme                  Json?
@@ -152,6 +156,8 @@ model Company {
   aiConversations        AiConversation[]
   aiUsage                AiUsage[]
   aiActions              AiAction[]
+  aiNoticeStates         AiNoticeState[]
+  aiMorningEmails        AiMorningEmail[]
   contactSources         ContactSource[]
   hiddenContactSources   CompanyHiddenContactSource[]
   saleSettings           SaleSettings?
@@ -542,7 +548,7 @@ model Supplier {
   payable            Payable[]
   receivable         Receivable[]
   scheduledExpense   ScheduledExpense[]
-  feeConditions      PaymentCondition[]  @relation("ConditionFeeSupplier")
+  feeConditions      PaymentCondition[]         @relation("ConditionFeeSupplier")
   paymentConditions  SupplierPaymentCondition[]
   quotationLines     QuotationItemLine[]
   company            Company                    @relation(fields: [companyId], references: [id])
@@ -660,6 +666,8 @@ model User {
   migrationRuns        MigrationRun[]         @relation("MigrationRunStartedBy")
   aiConversations      AiConversation[]
   aiActions            AiAction[]
+  aiNoticeStates       AiNoticeState[]
+  aiMorningEmails      AiMorningEmail[]
   releaseNoteReads     ReleaseNoteRead[]
   customer             Customer?              @relation(fields: [customerId], references: [id])
 
@@ -764,16 +772,16 @@ model ReleaseNoteRead {
 }
 
 model MailVerification {
-  id          String    @id @default(uuid())
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime? @updatedAt
-  email       String    @unique
-  token       String?
-  expiresAt   DateTime?
-  verified    Boolean   @default(false)
-  name        String?
-  companyName String?
-  phone       String?
+  id             String    @id @default(uuid())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime? @updatedAt
+  email          String    @unique
+  token          String?
+  expiresAt      DateTime?
+  verified       Boolean   @default(false)
+  name           String?
+  companyName    String?
+  phone          String?
   /// A origem do cadastro (Maicol, 17/12/2026): a primeira visita e a mais
   /// recente, como o site gravou nos cookies, já conferidas e cortadas. Ver
   /// src/core/user/signup-origin.ts. A fonte e a campanha da visita mais
@@ -791,12 +799,12 @@ model MailVerification {
 /// depreciação, custos e configurações produtivas. Inativado, nunca
 /// excluído. Dinheiro em centavos; percentuais com até duas casas.
 model Asset {
-  id                         String         @id @default(uuid())
+  id                         String             @id @default(uuid())
   name                       String
   companyId                  String?
-  createdAt                  DateTime       @default(now())
+  createdAt                  DateTime           @default(now())
   sectorId                   String?
-  updatedAt                  DateTime?      @updatedAt
+  updatedAt                  DateTime?          @updatedAt
   /// Legado, sem tela: ficam até a limpeza (valores copiados na migration)
   fixedMonthlyCost           Float?
   purchaseValue              Float?
@@ -807,20 +815,24 @@ model Asset {
   variableTotalMonthlyCost   Float?
   imageUrl                   String?
   /// Só agrupa a lista (P-29)
-  kind                       AssetKind      @default(MACHINES)
+  kind                       AssetKind          @default(MACHINES)
+  /// O tipo de cadastro (Maicol, 23/12/2026): escolhido antes do
+  /// formulário, define o que o cadastro do bem mostra, como o tipo de
+  /// produto. Nulo só no bem de antes da coluna que a migração não leu
+  registerType               AssetRegisterType?
   groupId                    String?
   /// Detalhado: tem unidade, produtividade e configurações (P-15)
-  detailed                   Boolean        @default(false)
+  detailed                   Boolean            @default(false)
   unit                       AssetUnit?
   /// Unidades por mês; no detalhado com configurações, a soma delas (P-31)
   monthlyProductivity        Float?
-  acquisitionDate            DateTime?      @db.Date
-  acquisitionValue           Int            @default(0)
+  acquisitionDate            DateTime?          @db.Date
+  acquisitionValue           Int                @default(0)
   usefulLifeMonths           Int?
   residualPercent            Float?
   /// A vida útil revista ao fim dela: o bem segue depreciado, não em revisão
   usefulLifeReviewedAt       DateTime?
-  active                     Boolean        @default(true)
+  active                     Boolean            @default(true)
   inactivatedAt              DateTime?
   inactiveReason             String?
   /// A máquina offset (OF-7): formato, pinça, torres, acerto, chapa; nulo
@@ -835,10 +847,10 @@ model Asset {
   saleValue                  Int?
   saleResult                 Int?
   saleReceivableId           String?
-  company                    Company?       @relation(fields: [companyId], references: [id])
-  sector                     CompanySector? @relation(fields: [sectorId], references: [id])
-  type                       AssetType?     @relation(fields: [typeId], references: [id])
-  group                      AssetGroup?    @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  company                    Company?           @relation(fields: [companyId], references: [id])
+  sector                     CompanySector?     @relation(fields: [sectorId], references: [id])
+  type                       AssetType?         @relation(fields: [typeId], references: [id])
+  group                      AssetGroup?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
   costs                      AssetCost[]
   setups                     AssetSetup[]
   readings                   AssetReading[]
@@ -849,26 +861,26 @@ model Asset {
 
 /// Grupo de bens equivalentes (P-5.2, P-13, P-28): mesma unidade e setor
 model AssetGroup {
-  id        String            @id @default(uuid())
-  companyId String
-  name      String
-  unit      AssetUnit
+  id         String            @id @default(uuid())
+  companyId  String
+  name       String
+  unit       AssetUnit
   /// Nulo nos grupos que nascem cadastrados: o primeiro bem define
-  sectorId  String?
+  sectorId   String?
   /// O preço do grupo como uma linha só na precificação (P-28), em
   /// centavos; no variável, o lucro em décimos de ponto
-  priceRule MaterialPriceRule @default(FIXED)
-  salePrice Int?
-  profit    Int?
+  priceRule  MaterialPriceRule @default(FIXED)
+  salePrice  Int?
+  profit     Int?
   /// O preço de cada modo de trabalho do grupo de máquinas com configuração
   /// (18/12/2026): { "<modo>": { rule, price, profit } }, no mesmo formato
   /// do preço do grupo. Nulo no grupo de bens sem configuração
   modePrices Json?
-  createdAt DateTime          @default(now())
-  updatedAt DateTime          @updatedAt
-  company   Company           @relation(fields: [companyId], references: [id])
-  sector    CompanySector?    @relation(fields: [sectorId], references: [id])
-  assets    Asset[]
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  company    Company           @relation(fields: [companyId], references: [id])
+  sector     CompanySector?    @relation(fields: [sectorId], references: [id])
+  assets     Asset[]
 
   @@unique([companyId, name])
   @@map("asset_groups")
@@ -1405,27 +1417,27 @@ model Transaction {
 }
 
 model ScheduledExpense {
-  id            String        @id @default(uuid())
-  description   String?
-  amount        Float         @default(0)
-  companyId     String
-  createdAt     DateTime      @default(now())
-  categoryId    String?
-  dueDay        Int           @default(1)
-  recurringType RecurringType @default(MONTHLY)
-  subCategoryId String?
-  supplierId    String?
-  updatedAt     DateTime      @default(now()) @updatedAt
-  isActive      Boolean       @default(true)
+  id                 String            @id @default(uuid())
+  description        String?
+  amount             Float             @default(0)
+  companyId          String
+  createdAt          DateTime          @default(now())
+  categoryId         String?
+  dueDay             Int               @default(1)
+  recurringType      RecurringType     @default(MONTHLY)
+  subCategoryId      String?
+  supplierId         String?
+  updatedAt          DateTime          @default(now()) @updatedAt
+  isActive           Boolean           @default(true)
   /// A forma de pagamento com que o lançamento da despesa fixa nasce
   /// (Maicol, 15/12/2026). Opcional: as despesas antigas não têm.
   paymentConditionId String?
   paymentCondition   PaymentCondition? @relation(fields: [paymentConditionId], references: [id], onDelete: SetNull)
-  payables      Payable[]
-  nature        Nature?       @relation(fields: [categoryId], references: [id])
-  company       Company       @relation(fields: [companyId], references: [id])
-  subCategory   SubCategory?  @relation(fields: [subCategoryId], references: [id])
-  supplier      Supplier?     @relation(fields: [supplierId], references: [id])
+  payables           Payable[]
+  nature             Nature?           @relation(fields: [categoryId], references: [id])
+  company            Company           @relation(fields: [companyId], references: [id])
+  subCategory        SubCategory?      @relation(fields: [subCategoryId], references: [id])
+  supplier           Supplier?         @relation(fields: [supplierId], references: [id])
 
   @@map("scheduled_expenses")
 }
@@ -1692,6 +1704,9 @@ model Quotation {
   clientId          String?
   companyId         String
   status            QuotationStatus      @default(OPEN)
+  /// Os passos de depois da aprovação que falharam, com o motivo:
+  /// { at, failed: [{ step, message }] }. Nulo, nada pendente (29/12/2026)
+  approvalPending   Json?
   totalValue        Float                @default(0)
   dueDate           DateTime?
   approvedAt        DateTime?
@@ -2092,89 +2107,89 @@ model OrderHistory {
 }
 
 model Product {
-  id                   String              @id @default(uuid())
+  id                    String               @id @default(uuid())
   /// Data de cadastro (LITE part3, item 4, 28/10/2026): a lista de produtos
   /// segue a ordem de cadastro. Os produtos de antes da coluna ficam com a
   /// data da migração
-  createdAt            DateTime            @default(now())
-  name                 String
-  companyId            String?
-  categoryId           String
-  isActive             Boolean             @default(true)
-  isStandard           Boolean             @default(false)
-  isService            Boolean             @default(false)
+  createdAt             DateTime             @default(now())
+  name                  String
+  companyId             String?
+  categoryId            String
+  isActive              Boolean              @default(true)
+  isStandard            Boolean              @default(false)
+  isService             Boolean              @default(false)
   /// Nulo no produto salvo do item montado (ORC-11): o código é gerado
   /// quando a composição é liberada para venda (PO, 14/10/2026)
-  code                 String?
-  sectorId             String
-  allowEditDescription Boolean             @default(true)
-  allowEditValues      Boolean             @default(true)
+  code                  String?
+  sectorId              String
+  allowEditDescription  Boolean              @default(true)
+  allowEditValues       Boolean              @default(true)
   /// Quantidade mínima na unidade comercial do produto (0,5 m², 3 un),
   /// 27/10/2026: abaixo dela o item é cobrado pelo mínimo; por unidade, o
   /// item nasce com ela. Nulo = sem mínimo
-  minQuantity          Float?
-  /// O preço acompanha a composição (DC-14, 29/12/2026): liga ao usar o preço
-  /// sugerido e desliga quando a pessoa informa um preço. Falso: tabelado
-  priceFromComposition Boolean             @default(false)
-  imageUrl             String?
-  imageSize            String?
-  technicalDescription String?
-  productionStages     Json?
-  status               ProductStatus       @default(ACTIVE)
-  isImported           Boolean             @default(false)
+  minQuantity           Float?
+  imageUrl              String?
+  imageSize             String?
+  technicalDescription  String?
+  productionStages      Json?
+  status                ProductStatus        @default(ACTIVE)
+  isImported            Boolean              @default(false)
   /// Código do produto no sistema legado. Distingue o que a migração criou do
   /// que o cliente já tinha com o mesmo código.
-  legacyId             String?
+  legacyId              String?
   /// Produto terceirizado (T-5, 24/10/2026): comprado de fornecedor e
   /// revendido; cada venda aprovada gera a conta a pagar ao fornecedor.
   /// Desde 18/11/2026 é o espelho de structure = OUTSOURCED
-  isOutsourced         Boolean             @default(false)
+  isOutsourced          Boolean              @default(false)
   /// A estrutura do produto (18/11/2026): define quais blocos o cadastro
   /// abre. Trocar não apaga os dados do bloco que some
-  structure            ProductStructure    @default(STANDARD)
+  structure             ProductStructure     @default(STANDARD)
   /// Custo do fornecedor por unidade de venda, na mesma base do unitCost do
   /// item (centavos por mm², mm, ml, un…)
-  outsourcedCost       Float?
+  outsourcedCost        Float?
   /// Gráfica rápida (12/11/2026): sangria por lado em mm e folhas de acerto; nulo = a do setor
-  bleedMm              Float?
-  setupSheets          Int?
+  bleedMm               Float?
+  setupSheets           Int?
   /// Gráfica rápida (20/12/2026): o tamanho da peça muda a cada pedido e o
   /// vendedor informa a medida no orçamento. Falso: a peça é a folha
   /// inteira, ou tem o tamanho fixo gravado na unidade de venda
-  freePieceSize        Boolean             @default(false)
+  freePieceSize         Boolean              @default(false)
   /// Complemento (Maicol, 20/12/2026): o que se acrescenta a um item depois
   /// de lançado (acabamento, pedágio, hospedagem). Tem o preço tabelado como
   /// um produto, não aparece na lista de produtos nem na busca do orçamento:
   /// entra pelo item do produto que o oferece
-  isComplement         Boolean             @default(false)
+  isComplement          Boolean              @default(false)
   /// O complemento usa a medida e a quantidade do item em que entra; falso,
   /// o vendedor informa no pedido
-  complementFollowsItem Boolean            @default(true)
+  complementFollowsItem Boolean              @default(true)
   /// Os complementos que este produto oferece, e os produtos que oferecem
   /// este complemento
-  complements          ProductComplement[] @relation("ProductComplements")
-  complementOf         ProductComplement[] @relation("ComplementOf")
+  complements           ProductComplement[]  @relation("ProductComplements")
+  complementOf          ProductComplement[]  @relation("ComplementOf")
+  /// O processo que representa este complemento no PRO
+  complementProcess     Process?             @relation("ComplementProcess")
   /// Locação (área 14, 28/11/2026): os dias do período do produto sem
   /// variação; com variações, cada uma tem os seus
-  rentalDays           Int?
+  rentalDays            Int?
   /// Bem único: não aluga o mesmo período duas vezes (outdoor, painel inteiro)
-  rentalSingle         Boolean             @default(false)
+  rentalSingle          Boolean              @default(false)
   /// Dados do ponto: { address, face, lit, artSize }; entram na proposta e no contrato
-  rentalSpot           Json?
-  suppliers            Supplier[]          @relation("ProductSuppliers")
-  items                ProductItem[]
-  category             Category            @relation(fields: [categoryId], references: [id])
-  company              Company?            @relation(fields: [companyId], references: [id])
-  sector               CompanySector       @relation(fields: [sectorId], references: [id])
-  quotationProduct     QuotationProduct[]
-  quotations           Quotation[]         @relation("QuotationToProduct")
-  fiscalData           ProductFiscalData?
-  stRules              ProductStRule[]
-  variations           ProductVariation[]
-  priceTiers           ProductPriceTier[]
-  assemblies           ProductAssembly[]
-  partOfBlocks         AssemblyBlock[]     @relation("AssemblyPart")
-  quotationLines       QuotationItemLine[]
+  rentalSpot            Json?
+  suppliers             Supplier[]           @relation("ProductSuppliers")
+  items                 ProductItem[]
+  category              Category             @relation(fields: [categoryId], references: [id])
+  company               Company?             @relation(fields: [companyId], references: [id])
+  sector                CompanySector        @relation(fields: [sectorId], references: [id])
+  quotationProduct      QuotationProduct[]
+  quotations            Quotation[]          @relation("QuotationToProduct")
+  fiscalData            ProductFiscalData?
+  stRules               ProductStRule[]
+  variations            ProductVariation[]
+  priceTiers            ProductPriceTier[]
+  formatPrices          ProductFormatPrice[]
+  assemblies            ProductAssembly[]
+  partOfBlocks          AssemblyBlock[]      @relation("AssemblyPart")
+  quotationLines        QuotationItemLine[]
 
   @@unique([code, companyId])
   @@unique([companyId, legacyId])
@@ -2319,12 +2334,12 @@ model MaterialImportLink {
 /// Variação simples do produto (PV-6, já no START): nome e preço por
 /// unidade comercial. No PRO, a mesma variação ganha composição própria.
 model ProductVariation {
-  id             String             @id @default(uuid())
+  id             String              @id @default(uuid())
   productId      String
   name           String
   /// Centavos por unidade comercial; nulo vale o preço do produto
   unitPrice      Float?
-  position       Int                @default(0)
+  position       Int                 @default(0)
   /// O papel da variação (Papéis no LITE, PO 13/10/2026): um material da
   /// empresa com a forma SHEET. A contagem de folhas do item lê a folha e a
   /// área útil dele
@@ -2335,10 +2350,10 @@ model ProductVariation {
   colors         String?
   /// Locação (área 14): os dias do período desta variação (Bissemana = 14)
   rentalDays     Int?
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
-  product        Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
-  paper          Material?          @relation(fields: [paperId], references: [id], onDelete: SetNull)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  product        Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  paper          Material?           @relation(fields: [paperId], references: [id], onDelete: SetNull)
   priceTiers     ProductPriceTier[]
   assemblies     ProductAssembly[]
   quotationItems QuotationProduct[]
@@ -2364,6 +2379,23 @@ model ProductComplement {
   @@map("product_complements")
 }
 
+/// Preço do complemento por tamanho da folha (Maicol, 23/12/2026): a
+/// plastificação custa um valor no A4 e outro no A3. O tamanho vem do papel
+/// do item; sem preço para ele, vale o preço do cadastro.
+model ProductFormatPrice {
+  id        String   @id @default(uuid())
+  productId String
+  /// "A4", "A3", "SRA3", "A3_PLUS" ou a medida em mm ("330x480")
+  format    String
+  /// Centavos por unidade comercial
+  unitPrice Float
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, format])
+  @@map("product_format_prices")
+}
+
 /// Preço por faixa de quantidade (FQ-1 a FQ-4): tabela de preço, não
 /// desconto. Sem variação, é a tabela do produto.
 model ProductPriceTier {
@@ -2385,28 +2417,41 @@ model ProductPriceTier {
 /// Processo (MS-11): uma etapa reutilizável de um setor, guardada no
 /// formato da etapa da composição. Nunca é excluído, só inativado (PAD-7).
 model Process {
-  id                 String              @id @default(uuid())
-  companyId          String
-  name               String
-  sectorId           String
-  afterBase          ProcessAfterBase    @default(INHERIT)
-  setupMinutes       Int                 @default(0)
-  taskType           String
-  sellerInstructions String              @default("")
+  id                   String              @id @default(uuid())
+  companyId            String
+  name                 String
+  sectorId             String
+  afterBase            ProcessAfterBase    @default(INHERIT)
+  setupMinutes         Int                 @default(0)
+  taskType             String
+  sellerInstructions   String              @default("")
   /// Regras de venda (MS-3 a MS-6)
-  rules              Json
-  isActive           Boolean             @default(true)
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
-  company            Company             @relation(fields: [companyId], references: [id])
-  sector             CompanySector       @relation(fields: [sectorId], references: [id])
-  lines              AssemblyLine[]
-  fields             AssemblyField[]
-  formulas           AssemblyFormula[]
-  blocks             AssemblyBlock[]
-  usualAfter         ProcessUsualNext[]  @relation("UsualFrom")
-  usualBefore        ProcessUsualNext[]  @relation("UsualTo")
-  quotationLines     QuotationItemLine[]
+  rules                Json
+  isActive             Boolean             @default(true)
+  /// O complemento que este processo representa no PRO (Maicol,
+  /// 23/12/2026): na subida do LITE, cada complemento vira um processo
+  /// marcado. O complemento segue ligado aos produtos
+  complementProductId  String?             @unique
+  complementProduct    Product?            @relation("ComplementProcess", fields: [complementProductId], references: [id], onDelete: SetNull)
+  /// Aprovado para a venda: o complemento passa a vender pela conta do
+  /// processo. Nulo, vende pelo preço e pelas tabelas do cadastro, como o
+  /// produto com a composição em montagem
+  complementApprovedAt DateTime?
+  /// Valor fechado por faixa (Maicol, 23/12/2026), só no processo de um
+  /// complemento: { fieldName, limit, tiers: [{ from, price }] }. Com a
+  /// tabela, o complemento vende por ela (a encadernação por folhas)
+  closedPrice          Json?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  company              Company             @relation(fields: [companyId], references: [id])
+  sector               CompanySector       @relation(fields: [sectorId], references: [id])
+  lines                AssemblyLine[]
+  fields               AssemblyField[]
+  formulas             AssemblyFormula[]
+  blocks               AssemblyBlock[]
+  usualAfter           ProcessUsualNext[]  @relation("UsualFrom")
+  usualBefore          ProcessUsualNext[]  @relation("UsualTo")
+  quotationLines       QuotationItemLine[]
 
   @@index([companyId, isActive])
   @@map("processes")
@@ -2702,30 +2747,51 @@ model ProductionStage {
 /// dele. A etapa do pedido (ProductionStage) do mesmo setor passa a ser o
 /// resumo das etapas dos itens. Os estados são os da GP-28.
 model ProductionItemStage {
-  id                 String                @id @default(uuid())
+  id                 String                       @id @default(uuid())
   scheduleId         String
   quotationProductId String
   stageId            String
-  order              Int                   @default(0)
-  status             ProductionStageStatus @default(NOT_STARTED)
+  order              Int                          @default(0)
+  status             ProductionStageStatus        @default(NOT_STARTED)
   prevStatus         String?
   notes              String?
   /// Veio de uma etapa de cobrança do produto (§4.16): não sai do pedido
-  fixed              Boolean               @default(false)
+  fixed              Boolean                      @default(false)
   /// Quem concluiu e quando (pela agenda ou pela lista de trabalhos do
   /// LITE): o nome fica gravado como era no momento
   doneAt             DateTime?
   doneById           String?
   doneByName         String?
-  createdAt          DateTime              @default(now())
-  updatedAt          DateTime?             @updatedAt
-  schedule           DeliverySchedule      @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
-  quotationProduct   QuotationProduct      @relation(fields: [quotationProductId], references: [id], onDelete: Cascade)
-  stage              CompanySector         @relation(fields: [stageId], references: [id])
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime?                    @updatedAt
+  schedule           DeliverySchedule             @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  quotationProduct   QuotationProduct             @relation(fields: [quotationProductId], references: [id], onDelete: Cascade)
+  stage              CompanySector                @relation(fields: [stageId], references: [id])
+  history            ProductionItemStageHistory[]
 
   @@index([scheduleId])
   @@index([quotationProductId])
   @@map("production_item_stages")
+}
+
+/// O histórico das ações na etapa do item (gerenciador simplificado do LITE,
+/// 26/12/2026): quem fez, o quê e quando. O nome fica como era no momento
+model ProductionItemStageHistory {
+  id          String              @id @default(uuid())
+  itemStageId String
+  fromStatus  String?
+  toStatus    String
+  notes       String?
+  byId        String?
+  byName      String?
+  /// A ação veio de uma conclusão agrupada: pela linha da ordem ou por
+  /// vários pedidos de uma vez (26/12/2026)
+  grouped     Boolean             @default(false)
+  createdAt   DateTime            @default(now())
+  itemStage   ProductionItemStage @relation(fields: [itemStageId], references: [id], onDelete: Cascade)
+
+  @@index([itemStageId])
+  @@map("production_item_stage_history")
 }
 
 model Nature {
@@ -3364,6 +3430,46 @@ model AiAction {
   @@map("ai_actions")
 }
 
+/// O que cada pessoa já viu, resolveu ou adiou nos avisos do assistente
+/// (29/12/2026). Uma linha por aviso; sem linha, o aviso é novo. As marcas
+/// (refs) identificam os registros por trás do aviso: marca que não está aqui
+/// é registro novo, e o aviso volta a aparecer.
+model AiNoticeState {
+  userId      String
+  companyId   String
+  /// A chave do aviso (AI_NOTICE_KEYS), como receivables_overdue
+  key         String
+  seenRefs    String[]  @default([])
+  /// Resolvido ou "Lembrar amanhã": some enquanto não houver marca nova
+  hiddenRefs  String[]  @default([])
+  /// Quando volta, mesmo sem marca nova; nulo = não volta sozinho
+  hiddenUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([userId, companyId, key])
+  @@index([companyId])
+  @@map("ai_notice_states")
+}
+
+/// Quem pediu o resumo da manhã por e-mail (29/12/2026). A linha é a escolha:
+/// sem linha, não recebe.
+model AiMorningEmail {
+  userId     String
+  companyId  String
+  /// O dia do último envio (AAAA-MM-DD, São Paulo): duas APIs no mesmo banco
+  /// não mandam o mesmo resumo duas vezes
+  lastSentOn String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([userId, companyId])
+  @@index([companyId])
+  @@map("ai_morning_emails")
+}
+
 enum OwnerType {
   COMPANY
   EMPLOYEE
@@ -3424,6 +3530,18 @@ enum AssemblyLineMode {
   SINGLE
   CHOOSE
   LIST
+}
+
+enum AssetRegisterType {
+  COMMON
+  CNC
+  VISUAL_PRINTER
+  /// A impressora de gráfica rápida (digital)
+  GRAPHIC_PRINTER
+  /// A impressora offset: o processo é escolhido no tipo (24/12/2026)
+  OFFSET_PRINTER
+  FINISHING
+  VEHICLE
 }
 
 enum AssetKind {
@@ -5847,24 +5965,24 @@ model BankStatementLine {
 /// A memória da conciliação (AC-2): o texto do banco, sem os números, e o
 /// cliente ou fornecedor do lançamento com que a linha foi conciliada
 model ConciliationMemory {
-  id        String    @id @default(uuid())
-  companyId String
+  id                String    @id @default(uuid())
+  companyId         String
   /// O texto do extrato normalizado: minúsculas, sem acento e sem números
-  memoKey   String
+  memoKey           String
   /// client:<id> ou supplier:<id>; nulo quando só a categoria foi lembrada
-  party     String?
-  partyName String?
+  party             String?
+  partyName         String?
   /// A categoria do lançamento feito pela linha (CX-7): a mesma loja já vem
   /// com ela na próxima fatura ou no próximo extrato
-  natureId      String?
-  subCategoryId String?
+  natureId          String?
+  subCategoryId     String?
   /// A outra conta da transferência feita pela linha (CX-7.8): o pagamento
   /// da fatura e a transferência entre as contas já vêm com ela
   transferAccountId String?
-  hits      Int       @default(1)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime? @updatedAt
-  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  hits              Int       @default(1)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime? @updatedAt
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([companyId, memoKey])
   @@map("conciliation_memories")
@@ -6355,20 +6473,20 @@ model SalesGoal {
 /// empresa inteira, com userId nulo) que um sinal de robô ou IA bloqueou. Só o
 /// Super Admin desbloqueia; o desbloqueio fica na mesma linha.
 model AccessBlock {
-  id           String    @id @default(uuid())
-  companyId    String?
+  id                String    @id @default(uuid())
+  companyId         String?
   /// Nulo: a empresa inteira (desde 12/12/2026, todo bloqueio de quem tem
   /// empresa é da empresa inteira)
-  userId       String?
-  signal       String
-  detail       String
-  createdAt    DateTime  @default(now())
-  releasedAt   DateTime?
-  releasedById String?
-  releaseNote  String?
+  userId            String?
+  signal            String
+  detail            String
+  createdAt         DateTime  @default(now())
+  releasedAt        DateTime?
+  releasedById      String?
+  releaseNote       String?
   /// Sem uso desde 14/12/2026: não existe bloqueio definitivo. A coluna fica
   /// para não apagar dado; quem não deve voltar vai para a lista negra
-  definitive        Boolean @default(false)
+  definitive        Boolean   @default(false)
   /// No bloqueio da empresa: o usuário que disparou o sinal
   triggeredByUserId String?
 
@@ -6505,4 +6623,22 @@ model CreditCardInvoice {
   @@unique([bankAccountId, closingDate])
   @@index([companyId])
   @@map("credit_card_invoices")
+}
+
+/// A resposta do administrador a um aviso de ação a conferir (24/12/2026):
+/// "é normal" ou "não é normal". O aviso em si é calculado do histórico; aqui
+/// fica a cópia dele no momento da resposta.
+model SuspiciousActionReview {
+  id             String   @id @default(uuid())
+  companyId      String
+  alertKey       String
+  verdict        String // NORMAL, NOT_NORMAL
+  snapshot       Json
+  reviewedById   String?
+  reviewedByName String?
+  reviewedAt     DateTime @default(now())
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, alertKey])
+  @@map("suspicious_action_reviews")
 }

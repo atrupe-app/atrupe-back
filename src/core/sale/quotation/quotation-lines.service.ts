@@ -1,4 +1,9 @@
 import {
+  CLOSED_FIELD_ID,
+  closedPriceFor,
+  closedPriceOf,
+} from '../../assembly/closed-price';
+import {
   BadRequestException,
   Injectable,
   Logger,
@@ -9,6 +14,7 @@ import { PrismaService } from 'nestjs-prisma';
 import { UnitKind } from '../../assembly/engine/types';
 import { ProcessService } from '../../assembly/process.service';
 import { ProductSaleService } from '../../assembly/product-sale.service';
+import { sheetFormatKey } from '../../material/paper';
 import { PlanControlService } from '../../plan/plan-control.service';
 import { ProductionProjectService } from '../../production/production-project.service';
 import {
@@ -97,7 +103,18 @@ type ItemContext = {
   id: string;
   companies: string[];
   measure: Measure;
+  /** O tamanho da folha do papel do item; nulo no item sem papel */
+  format: string | null;
 };
+
+// O papel da variação do item, para o preço do complemento por tamanho
+const ITEM_PAPER = {
+  select: {
+    paper: {
+      select: { sheetFormat: true, sheetWidth: true, sheetHeight: true },
+    },
+  },
+} satisfies Prisma.ProductVariationDefaultArgs;
 
 const bad = (message: string): never => {
   throw new BadRequestException(message);
@@ -503,6 +520,7 @@ export class QuotationLinesService {
           select: { width: true, height: true, quantity: true },
           orderBy: { createdAt: 'asc' },
         },
+        variation: ITEM_PAPER,
         quotation: { select: { companyId: true, subCompanyId: true } },
         lines: {
           where: { followsBase: true },
@@ -566,6 +584,8 @@ export class QuotationLinesService {
               line.productId,
             )
           : null;
+        // O valor fechado por faixa não acompanha a medida do item
+        if (product?.closedPrice) continue;
         const next = product
           ? partMeasureOf(product.unitKind, measure)
           : measure;
@@ -573,9 +593,42 @@ export class QuotationLinesService {
         if (!(before > 0)) continue;
         const after = partMeasure(next);
         let price = Math.round((line.price / before) * after);
-        if (product) {
+        let cost = Math.round((line.cost / before) * after);
+        let resolved: unknown;
+        let byProcess = false;
+        if (product?.processId) {
+          // O custo e os recursos são refeitos pela composição do processo;
+          // o preço, só quando ele cobra pela composição (30/12/2026)
+          const byComposition = !!product.approvedProcessId;
           try {
-            price = pricePart(product, line.variationId, next).price;
+            const quote = await this.processes.lineQuote(
+              row.quotation.companyId,
+              product.processId,
+              measure,
+              [],
+              true,
+              { tolerant: !byComposition },
+            );
+            cost = quote.cost;
+            resolved = quote.resolved;
+            if (byComposition) {
+              price = quote.price;
+              byProcess = true;
+            }
+          } catch (error) {
+            this.logger.warn(
+              `Linha ${line.id} refeita pelo cadastro: ${error.message}`,
+            );
+          }
+        }
+        if (product && !byProcess) {
+          try {
+            price = pricePart(
+              product,
+              line.variationId,
+              next,
+              sheetFormatKey(row.variation?.paper),
+            ).price;
           } catch (error) {
             this.logger.warn(
               `Linha ${line.id} refeita pela proporção: ${error.message}`,
@@ -590,7 +643,8 @@ export class QuotationLinesService {
               ? partTags(product.unitKind, next)
               : measureTags(next),
             price,
-            cost: Math.round((line.cost / before) * after),
+            cost,
+            ...(resolved !== undefined && { resolved: asJson(resolved) }),
             resolvedAt: new Date(),
           },
         });
@@ -613,6 +667,7 @@ export class QuotationLinesService {
           select: { width: true, height: true, quantity: true },
           orderBy: { createdAt: 'asc' },
         },
+        variation: ITEM_PAPER,
         quotation: {
           select: { status: true, companyId: true, subCompanyId: true },
         },
@@ -632,6 +687,7 @@ export class QuotationLinesService {
         (id): id is string => !!id,
       ),
       measure: this.itemMeasure(row),
+      format: sheetFormatKey(row.variation?.paper),
     } satisfies ItemContext;
   }
 
@@ -759,6 +815,15 @@ export class QuotationLinesService {
           where: { variationId: null },
           select: { from: true, unitPrice: true },
         },
+        formatPrices: { select: { format: true, unitPrice: true } },
+        complementProcess: {
+          select: {
+            id: true,
+            isActive: true,
+            complementApprovedAt: true,
+            closedPrice: true,
+          },
+        },
         assemblies: {
           where: { variationKey: '' },
           select: { status: true, _count: { select: { blocks: true } } },
@@ -788,6 +853,25 @@ export class QuotationLinesService {
         tiers: variation.priceTiers,
       })),
       tiers: product.priceTiers,
+      formatPrices: product.formatPrices,
+      // O processo do complemento (30/12/2026): a composição dele dá o
+      // custo, os recursos e as instruções sempre, com o que estiver
+      // cadastrado; o preço é escolha à parte (abaixo)
+      processId: product.complementProcess?.isActive
+        ? product.complementProcess.id
+        : null,
+      // O preço pela composição (23/12/2026; em 30/12 o "aprovado" passou a
+      // querer dizer só isto): marcado, o processo vende pela conta dele;
+      // sem marcar, pelo preço tabelado do cadastro
+      approvedProcessId:
+        product.complementProcess?.isActive &&
+        product.complementProcess.complementApprovedAt
+          ? product.complementProcess.id
+          : null,
+      // O valor fechado por faixa do complemento (a encadernação por folhas)
+      closedPrice: product.complementProcess?.isActive
+        ? closedPriceOf(product.complementProcess.closedPrice)
+        : null,
     } satisfies PartProduct & Record<string, unknown>;
   }
 
@@ -835,7 +919,7 @@ export class QuotationLinesService {
         : { quantity: dto.measure?.quantity ?? 1, width: 0, height: 0 };
 
     // A tabela de preço completa do produto: variação, faixa e mínimo
-    const priced = pricePart(product, dto.variationId, measure);
+    const priced = pricePart(product, dto.variationId, measure, item.format);
 
     // O custo pela composição do produto, quando ele tem (corrige o custo
     // zero do exemplo); sem composição, o custo fica zero
@@ -875,20 +959,70 @@ export class QuotationLinesService {
       }
     }
 
-    // O preço do produto que acompanha a composição, na medida desta linha
+    // O processo do complemento (PRO). São duas coisas separadas (Maicol,
+    // 30/12/2026): a composição do processo dá o custo, os recursos e as
+    // instruções sempre, com o que estiver cadastrado; o preço vem dela só
+    // quando o processo cobra pela composição, e do cadastro (tabelado)
+    // quando não. Antes as duas andavam juntas, e o processo que vendia pelo
+    // preço tabelado entrava com custo zero e sem recursos. Na medida do
+    // item quando o complemento acompanha o item.
     let price = priced.price;
     let unitPrice = priced.unitPrice;
-    if (followed !== null) {
-      const sold = partAmount(unitKind, measure) * measure.quantity;
-      unitPrice = Math.round(followed);
-      price = Math.round(followed * Math.max(sold, product.minQuantity ?? 0));
+    let tierFrom = priced.tierFrom;
+    if (product.processId) {
+      const byComposition = !!product.approvedProcessId;
+      try {
+        const quote = await this.processes.lineQuote(
+          product.companyId ?? item.companies[0],
+          product.processId,
+          followsBase ? item.measure : measure,
+          [],
+          !!followsBase,
+          // Pelo preço tabelado a conta não pode falhar por causa da
+          // composição; pela composição, linha sem recurso continua erro
+          { tolerant: !byComposition },
+        );
+        cost = quote.cost;
+        resolved = quote.resolved;
+        instructions = quote.instructions;
+        if (byComposition) {
+          price = quote.price;
+          const amount = partMeasure(measure);
+          unitPrice = amount > 0 ? quote.price / amount : quote.price;
+          tierFrom = null;
+        }
+      } catch (error) {
+        // Processo que deixou de fechar a conta: preço do cadastro, sem custo
+        this.logger.warn(
+          `Complemento ${product.id} vendido pelo cadastro: ${error.message}`,
+        );
+      }
+    }
+
+    // Valor fechado por faixa (PRO, 23/12/2026): o valor da faixa do campo
+    // informado (folhas por apostila) vezes a quantidade (apostilas). Passa
+    // na frente do preço do cadastro e da conta do processo; o custo
+    // continua o da composição do processo
+    let fields: FieldValue[] | null = null;
+    const tags = partTags(unitKind, measure);
+    if (product.closedPrice) {
+      const closed = closedPriceFor(
+        product.closedPrice,
+        dto.extra,
+        measure.quantity,
+      );
+      price = closed.price;
+      unitPrice = closed.unitPrice;
+      tierFrom = null;
+      fields = [{ fieldId: CLOSED_FIELD_ID, value: dto.extra! }];
+      tags.push(`${product.closedPrice.fieldName}: ${dto.extra}`);
     }
 
     return {
       kind: 'PART',
       name: priced.name,
       sector: product.sector,
-      tags: partTags(unitKind, measure),
+      tags,
       processId: null,
       productId: product.id,
       variationId: priced.variationId,
@@ -897,7 +1031,7 @@ export class QuotationLinesService {
       followsBase,
       followsBaseDefault: true,
       measure,
-      fields: null,
+      fields,
       price,
       cost,
       resolved,
@@ -907,7 +1041,7 @@ export class QuotationLinesService {
       detail: {
         unitKind,
         unitPrice,
-        tierFrom: priced.tierFrom,
+        tierFrom,
         minimum: priced.minimum,
       },
     };

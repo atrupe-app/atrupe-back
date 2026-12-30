@@ -25,6 +25,7 @@ import {
   baseProductsOfSector,
   createSectorBaseSelection,
 } from 'src/seeds/company-base-products';
+import { PAPER_LIBRARY } from 'src/seeds/paper-library-base';
 
 export const SECTOR_CONTENTS_UNDECIDED =
   'Este setor tem materiais ou produtos sem destino. Abra a lista de novo e escolha o que fazer com cada um';
@@ -624,6 +625,11 @@ export class SectorService {
     return {
       pending,
       products: pending ? baseProductsOfSector(sector.baseName as string) : [],
+      // A biblioteca de papéis tem papéis deste setor (23/12/2026): a tela
+      // oferece a importação logo depois da ativação, no LITE
+      papers:
+        pending &&
+        PAPER_LIBRARY.some((paper) => paper.sector === sector.baseName),
     };
   }
 
