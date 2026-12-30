@@ -190,8 +190,8 @@ export class AiController {
     return this.quality.quality(month ?? aiUsageMonth());
   }
 
-  // O áudio ou a foto do pedido vira texto para a pessoa conferir; conta uma
-  // mensagem na cota e o arquivo não é guardado
+  // O áudio ou a foto do pedido vira texto; o arquivo não é guardado. Conta
+  // uma mensagem na cota, menos no chat, onde quem conta é a pergunta
   @Post('transcribe')
   @UseGuards(AiChatThrottlerGuard)
   @UseInterceptors(
