@@ -18,7 +18,21 @@ export interface AsaasConfigState {
 
 export interface AiAccessConfigState {
   enabled: boolean;
+  /** A quem o interruptor desta API vale: só ao beta, ou a todos os de sempre. */
+  scope?: 'beta' | 'all';
 }
+
+/**
+ * O interruptor do Assistente IA. O beta e a API de sempre leem o mesmo banco,
+ * mas o assistente de cada um é outro: o de sempre é o antigo, sem cota nem
+ * plano. Com uma chave só, ligar para o beta ligaria também o antigo para quem
+ * está fora dele.
+ */
+const AI_ACCESS_KEY = 'ai_access_enabled';
+const AI_ACCESS_BETA_KEY = 'ai_access_enabled_beta';
+
+/** Esta API é a do beta? O mesmo critério do BetaChannelService. */
+const isBetaApi = () => process.env.BETA_CHANNEL === 'true';
 
 @Injectable()
 export class SystemSettingsService {
@@ -62,16 +76,21 @@ export class SystemSettingsService {
   }
 
   async getAiAccessConfig(): Promise<AiAccessConfigState> {
-    const setting = await this.prisma.systemSetting.findUnique({
-      where: { key: 'ai_access_enabled' },
-    });
+    const beta = isBetaApi();
+    const read = (key: string) =>
+      this.prisma.systemSetting.findUnique({ where: { key } });
+    // Até alguém mexer no do beta, vale o geral
+    const setting =
+      (beta ? await read(AI_ACCESS_BETA_KEY) : null) ??
+      (await read(AI_ACCESS_KEY));
+    const scope = beta ? 'beta' : 'all';
 
     if (!setting?.value || typeof setting.value !== 'object') {
-      return { enabled: true };
+      return { enabled: true, scope };
     }
 
     const value = setting.value as unknown as Partial<AiAccessConfigState>;
-    return { enabled: value.enabled !== false };
+    return { enabled: value.enabled !== false, scope };
   }
 
   async isAiAccessEnabled() {
@@ -80,19 +99,18 @@ export class SystemSettingsService {
   }
 
   async updateAiAccessConfig(enabled: boolean) {
-    const setting = await this.prisma.systemSetting.upsert({
-      where: { key: 'ai_access_enabled' },
+    const beta = isBetaApi();
+    const key = beta ? AI_ACCESS_BETA_KEY : AI_ACCESS_KEY;
+    await this.prisma.systemSetting.upsert({
+      where: { key },
       update: { value: { enabled } },
-      create: {
-        key: 'ai_access_enabled',
-        value: { enabled },
-      },
+      create: { key, value: { enabled } },
     });
 
     this.logger.log(
-      `Acesso global ao Assistente IA ${enabled ? 'ativado' : 'desativado'}.`,
+      `Acesso ${beta ? 'do beta' : 'global'} ao Assistente IA ${enabled ? 'ativado' : 'desativado'}.`,
     );
-    return setting.value as unknown as AiAccessConfigState;
+    return { enabled, scope: beta ? 'beta' : 'all' };
   }
 
   /** A imagem e os avisos ao lado do login (login-panel.ts). */
