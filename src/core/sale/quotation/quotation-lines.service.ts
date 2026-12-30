@@ -594,20 +594,25 @@ export class QuotationLinesService {
         let cost = Math.round((line.cost / before) * after);
         let resolved: unknown;
         let byProcess = false;
-        if (product?.approvedProcessId) {
-          // O complemento que vende pelo processo é refeito por ele
+        if (product?.processId) {
+          // O custo e os recursos são refeitos pela composição do processo;
+          // o preço, só quando ele cobra pela composição (30/12/2026)
+          const byComposition = !!product.approvedProcessId;
           try {
             const quote = await this.processes.lineQuote(
               row.quotation.companyId,
-              product.approvedProcessId,
+              product.processId,
               measure,
               [],
               true,
+              { tolerant: !byComposition },
             );
-            price = quote.price;
             cost = quote.cost;
             resolved = quote.resolved;
-            byProcess = true;
+            if (byComposition) {
+              price = quote.price;
+              byProcess = true;
+            }
           } catch (error) {
             this.logger.warn(
               `Linha ${line.id} refeita pelo cadastro: ${error.message}`,
@@ -847,8 +852,15 @@ export class QuotationLinesService {
       })),
       tiers: product.priceTiers,
       formatPrices: product.formatPrices,
-      // O complemento com o processo aprovado vende pela conta do processo
-      // (23/12/2026); sem aprovar, pelo cadastro
+      // O processo do complemento (30/12/2026): a composição dele dá o
+      // custo, os recursos e as instruções sempre, com o que estiver
+      // cadastrado; o preço é escolha à parte (abaixo)
+      processId: product.complementProcess?.isActive
+        ? product.complementProcess.id
+        : null,
+      // O preço pela composição (23/12/2026; em 30/12 o "aprovado" passou a
+      // querer dizer só isto): marcado, o processo vende pela conta dele;
+      // sem marcar, pelo preço tabelado do cadastro
       approvedProcessId:
         product.complementProcess?.isActive &&
         product.complementProcess.complementApprovedAt
@@ -942,30 +954,40 @@ export class QuotationLinesService {
       }
     }
 
-    // O complemento com o processo aprovado (PRO, 23/12/2026): o preço, o
-    // custo e os recursos vêm do processo, na medida do item quando o
-    // complemento acompanha o item. Processo que deixou de fechar a conta:
-    // a linha fica com o preço do cadastro
+    // O processo do complemento (PRO). São duas coisas separadas (Maicol,
+    // 30/12/2026): a composição do processo dá o custo, os recursos e as
+    // instruções sempre, com o que estiver cadastrado; o preço vem dela só
+    // quando o processo cobra pela composição, e do cadastro (tabelado)
+    // quando não. Antes as duas andavam juntas, e o processo que vendia pelo
+    // preço tabelado entrava com custo zero e sem recursos. Na medida do
+    // item quando o complemento acompanha o item.
     let price = priced.price;
     let unitPrice = priced.unitPrice;
     let tierFrom = priced.tierFrom;
-    if (product.approvedProcessId) {
+    if (product.processId) {
+      const byComposition = !!product.approvedProcessId;
       try {
         const quote = await this.processes.lineQuote(
           product.companyId ?? item.companies[0],
-          product.approvedProcessId,
+          product.processId,
           followsBase ? item.measure : measure,
           [],
           !!followsBase,
+          // Pelo preço tabelado a conta não pode falhar por causa da
+          // composição; pela composição, linha sem recurso continua erro
+          { tolerant: !byComposition },
         );
-        price = quote.price;
         cost = quote.cost;
         resolved = quote.resolved;
         instructions = quote.instructions;
-        const amount = partMeasure(measure);
-        unitPrice = amount > 0 ? quote.price / amount : quote.price;
-        tierFrom = null;
+        if (byComposition) {
+          price = quote.price;
+          const amount = partMeasure(measure);
+          unitPrice = amount > 0 ? quote.price / amount : quote.price;
+          tierFrom = null;
+        }
       } catch (error) {
+        // Processo que deixou de fechar a conta: preço do cadastro, sem custo
         this.logger.warn(
           `Complemento ${product.id} vendido pelo cadastro: ${error.message}`,
         );
@@ -974,8 +996,8 @@ export class QuotationLinesService {
 
     // Valor fechado por faixa (PRO, 23/12/2026): o valor da faixa do campo
     // informado (folhas por apostila) vezes a quantidade (apostilas). Passa
-    // na frente do preço do cadastro e da conta do processo; o custo, quando
-    // o processo está aprovado, continua o dele
+    // na frente do preço do cadastro e da conta do processo; o custo
+    // continua o da composição do processo
     let fields: FieldValue[] | null = null;
     const tags = partTags(unitKind, measure);
     if (product.closedPrice) {

@@ -928,8 +928,8 @@ export class ProductionProjectService {
       for (const line of item.lines) {
         if (line.kind === 'PART') {
           // O complemento: a etapa é a do cadastro dele; sem etapa (um
-          // pedágio), não vai à produção. Os recursos só existem quando ele
-          // vende pelo processo
+          // pedágio), não vai à produção. Os recursos vêm da composição do
+          // processo dele, com o que estiver cadastrado (30/12/2026)
           const stage = line.product?.items[0]?.sector;
           if (!stage) continue;
           const own = line.product?.complementProcess;
