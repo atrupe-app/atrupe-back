@@ -237,6 +237,80 @@ describe('QuotationLinesService', () => {
     );
   });
 
+  // O processo por metro linear que conta o contorno do item (30/12/2026).
+  // O item do teste tem 0,90 × 1,20 m e 2 peças: 0,90 m de largura e 4,20 m
+  // de perímetro por peça
+  describe('o metro linear pelo perímetro do item', () => {
+    const hem = (lengthBy: 'WIDTH' | 'PERIMETER') =>
+      finishing({
+        id: 'pr-3',
+        name: 'Bainha',
+        // R$ 5,00 por metro: centavos por mm
+        items: [{ unitKind: 'LENGTH', unitCost: 0.5 }],
+        complementLengthBy: lengthBy,
+      });
+
+    it('pela largura, cobra a largura do item', async () => {
+      prisma.product.findFirst.mockResolvedValue(hem('WIDTH'));
+      const preview = await service.preview(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-3', followsBase: true } as any,
+        true,
+      );
+      // 0,90 m × 2 peças × R$ 5,00
+      expect(preview).toMatchObject({ price: 900, tags: ['2 un', '0,9 m'] });
+    });
+
+    it('pelo perímetro, cobra o contorno e a linha diz que é perímetro', async () => {
+      prisma.product.findFirst.mockResolvedValue(hem('PERIMETER'));
+      const preview = await service.preview(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-3', followsBase: true } as any,
+        true,
+      );
+      // 4,20 m × 2 peças × R$ 5,00
+      expect(preview).toMatchObject({
+        price: 4200,
+        tags: ['2 un', '4,2 m de perímetro'],
+      });
+      // A linha guarda o contorno como o comprimento dela
+      await service.add(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-3', followsBase: true } as any,
+        true,
+      );
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            followsBase: true,
+            measure: { quantity: 2, width: 4200, height: 0 },
+            tags: ['2 un', '4,2 m de perímetro'],
+            price: 4200,
+          }),
+        }),
+      );
+    });
+
+    it('com a medida informada na venda, vale o comprimento digitado', async () => {
+      prisma.product.findFirst.mockResolvedValue(hem('PERIMETER'));
+      const preview = await service.preview(
+        quotationId,
+        itemId,
+        {
+          kind: 'PART',
+          productId: 'pr-3',
+          followsBase: false,
+          measure: { quantity: 1, width: 2000, height: 0 },
+        } as any,
+        true,
+      );
+      expect(preview).toMatchObject({ price: 1000, tags: ['1 un', '2 m'] });
+    });
+  });
+
   // Custo e preço são coisas separadas (Maicol, 30/12/2026): a composição do
   // processo dá o custo sempre; o preço vem dela só quando ele cobra por ela
   describe('o processo do complemento no PRO', () => {

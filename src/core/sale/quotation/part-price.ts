@@ -27,6 +27,12 @@ export const partVariationRequired = (product: string) =>
 
 export type PartMeasure = { quantity: number; width: number; height: number };
 
+/**
+ * O que o metro linear da parte conta quando ela usa a medida do item
+ * (30/12/2026): a largura, ou o perímetro (o contorno da peça).
+ */
+export type LengthBy = 'WIDTH' | 'PERIMETER';
+
 type Tier = { from: number; unitPrice: number };
 
 export type PartProduct = {
@@ -76,14 +82,30 @@ export const partAmount = (unitKind: UnitKind, measure: PartMeasure) =>
       ? measure.width / 1000
       : 1;
 
-/** A medida que a linha guarda: sem largura e altura no vendido por unidade. */
+/** O contorno da peça, em mm: os quatro lados. */
+export const perimeterOf = (measure: PartMeasure) =>
+  2 * (measure.width + measure.height);
+
+/** O metro linear que conta o perímetro do item, e não a largura. */
+export const byPerimeter = (unitKind: UnitKind, lengthBy?: LengthBy | null) =>
+  unitKind === 'LENGTH' && lengthBy === 'PERIMETER';
+
+/**
+ * A medida que a linha guarda a partir da medida do item: sem largura e
+ * altura no vendido por unidade. No metro linear pelo perímetro, o
+ * comprimento da linha é o contorno da peça (um banner de 0,60 × 0,90 m tem
+ * 3 m), guardado na largura como o comprimento informado à mão.
+ */
 export const partMeasureOf = (
   unitKind: UnitKind,
   measure: PartMeasure,
+  lengthBy?: LengthBy | null,
 ): PartMeasure =>
-  isMeasured(unitKind)
-    ? measure
-    : { quantity: measure.quantity, width: 0, height: 0 };
+  !isMeasured(unitKind)
+    ? { quantity: measure.quantity, width: 0, height: 0 }
+    : byPerimeter(unitKind, lengthBy)
+      ? { quantity: measure.quantity, width: perimeterOf(measure), height: 0 }
+      : measure;
 
 const activeTier = (tiers: Tier[], quantity: number) =>
   [...tiers]

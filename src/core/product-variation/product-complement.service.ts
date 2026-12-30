@@ -33,6 +33,7 @@ const COMPLEMENT_SELECT = {
   isActive: true,
   sectorId: true,
   complementFollowsItem: true,
+  complementLengthBy: true,
   sector: { select: { name: true } },
   items: {
     orderBy: { position: 'asc' },
@@ -105,6 +106,8 @@ const toComplement = (row: ComplementRow) => {
     stageSectorId: row.items[0]?.sectorId ?? null,
     stage: row.items[0]?.sector?.name ?? null,
     followsItem: row.complementFollowsItem,
+    /** O que o metro linear conta na medida do item: largura ou perímetro */
+    lengthBy: row.complementLengthBy,
     hasTiers: row._count.priceTiers > 0,
     /** Tem preço por tamanho da folha (23/12/2026) */
     hasFormatPrices: row._count.formatPrices > 0,

@@ -2165,6 +2165,10 @@ model Product {
   /// O complemento usa a medida e a quantidade do item em que entra; falso,
   /// o vendedor informa no pedido
   complementFollowsItem Boolean              @default(true)
+  /// O que o metro linear do complemento conta quando ele usa a medida do
+  /// item (30/12/2026): a largura, ou o perímetro (o contorno, os quatro
+  /// lados). Só vale no complemento vendido por metro linear
+  complementLengthBy    ComplementLengthBy   @default(WIDTH)
   /// Os complementos que este produto oferece, e os produtos que oferecem
   /// este complemento
   complements           ProductComplement[]  @relation("ProductComplements")
@@ -3503,6 +3507,12 @@ enum SectorKind {
 enum ProcessAfterBase {
   INHERIT
   OWN
+}
+
+/// O que o metro linear do complemento conta na medida do item
+enum ComplementLengthBy {
+  WIDTH
+  PERIMETER
 }
 
 enum AssemblyStatus {

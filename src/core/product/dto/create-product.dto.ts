@@ -13,7 +13,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ProductStructure, UnitKind } from '@prisma/client';
+import { ComplementLengthBy, ProductStructure, UnitKind } from '@prisma/client';
 
 export class SectorDto {
   @ApiProperty({
@@ -336,6 +336,16 @@ export class CreateProductDto {
       'O complemento usa a medida e a quantidade do item em que entra',
   })
   complementFollowsItem?: boolean;
+
+  // Só no complemento vendido por metro linear que usa a medida do item
+  @IsOptional()
+  @IsEnum(ComplementLengthBy)
+  @ApiPropertyOptional({
+    enum: ComplementLengthBy,
+    description:
+      'O que o metro linear do complemento conta: a largura ou o perímetro do item',
+  })
+  complementLengthBy?: ComplementLengthBy;
 
   @IsBoolean()
   @ApiPropertyOptional({

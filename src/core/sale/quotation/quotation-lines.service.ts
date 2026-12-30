@@ -34,6 +34,7 @@ import {
 import { COMMERCIAL_FACTOR } from '../../assembly/assembly-graph';
 import {
   PartProduct,
+  byPerimeter,
   isMeasured,
   partAmount,
   partMeasureOf,
@@ -165,12 +166,16 @@ const measureTags = (measure: Measure) => [
 ];
 
 // A medida da parte como a tela mostra: só quantidade no vendido por
-// unidade, quantidade e metros no vendido por metro
-const partTags = (unitKind: UnitKind, measure: Measure) =>
+// unidade, quantidade e metros no vendido por metro. O metro que veio do
+// contorno do item diz que é perímetro (30/12/2026)
+const partTags = (unitKind: UnitKind, measure: Measure, perimeter = false) =>
   unitKind === 'AREA'
     ? measureTags(measure)
     : unitKind === 'LENGTH'
-      ? [`${num(measure.quantity)} un`, `${num(measure.width / 1000)} m`]
+      ? [
+          `${num(measure.quantity)} un`,
+          `${num(measure.width / 1000)} m${perimeter ? ' de perímetro' : ''}`,
+        ]
       : [`${num(measure.quantity)} un`];
 
 // A proporção da parte ao mudar a medida do item (contrato, módulo 2)
@@ -626,7 +631,7 @@ export class QuotationLinesService {
         // O valor fechado por faixa não acompanha a medida do item
         if (product?.closedPrice) continue;
         const next = product
-          ? partMeasureOf(product.unitKind, measure)
+          ? partMeasureOf(product.unitKind, measure, product.lengthBy)
           : measure;
         const before = partMeasure(line.measure as Measure);
         if (!(before > 0)) continue;
@@ -685,7 +690,11 @@ export class QuotationLinesService {
             measure: asJson(next),
             tags: [
               ...(product
-                ? partTags(product.unitKind, next)
+                ? partTags(
+                    product.unitKind,
+                    next,
+                    byPerimeter(product.unitKind, product.lengthBy),
+                  )
                 : measureTags(next)),
               ...chosen,
             ],
@@ -868,6 +877,7 @@ export class QuotationLinesService {
         isActive: true,
         minQuantity: true,
         structure: true,
+        complementLengthBy: true,
         sector: { select: { name: true } },
         items: {
           select: { unitKind: true, unitCost: true },
@@ -913,6 +923,8 @@ export class QuotationLinesService {
       composed: !!assembly?._count.blocks && assembly.status === 'RELEASED',
       name: product.name,
       unitKind: (product.items[0]?.unitKind ?? 'UNITY') as UnitKind,
+      // O metro linear pelo contorno do item, quando acompanha o item
+      lengthBy: product.complementLengthBy,
       rawUnitCost: product.items[0]?.unitCost ?? null,
       single: product.items.length === 1,
       minQuantity: product.minQuantity,
@@ -990,8 +1002,11 @@ export class QuotationLinesService {
       : dto.followsBase === true
         ? true
         : null;
+    // O metro linear pelo perímetro só existe na medida do item: informado
+    // à mão, o vendedor digita os metros
+    const perimeter = !!followsBase && byPerimeter(unitKind, product.lengthBy);
     const measure: Measure = followsBase
-      ? partMeasureOf(unitKind, item.measure)
+      ? partMeasureOf(unitKind, item.measure, product.lengthBy)
       : measured
         ? this.ownMeasure(dto.measure, unitKind === 'AREA')
         : { quantity: dto.measure?.quantity ?? 1, width: 0, height: 0 };
@@ -1092,7 +1107,7 @@ export class QuotationLinesService {
     // na frente do preço do cadastro e da conta do processo; o custo
     // continua o da composição do processo
     let fields: FieldValue[] | null = null;
-    const tags = partTags(unitKind, measure);
+    const tags = partTags(unitKind, measure, perimeter);
     if (product.closedPrice) {
       const closed = closedPriceFor(
         product.closedPrice,
