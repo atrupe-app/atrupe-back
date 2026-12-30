@@ -198,37 +198,40 @@ export class AccessGuardService {
 
   private async block(who: Who, signal: Signal, detail: string) {
     // Sem empresa (raro): bloqueia só o usuário
-    if (!who.companyId) {
-      if (await this.isUserBlocked(who.userId)) return;
-      await this.prisma.accessBlock.create({
+    if (!who.companyId && (await this.isUserBlocked(who.userId))) return;
+    const target = who.companyId
+      ? { companyId: who.companyId, userId: null }
+      : { companyId: null, userId: who.userId };
+    // Já bloqueado: nada a fazer, e nem espera a trava
+    if (await this.openBlockOf(this.prisma, target)) return;
+
+    // Requisições no mesmo instante passam juntas pela conferência acima. A
+    // trava põe uma de cada vez, e a segunda já encontra o bloqueio da
+    // primeira (30/12/2026: uma empresa ficou com dois, a 2 ms um do outro)
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`access-block:${who.companyId ?? who.userId}`}))`;
+      if (await this.openBlockOf(tx, target)) return false;
+      await tx.accessBlock.create({
         data: {
-          userId: who.userId,
-          companyId: null,
+          ...target,
+          triggeredByUserId: who.companyId ? who.userId : null,
           signal,
           detail: detail.slice(0, 500),
         },
       });
-      this.afterBlock(who, signal, detail);
-      return;
-    }
+      return true;
+    });
+    if (created) this.afterBlock(who, signal, detail);
+  }
 
-    // A empresa já está bloqueada: nada a fazer
-    const current = await this.prisma.accessBlock.findFirst({
-      where: { companyId: who.companyId, userId: null, releasedAt: null },
+  private openBlockOf(
+    db: Pick<PrismaService, 'accessBlock'>,
+    target: { companyId: string | null; userId: string | null },
+  ) {
+    return db.accessBlock.findFirst({
+      where: { ...target, releasedAt: null },
       select: { id: true },
     });
-    if (current) return;
-
-    await this.prisma.accessBlock.create({
-      data: {
-        companyId: who.companyId,
-        userId: null,
-        triggeredByUserId: who.userId,
-        signal,
-        detail: detail.slice(0, 500),
-      },
-    });
-    this.afterBlock(who, signal, detail);
   }
 
   private afterBlock(who: Who, signal: Signal, detail: string) {
@@ -242,17 +245,32 @@ export class AccessGuardService {
     );
   }
 
+  /**
+   * Libera o bloqueio e os outros em aberto do mesmo alvo (a empresa ou o
+   * usuário): com um deles em vigor, quem foi liberado seguiria de fora.
+   */
   async release(id: string, releasedById: string, note: string | null) {
     const block = await this.prisma.accessBlock.findUnique({ where: { id } });
     if (!block || block.releasedAt) return block;
-    const released = await this.prisma.accessBlock.update({
-      where: { id },
+    const open = {
+      companyId: block.companyId,
+      userId: block.userId,
+      releasedAt: null,
+    };
+    const rows = await this.prisma.accessBlock.findMany({
+      where: open,
+      select: { userId: true, triggeredByUserId: true },
+    });
+    await this.prisma.accessBlock.updateMany({
+      where: open,
       data: { releasedAt: new Date(), releasedById, releaseNote: note },
     });
     this.blockedAt.clear();
-    if (block.userId) this.trails.delete(block.userId);
-    if (block.triggeredByUserId) this.trails.delete(block.triggeredByUserId);
-    return released;
+    for (const row of rows) {
+      if (row.userId) this.trails.delete(row.userId);
+      if (row.triggeredByUserId) this.trails.delete(row.triggeredByUserId);
+    }
+    return this.prisma.accessBlock.findUnique({ where: { id } });
   }
 
   /* --------------------------------------------------------- lista negra */

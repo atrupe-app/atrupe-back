@@ -14,7 +14,15 @@ const make = (savedModes: Record<string, string> = {}) => {
   const blocks: any[] = [];
   const signals: any[] = [];
   const listed: any[] = [];
-  const prisma = {
+  // A trava do banco: uma transação de cada vez
+  let queue: Promise<unknown> = Promise.resolve();
+  const prisma: any = {
+    $executeRaw: jest.fn().mockResolvedValue(1),
+    $transaction: jest.fn((run: (tx: any) => Promise<unknown>) => {
+      const result = queue.then(() => run(prisma));
+      queue = result.catch(() => undefined);
+      return result;
+    }),
     systemSetting: {
       findUnique: jest.fn().mockResolvedValue({
         value: { modes: savedModes },
@@ -51,10 +59,10 @@ const make = (savedModes: Record<string, string> = {}) => {
       findUnique: jest.fn(async ({ where }) =>
         blocks.find((row) => row.id === where.id),
       ),
-      update: jest.fn(async ({ where, data }) => {
-        const row = blocks.find((item) => item.id === where.id);
-        Object.assign(row, data);
-        return row;
+      updateMany: jest.fn(async ({ where, data }) => {
+        const rows = blocks.filter((row) => matches(row, where));
+        rows.forEach((row) => Object.assign(row, data));
+        return { count: rows.length };
       }),
     },
     accessBlacklist: {
@@ -161,6 +169,50 @@ describe('AccessGuardService', () => {
     await service.report({ userId: 'u2', companyId: 'c1' }, 'TRAP', 'b', '/x');
     await flush();
     expect(blocks).toHaveLength(1);
+  });
+
+  it('requisições no mesmo instante abrem um bloqueio só e avisam uma vez', async () => {
+    const { service, blocks, mail } = make();
+    const who = { userId: 'u1', companyId: 'c1' };
+    const results = await Promise.all(
+      [601, 602, 603].map((n) =>
+        service.report(who, 'VOLUME', `${n} requisições em 1 minuto`, '/x'),
+      ),
+    );
+    await flush();
+    expect(results).toEqual([true, true, true]);
+    expect(blocks).toHaveLength(1);
+    // Um administrador e um Super Admin
+    expect(mail.sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it('liberar um bloqueio encerra os outros em aberto da mesma empresa, e só dela', async () => {
+    const { service, blocks } = make();
+    const open = (id: string, companyId: string) => ({
+      id,
+      companyId,
+      userId: null,
+      triggeredByUserId: 'u1',
+      signal: 'VOLUME',
+      detail: 'a',
+      releasedAt: null,
+    });
+    blocks.push(open('b1', 'c1'), open('b2', 'c1'), open('b3', 'c2'));
+
+    await service.release('b1', 'adm', 'conferido');
+
+    expect(blocks[0].releasedAt).toBeInstanceOf(Date);
+    expect(blocks[1]).toMatchObject({
+      releasedById: 'adm',
+      releaseNote: 'conferido',
+    });
+    expect(blocks[2].releasedAt).toBeNull();
+    expect(await service.isBlocked({ userId: 'u1', companyId: 'c1' })).toBe(
+      false,
+    );
+    expect(await service.isBlocked({ userId: 'u2', companyId: 'c2' })).toBe(
+      true,
+    );
   });
 
   it('o navegador controlado por programa já nasce bloqueando', async () => {
