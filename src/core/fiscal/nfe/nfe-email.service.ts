@@ -67,6 +67,24 @@ export class NfeEmailService {
 
     const attachments = [];
     const identifier = nfe.chaveAcesso || `${nfe.numero}_${nfe.serie}`;
+
+    // O danfeUrl do provedor e' pagina de portal com reCAPTCHA, nao o arquivo:
+    // quem recebe abre a pagina e nao consegue o PDF (foi o que aconteceu na
+    // NFS-e, caso GEN/Carbel de 22/12/2026). O DANFE ja' fica guardado em
+    // bytes aqui, entao vai anexado; o link so' aparece quando nao ha' PDF.
+    const danfeDocument = sendDanfe
+      ? await this.prisma.nfeDanfeDocument.findUnique({
+          where: { nfeId: nfe.id },
+        })
+      : null;
+
+    if (danfeDocument?.pdf) {
+      attachments.push({
+        filename: `NFe_${identifier}.pdf`,
+        content: danfeDocument.pdf,
+        contentType: 'application/pdf',
+      });
+    }
     if (sendXml && nfe.xmlAutorizado) {
       attachments.push({
         filename: `NFe_${identifier}.xml`,
@@ -110,8 +128,11 @@ export class NfeEmailService {
           serie: nfe.serie,
           chaveAcesso: nfe.chaveAcesso || '',
           valorTotal: this.formatCurrency(nfe.valorTotal),
-          danfeUrl: sendDanfe ? nfe.danfeUrl || '' : '',
-          hasDanfe: !!(sendDanfe && nfe.danfeUrl),
+          documentoLabel: 'NF-e',
+          danfeLabel: 'DANFE',
+          hasDanfeAnexo: !!danfeDocument?.pdf,
+          danfeUrl: sendDanfe && !danfeDocument?.pdf ? nfe.danfeUrl || '' : '',
+          hasDanfe: !!(sendDanfe && !danfeDocument?.pdf && nfe.danfeUrl),
           hasXml: !!(sendXml && nfe.xmlAutorizado),
         },
         attachments,

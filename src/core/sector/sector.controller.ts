@@ -33,6 +33,7 @@ import { PrismaService } from 'src/config/prisma/prisma.service';
 import { SectorFilterDto } from './dto/filter.dto';
 import { ProductionSetupDto } from './dto/production-setup.dto';
 import { ActivateSectorDto } from './dto/activate-sector.dto';
+import { InactivateSectorDto } from './dto/inactivate-sector.dto';
 import { SectorOrderDto } from './dto/sector-order.dto';
 import {
   ApiTags,
@@ -191,10 +192,25 @@ export class SectorController {
   @HasPermission('view', 'company_settings:sectors')
   @TenantResource('companySector')
   @ApiOperation({
-    summary: 'Quantos produtos são inativados e quantos perdem a etapa',
+    summary:
+      'Os materiais e produtos do setor, quem perde a etapa e para onde dá para mover',
   })
   async inactivationImpact(@Param('id') id: string) {
     return this.sectorService.inactivationImpact(id);
+  }
+
+  // Inativar escolhendo o destino de cada material e produto (29/12/2026)
+  @Post(':id/inactivate')
+  @HasPermission('edit', 'company_settings:sectors')
+  @TenantResource('companySector')
+  @UseGuards(FeatureGuard)
+  @RequiresFeature('sectors_configuration')
+  @ApiOperation({
+    summary:
+      'Inativa o setor: cada material e produto dele é inativado junto ou muda de setor',
+  })
+  async inactivate(@Param('id') id: string, @Body() dto: InactivateSectorDto) {
+    return this.sectorService.inactivate(id, dto);
   }
 
   // Rota nova: a permissão já recusa, fora do modo observar da classe

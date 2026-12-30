@@ -95,6 +95,13 @@ export class RoleService {
       };
     }
 
+    if (filter.roleId) {
+      where = {
+        ...where,
+        id: filter.roleId,
+      };
+    }
+
     if (filter.search) {
       where = {
         ...where,
