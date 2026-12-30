@@ -14,9 +14,10 @@ describe('OpenAiProvider', () => {
     'ai.openai.effort': 'medium',
     'ai.openai.transcriptionModel': 'gpt-transcribe',
   };
-  const provider = new OpenAiProvider({
-    get: (key: string) => values[key],
-  } as any);
+  const provider = new OpenAiProvider(
+    { get: (key: string) => values[key] } as any,
+    { get: () => values['ai.openai.apiKey'] } as any,
+  );
 
   const question: AiMessage[] = [
     { role: 'system', content: 'Regras' },

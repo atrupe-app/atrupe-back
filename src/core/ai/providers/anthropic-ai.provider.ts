@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiMessage, AiProviderResponse, AiToolDefinition } from '../ai.types';
 import { AiProviderError, providerErrorOf } from './ai-provider-error';
+import { AiProviderKeys } from './ai-provider-keys';
 import {
   AiCompleteParams,
   AiMediaInput,
@@ -32,15 +33,32 @@ const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 export class AnthropicAiProvider implements AiVendor {
   readonly name = 'anthropic' as const;
   private client?: Anthropic;
+  private clientKey?: string;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly keys: AiProviderKeys,
+  ) {}
 
   isConfigured(): boolean {
-    return !!this.config.get<string>('ai.anthropic.apiKey');
+    return !!this.keys.get('anthropic');
   }
 
   chatModel(): string {
     return this.config.get<string>('ai.anthropic.model');
+  }
+
+  /** Ler o modelo do chat não gasta nada e confere o acesso a ele. */
+  async checkKey(apiKey: string): Promise<void> {
+    try {
+      await clientOf(apiKey).models.retrieve(
+        this.chatModel(),
+        {},
+        { timeout: 15000, maxRetries: 0 },
+      );
+    } catch (error) {
+      throw providerErrorOf(error);
+    }
   }
 
   /** O Claude lê imagem, mas não ouve áudio. */
@@ -204,14 +222,18 @@ export class AnthropicAiProvider implements AiVendor {
   }
 
   private getClient(): Anthropic {
-    this.client ??= new Anthropic({
-      apiKey: this.config.get<string>('ai.anthropic.apiKey'),
-      // Só a chave configurada: nada de credencial solta no ambiente
-      authToken: null,
-    });
+    const apiKey = this.keys.get('anthropic');
+    // A chave trocada no painel vale já na próxima pergunta
+    if (!this.client || this.clientKey !== apiKey) {
+      this.client = clientOf(apiKey);
+      this.clientKey = apiKey;
+    }
     return this.client;
   }
 }
+
+/** Só a chave configurada: nada de credencial solta no ambiente. */
+const clientOf = (apiKey: string) => new Anthropic({ apiKey, authToken: null });
 
 /**
  * O que volta ao modelo no passo seguinte, sem mudar nada: os blocos de

@@ -35,6 +35,7 @@ import { AiToolRegistry } from './ai-tool-registry.service';
 import { AiUsageService } from './ai-usage.service';
 import { AI_PROVIDER } from './providers/ai-provider.interface';
 import { AiProviderChain } from './providers/ai-provider-chain';
+import { AiProviderKeys } from './providers/ai-provider-keys';
 import { AnthropicAiProvider } from './providers/anthropic-ai.provider';
 import { GeminiAiProvider } from './providers/gemini-ai.provider';
 import { OpenAiProvider } from './providers/openai-ai.provider';
@@ -82,6 +83,7 @@ import { OpenRouterAiProvider } from './providers/openrouter-ai.provider';
     AiSafetyService,
     AiToolRegistry,
     AiUsageService,
+    AiProviderKeys,
     AnthropicAiProvider,
     OpenAiProvider,
     GeminiAiProvider,

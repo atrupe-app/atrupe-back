@@ -56,6 +56,8 @@ export interface AiVendor extends AiProvider {
   chatModel(): string;
   /** Lê este arquivo? Quem não lê fica fora da cadeia daquela chamada. */
   accepts(media: AiMediaInput): boolean;
+  /** Confere uma chave antes de guardar; o erro diz por que não serve. */
+  checkKey?(apiKey: string): Promise<void>;
 }
 
 export const AI_PROVIDER = Symbol('AI_PROVIDER');

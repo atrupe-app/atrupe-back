@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { AiMessage, AiProviderResponse, AiToolDefinition } from '../ai.types';
 import { AiProviderError, providerErrorOf } from './ai-provider-error';
+import { AiProviderKeys } from './ai-provider-keys';
 import {
   AiCompleteParams,
   AiMediaInput,
@@ -81,14 +82,29 @@ const AUDIO_TYPES: Record<string, string> = {
 export class GeminiAiProvider implements AiVendor {
   readonly name = 'gemini' as const;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly keys: AiProviderKeys,
+  ) {}
 
   isConfigured(): boolean {
-    return !!this.config.get<string>('ai.gemini.apiKey');
+    return !!this.keys.get('gemini');
   }
 
   chatModel(): string {
     return this.config.get<string>('ai.gemini.model');
+  }
+
+  /** Ler o modelo do chat não gasta nada e confere o acesso a ele. */
+  async checkKey(apiKey: string): Promise<void> {
+    try {
+      await axios.get(
+        `${this.config.get<string>('ai.gemini.baseUrl')}/models/${this.chatModel()}`,
+        { headers: { 'x-goog-api-key': apiKey }, timeout: 15000 },
+      );
+    } catch (error) {
+      throw providerErrorOf(error);
+    }
   }
 
   accepts(media: AiMediaInput): boolean {
@@ -173,7 +189,7 @@ export class GeminiAiProvider implements AiVendor {
         {
           headers: {
             // No cabeçalho, e não no endereço, que vai para log de erro
-            'x-goog-api-key': this.config.get<string>('ai.gemini.apiKey'),
+            'x-goog-api-key': this.keys.get('gemini'),
           },
           timeout,
         },

@@ -14,9 +14,10 @@ describe('GeminiAiProvider', () => {
     'ai.gemini.mediaModel': 'gemini-3.5-flash-lite',
     'ai.gemini.effort': 'medium',
   };
-  const provider = new GeminiAiProvider({
-    get: (key: string) => values[key],
-  } as any);
+  const provider = new GeminiAiProvider(
+    { get: (key: string) => values[key] } as any,
+    { get: () => values['ai.gemini.apiKey'] } as any,
+  );
 
   const tool = (name: string, properties: object): AiToolDefinition => ({
     type: 'function',
