@@ -1,3 +1,9 @@
+const listOf = (value: string) =>
+  value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
 export default () => ({
   port: parseInt(process.env.PORT, 10) || 5000,
   secret: {
@@ -11,7 +17,39 @@ export default () => ({
     },
   },
   ai: {
-    provider: process.env.AI_PROVIDER || 'openrouter',
+    // Quem responde, na ordem: o próximo entra quando o anterior falha, e quem
+    // está sem chave fica de fora (decisão do usuário, 30/12/2026)
+    providerOrder: listOf(
+      process.env.AI_PROVIDER_ORDER || 'anthropic,openai,gemini,openrouter',
+    ),
+    // O Claude não ouve áudio; o Gemini segue a instrução de escrever as
+    // medidas em algarismos, que a transcrição da OpenAI só recebe como dica
+    audioProviderOrder: listOf(
+      process.env.AI_AUDIO_PROVIDER_ORDER || 'gemini,openai,openrouter',
+    ),
+    anthropic: {
+      apiKey: process.env.ANTHROPIC_API_KEY,
+      model: process.env.AI_ANTHROPIC_MODEL || 'claude-opus-5-6',
+      effort: process.env.AI_ANTHROPIC_EFFORT || 'medium',
+    },
+    openai: {
+      apiKey: process.env.OPENAI_API_KEY,
+      baseUrl: process.env.AI_OPENAI_BASE_URL || 'https://api.openai.com/v1',
+      model: process.env.AI_OPENAI_MODEL || 'gpt-6.2-sol',
+      effort: process.env.AI_OPENAI_EFFORT || 'medium',
+      transcriptionModel:
+        process.env.AI_OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe',
+    },
+    gemini: {
+      apiKey: process.env.GEMINI_API_KEY,
+      baseUrl:
+        process.env.AI_GEMINI_BASE_URL ||
+        'https://generativelanguage.googleapis.com/v1beta',
+      model: process.env.AI_GEMINI_MODEL || 'gemini-4-hydrogen',
+      effort: process.env.AI_GEMINI_EFFORT || 'medium',
+      mediaModel: process.env.AI_GEMINI_MEDIA_MODEL || 'gemini-3.5-flash-lite',
+    },
+    // Daqui para baixo, a OpenRouter, a última opção
     apiKey: process.env.AI_API_KEY,
     baseUrl: process.env.AI_BASE_URL || 'https://openrouter.ai/api/v1',
     model: process.env.AI_MODEL || 'openai/gpt-oss-120b',

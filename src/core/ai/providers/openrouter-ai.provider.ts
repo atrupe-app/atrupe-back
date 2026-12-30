@@ -6,16 +6,13 @@ import {
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { AiModelSelectionService } from '../ai-model-selection.service';
+import { AiProviderResponse, AiProviderUsage } from '../ai.types';
 import {
-  AiMessage,
-  AiProviderResponse,
-  AiProviderUsage,
-  AiToolDefinition,
-} from '../ai.types';
-import {
+  AiCompleteParams,
   AiMediaInput,
-  AiProvider,
-  AiToolChoice,
+  AiMediaParams,
+  AiVendor,
+  mediaRequest,
 } from './ai-provider.interface';
 import { openRouterProviderPreferences } from './openrouter-data-policy';
 
@@ -40,8 +37,10 @@ interface ModelAttempt {
   statusCode?: number;
 }
 
+/** A OpenRouter, a última opção da cadeia desde 30/12/2026. */
 @Injectable()
-export class OpenRouterAiProvider implements AiProvider {
+export class OpenRouterAiProvider implements AiVendor {
+  readonly name = 'openrouter' as const;
   private readonly logger = new Logger(OpenRouterAiProvider.name);
 
   constructor(
@@ -49,12 +48,20 @@ export class OpenRouterAiProvider implements AiProvider {
     private readonly modelSelection: AiModelSelectionService,
   ) {}
 
-  async complete(params: {
-    conversationId: string;
-    messages: AiMessage[];
-    tools: AiToolDefinition[];
-    toolChoice?: AiToolChoice;
-  }): Promise<AiProviderResponse> {
+  isConfigured(): boolean {
+    return !!this.config.get<string>('ai.apiKey');
+  }
+
+  chatModel(): string {
+    return this.config.get<string>('ai.model');
+  }
+
+  /** O modelo de mídia padrão lê todos os formatos que o Atrupe recebe. */
+  accepts(_media: AiMediaInput): boolean {
+    return true;
+  }
+
+  async complete(params: AiCompleteParams): Promise<AiProviderResponse> {
     const apiKey = this.config.get<string>('ai.apiKey');
 
     if (!apiKey) {
@@ -66,6 +73,11 @@ export class OpenRouterAiProvider implements AiProvider {
     const baseUrl = this.config.get<string>('ai.baseUrl');
     const models = await this.getModelChain();
     const attempts: ModelAttempt[] = [];
+    const deadline = Date.now() + (params.timeoutMs ?? 60000);
+    // O que outro provedor devolveu só serve para ele
+    const messages = params.messages.map(
+      ({ native: _, ...message }) => message,
+    );
 
     for (let index = 0; index < models.length; index++) {
       const model = models[index];
@@ -75,7 +87,7 @@ export class OpenRouterAiProvider implements AiProvider {
           `${baseUrl}/chat/completions`,
           {
             model,
-            messages: params.messages,
+            messages,
             tools: params.tools,
             tool_choice: params.toolChoice ?? 'auto',
             stream: false,
@@ -89,7 +101,14 @@ export class OpenRouterAiProvider implements AiProvider {
               Authorization: `Bearer ${apiKey}`,
               'Content-Type': 'application/json',
             },
-            timeout: 60000,
+            // Com outro modelo na fila, sobra tempo para ele
+            timeout: Math.max(
+              1000,
+              Math.min(
+                deadline - Date.now(),
+                index < models.length - 1 ? 35000 : Infinity,
+              ),
+            ),
           },
         );
 
@@ -155,11 +174,7 @@ export class OpenRouterAiProvider implements AiProvider {
    * mídia (ai.mediaModel), com a mesma política de dados das outras. O áudio
    * vai em base64 com o formato; a imagem, como data URL.
    */
-  async completeMedia(params: {
-    conversationId: string;
-    instructions: string;
-    media: AiMediaInput;
-  }): Promise<AiProviderResponse> {
+  async completeMedia(params: AiMediaParams): Promise<AiProviderResponse> {
     const apiKey = this.config.get<string>('ai.apiKey');
     if (!apiKey) {
       throw new ServiceUnavailableException(
@@ -190,10 +205,7 @@ export class OpenRouterAiProvider implements AiProvider {
               content: [
                 {
                   type: 'text',
-                  text:
-                    params.media.kind === 'audio'
-                      ? 'Transcreva este áudio.'
-                      : 'Transcreva o pedido desta imagem.',
+                  text: mediaRequest(params.media),
                 },
                 part,
               ],
@@ -211,7 +223,7 @@ export class OpenRouterAiProvider implements AiProvider {
             Authorization: `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
           },
-          timeout: 90000,
+          timeout: params.timeoutMs ?? 90000,
         },
       );
       const message = (response.data?.choices?.[0] || {}) as OpenRouterChoice;

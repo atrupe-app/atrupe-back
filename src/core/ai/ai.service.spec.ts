@@ -62,6 +62,7 @@ describe('AiService access control', () => {
       execute: jest.fn(),
     };
     const provider = {
+      isConfigured: jest.fn().mockReturnValue(true),
       complete: jest.fn().mockResolvedValue({
         content: 'Resposta',
         toolCalls: [],
@@ -75,11 +76,7 @@ describe('AiService access control', () => {
     };
     const service = new AiService(
       prisma as any,
-      {
-        get: jest.fn((key: string) =>
-          key === 'ai.apiKey' ? 'chave-de-teste' : undefined,
-        ),
-      } as any,
+      { get: jest.fn() } as any,
       new AiSafetyService(),
       tools as any,
       settings as any,
@@ -105,7 +102,7 @@ describe('AiService access control', () => {
     const { service, prisma, settings } = makeService(true);
 
     await expect(service.listConversations(user)).resolves.toEqual([]);
-    expect(settings.isAiAccessEnabled).toHaveBeenCalled();
+    expect(settings.isAiAccessEnabled).toHaveBeenCalledWith(user.companyId);
     expect(prisma.aiConversation.findMany).toHaveBeenCalledWith({
       where: {
         companyId: 'company-1',

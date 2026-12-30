@@ -1,3 +1,14 @@
+import type { AiProviderName } from './providers/ai-provider.interface';
+
+/**
+ * A resposta com chamada de ferramenta como o provedor a mandou, com o
+ * raciocínio dele. No passo seguinte ela volta igual, e só para ele.
+ */
+export interface AiNativeTurn {
+  provider: AiProviderName;
+  content: unknown;
+}
+
 export type AiMessageRole = 'system' | 'user' | 'assistant' | 'tool';
 
 export interface AiMessage {
@@ -5,6 +16,7 @@ export interface AiMessage {
   content: string;
   tool_call_id?: string;
   tool_calls?: AiToolCall[];
+  native?: AiNativeTurn;
 }
 
 export interface AiToolCall {
@@ -37,7 +49,11 @@ export interface AiProviderResponse {
   content: string;
   toolCalls: AiToolCall[];
   usage?: AiProviderUsage;
+  provider?: AiProviderName;
   model?: string;
+  native?: AiNativeTurn;
+  /** O provedor recusou por segurança; `content` é o aviso à pessoa. */
+  refused?: boolean;
   modelAttempts?: {
     model: string;
     status: 'success' | 'error';

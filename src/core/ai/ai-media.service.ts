@@ -29,8 +29,8 @@ const MAX_TEXT = 4000;
 /** A resposta do modelo quando não há fala ou pedido. */
 const EMPTY = '[vazio]';
 
-// Os formatos que o modelo de mídia aceita no chat do OpenRouter. O WebM do
-// navegador não está entre eles: o front grava em WAV
+// Os formatos que os modelos de mídia aceitam. O WebM do navegador não está em
+// todos: o front grava em WAV
 const AUDIO_BY_MIME: Record<string, string> = {
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
@@ -139,7 +139,7 @@ export class AiMediaService {
         media,
       });
       await this.usage.recordTokens(user.companyId, response.usage);
-      content = response.content;
+      content = response.refused ? '' : response.content;
     } catch (error) {
       await this.usage.releaseMessage(user.companyId);
       throw error;

@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Put, UseGuards, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import {
   SystemSettingsService,
   AsaasConfigState,
@@ -61,13 +69,30 @@ export class SystemSettingsController {
     );
   }
 
+  /** O interruptor do assistente, com o nome das contas escolhidas. */
   @Get('ai-access')
-  getAiAccessConfig() {
-    return this.settingsService.getAiAccessConfig();
+  async getAiAccessConfig() {
+    const config = await this.settingsService.getAiAccessConfig();
+    const companies = config.companyIds.length
+      ? await this.settingsService.listAiAccessCompanies({
+          ids: config.companyIds,
+        })
+      : [];
+    return { ...config, companies };
   }
 
   @Put('ai-access')
   updateAiAccessConfig(@Body() payload: UpdateAiAccessConfigDto) {
-    return this.settingsService.updateAiAccessConfig(payload.enabled);
+    return this.settingsService.updateAiAccessConfig(payload);
+  }
+
+  /** As contas para escolher, pelo nome ou pelo CNPJ. */
+  @Get('ai-access/companies')
+  async listAiAccessCompanies(@Query('search') search?: string) {
+    return {
+      data: await this.settingsService.listAiAccessCompanies({
+        search: typeof search === 'string' ? search : undefined,
+      }),
+    };
   }
 }

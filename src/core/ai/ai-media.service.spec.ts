@@ -41,6 +41,20 @@ describe('AiMediaService', () => {
     mimetype,
   });
 
+  it('a recusa do modelo não vira texto do pedido', async () => {
+    const { service, provider, usage } = makeService();
+    provider.completeMedia.mockResolvedValue({
+      content: 'Não posso ajudar com esse pedido.',
+      toolCalls: [],
+      refused: true,
+    });
+
+    await expect(
+      service.transcribe(file('foto.png', 'image/png'), 'order', user, limits),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(usage.releaseMessage).toHaveBeenCalled();
+  });
+
   it('o áudio do WhatsApp vai como OGG e volta como texto para conferir', async () => {
     const { service, provider, usage } = makeService();
 

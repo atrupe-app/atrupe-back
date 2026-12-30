@@ -87,6 +87,7 @@
     "fornecedores:enderecos:dev": "ts-node src/scripts/dedupe-supplier-addresses.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@nestjs-modules/mailer": "^2.0.2",
     "@nestjs/axios": "^3.0.1",
     "@nestjs/cache-manager": "^2.2.1",
