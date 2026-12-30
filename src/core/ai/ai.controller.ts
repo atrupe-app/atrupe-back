@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseEnumPipe,
   Post,
   Put,
   Query,
@@ -24,6 +25,9 @@ import { SystemAdminGuard } from '../auth/guards/system-admin.guard';
 import { AiModelSelectionService } from './ai-model-selection.service';
 import { AiService } from './ai.service';
 import { AiProviderChain } from './providers/ai-provider-chain';
+import { AI_KEY_PROVIDERS, AiKeyProvider } from './providers/ai-provider-keys';
+import { UpdateAiProviderKeyDto } from './dto/update-ai-provider-key.dto';
+import { SystemSettingsService } from '../system-settings/system-settings.service';
 import { aiUsageMonth, isAiUsageMonth } from './ai-usage-month';
 import { AiChatRequestDto } from './dto/ai-chat.dto';
 import {
@@ -48,6 +52,7 @@ export class AiController {
     private readonly quality: AiQualityService,
     private readonly media: AiMediaService,
     private readonly providers: AiProviderChain,
+    private readonly settings: SystemSettingsService,
   ) {}
 
   // A chave global, o plano (ai_assistant) e a cota do mês da empresa
@@ -60,6 +65,22 @@ export class AiController {
   @Get('providers')
   @UseGuards(SystemAdminGuard)
   getProviders() {
+    return this.providers.status();
+  }
+
+  // A chave de um provedor, com a senha de quem muda; ela nunca volta à tela
+  @Put('providers/:name/key')
+  @UseGuards(SystemAdminGuard)
+  async updateProviderKey(
+    @Param('name', new ParseEnumPipe(AI_KEY_PROVIDERS)) name: AiKeyProvider,
+    @Body() dto: UpdateAiProviderKeyDto,
+    @Req() req: Request,
+  ) {
+    await this.settings.assertAdminPassword(
+      (req as any).user.userId,
+      dto.password,
+    );
+    await this.providers.saveKey(name, dto.apiKey);
     return this.providers.status();
   }
 

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { AiMessage, AiProviderResponse, AiToolCall } from '../ai.types';
 import { AiProviderError, providerErrorOf } from './ai-provider-error';
+import { AiProviderKeys } from './ai-provider-keys';
 import {
   AiCompleteParams,
   AiMediaInput,
@@ -58,14 +59,29 @@ const AUDIO_CONTEXT =
 export class OpenAiProvider implements AiVendor {
   readonly name = 'openai' as const;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly keys: AiProviderKeys,
+  ) {}
 
   isConfigured(): boolean {
-    return !!this.config.get<string>('ai.openai.apiKey');
+    return !!this.keys.get('openai');
   }
 
   chatModel(): string {
     return this.config.get<string>('ai.openai.model');
+  }
+
+  /** Ler o modelo do chat não gasta nada e confere o acesso a ele. */
+  async checkKey(apiKey: string): Promise<void> {
+    try {
+      await axios.get(
+        `${this.config.get<string>('ai.openai.baseUrl')}/models/${this.chatModel()}`,
+        { headers: { Authorization: `Bearer ${apiKey}` }, timeout: 15000 },
+      );
+    } catch (error) {
+      throw providerErrorOf(error);
+    }
   }
 
   accepts(media: AiMediaInput): boolean {
@@ -240,7 +256,7 @@ export class OpenAiProvider implements AiVendor {
 
   private headers() {
     return {
-      Authorization: `Bearer ${this.config.get<string>('ai.openai.apiKey')}`,
+      Authorization: `Bearer ${this.keys.get('openai')}`,
     };
   }
 }

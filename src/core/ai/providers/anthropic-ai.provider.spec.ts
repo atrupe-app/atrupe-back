@@ -15,9 +15,12 @@ describe('AnthropicAiProvider', () => {
     'ai.anthropic.effort': 'medium',
   };
   const provider = (overrides: Record<string, string> = {}) =>
-    new AnthropicAiProvider({
-      get: (key: string) => ({ ...values, ...overrides })[key],
-    } as any);
+    new AnthropicAiProvider(
+      { get: (key: string) => ({ ...values, ...overrides })[key] } as any,
+      {
+        get: () => ({ ...values, ...overrides })['ai.anthropic.apiKey'],
+      } as any,
+    );
 
   const tool = (name: string): AiToolDefinition => ({
     type: 'function',

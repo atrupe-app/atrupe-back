@@ -270,11 +270,8 @@ export class SystemSettingsService {
     return panel;
   }
 
-  async updateAsaasConfig(
-    data: AsaasConfigState,
-    password?: string,
-    userId?: string,
-  ) {
+  /** A senha de quem está mudando uma chave; errada, para aqui. */
+  async assertAdminPassword(userId?: string, password?: string) {
     if (!password || !userId) {
       throw new UnauthorizedException('Senha do administrador é obrigatória.');
     }
@@ -287,11 +284,21 @@ export class SystemSettingsService {
       throw new UnauthorizedException('Usuário administrador não encontrado.');
     }
 
-    const isPasswordValid = await argon2.verify(adminUser.password, password);
+    const isPasswordValid =
+      !!adminUser.password &&
+      (await argon2.verify(adminUser.password, password));
 
     if (!isPasswordValid) {
       throw new UnauthorizedException('Senha do administrador incorreta.');
     }
+  }
+
+  async updateAsaasConfig(
+    data: AsaasConfigState,
+    password?: string,
+    userId?: string,
+  ) {
+    await this.assertAdminPassword(userId, password);
 
     const existing = await this.getAsaasConfig();
 

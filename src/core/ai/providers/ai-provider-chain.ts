@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -7,7 +8,11 @@ import { ConfigService } from '@nestjs/config';
 import { AiProviderResponse } from '../ai.types';
 import { hasPrice } from './ai-price';
 import { AnthropicAiProvider } from './anthropic-ai.provider';
-import { AiFailureKind, providerErrorOf } from './ai-provider-error';
+import {
+  AiFailureKind,
+  AiProviderError,
+  providerErrorOf,
+} from './ai-provider-error';
 import {
   AI_PROVIDER_NAMES,
   AiCompleteParams,
@@ -16,6 +21,7 @@ import {
   AiProviderName,
   AiVendor,
 } from './ai-provider.interface';
+import { AiKeyProvider, AiKeySource, AiProviderKeys } from './ai-provider-keys';
 import { GeminiAiProvider } from './gemini-ai.provider';
 import { OpenAiProvider } from './openai-ai.provider';
 import { OpenRouterAiProvider } from './openrouter-ai.provider';
@@ -42,6 +48,8 @@ export interface AiVendorStatus {
   name: AiProviderName;
   configured: boolean;
   model: string;
+  /** De onde vem a chave, nos provedores que o painel guarda. */
+  source: AiKeySource;
 }
 
 /**
@@ -62,23 +70,44 @@ export class AiProviderChain implements AiProvider {
     openai: OpenAiProvider,
     gemini: GeminiAiProvider,
     openrouter: OpenRouterAiProvider,
+    private readonly keys: AiProviderKeys,
   ) {
     this.vendors = { anthropic, openai, gemini, openrouter };
   }
 
   isConfigured(): boolean {
+    void this.keys.refresh();
     return this.order('ai.providerOrder').length > 0;
   }
 
-  status(): AiVendorStatus[] {
+  async status(): Promise<AiVendorStatus[]> {
+    await this.keys.refresh();
     return this.named('ai.providerOrder').map((vendor) => ({
       name: vendor.name,
       configured: vendor.isConfigured(),
       model: vendor.chatModel(),
+      source: this.keys.source(vendor.name),
     }));
   }
 
-  complete(params: AiCompleteParams): Promise<AiProviderResponse> {
+  /** Confere a chave no provedor e guarda; `null` remove a do painel. */
+  async saveKey(name: AiKeyProvider, apiKey: string | null): Promise<void> {
+    if (apiKey !== null) {
+      try {
+        await this.vendors[name].checkKey(apiKey);
+      } catch (error) {
+        throw new BadRequestException(
+          keyProblem(providerErrorOf(error), this.vendors[name].chatModel()),
+        );
+      }
+    }
+    await this.keys.save(name, apiKey);
+    // A chave nova não espera o descanso que a antiga causou
+    this.restUntil.delete(name);
+  }
+
+  async complete(params: AiCompleteParams): Promise<AiProviderResponse> {
+    await this.keys.refresh();
     // No meio de uma pergunta com consulta, quem começou continua: só ele
     // aproveita o próprio raciocínio
     const current = [...params.messages]
@@ -91,7 +120,8 @@ export class AiProviderChain implements AiProvider {
     );
   }
 
-  completeMedia(params: AiMediaParams): Promise<AiProviderResponse> {
+  async completeMedia(params: AiMediaParams): Promise<AiProviderResponse> {
+    await this.keys.refresh();
     const order =
       params.media.kind === 'audio'
         ? 'ai.audioProviderOrder'
@@ -191,4 +221,14 @@ export class AiProviderChain implements AiProvider {
       `O modelo ${model} não tem preço em ai-price.ts: o consumo do mês soma os tokens, e não o custo.`,
     );
   }
+}
+
+/** Sem repetir o texto do provedor, que às vezes traz parte da chave. */
+function keyProblem(failure: AiProviderError, model: string): string {
+  if (failure.statusCode === 404) {
+    return `A chave existe, mas não tem acesso ao modelo ${model}. Nada foi salvo.`;
+  }
+  return failure.kind === 'temporary'
+    ? 'O provedor não respondeu agora. Nada foi salvo; tente de novo em instantes.'
+    : 'O provedor recusou esta chave. Confira se ela foi copiada inteira. Nada foi salvo.';
 }

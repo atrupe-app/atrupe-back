@@ -1,4 +1,8 @@
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { AiMessage } from '../ai.types';
 import { AiProviderChain } from './ai-provider-chain';
 import { AiProviderError } from './ai-provider-error';
@@ -14,6 +18,7 @@ describe('AiProviderChain', () => {
       accepts: jest.fn((media) => media.kind === 'image' || audio),
       complete: jest.fn().mockResolvedValue(answer(`modelo-${name}`)),
       completeMedia: jest.fn().mockResolvedValue(answer(`modelo-${name}`)),
+      checkKey: jest.fn().mockResolvedValue(undefined),
     };
   }
 
@@ -31,14 +36,20 @@ describe('AiProviderChain', () => {
           'ai.audioProviderOrder': ['gemini', 'openai', 'openrouter'],
         })[key],
     };
+    const keys = {
+      refresh: jest.fn().mockResolvedValue(undefined),
+      source: jest.fn().mockReturnValue('panel'),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
     const chain = new AiProviderChain(
       config as any,
       vendors.anthropic as any,
       vendors.openai as any,
       vendors.gemini as any,
       vendors.openrouter as any,
+      keys as any,
     );
-    return { chain, ...vendors };
+    return { chain, keys, ...vendors };
   }
 
   const ask = (messages: AiMessage[] = [{ role: 'user', content: 'Oi' }]) => ({
@@ -109,6 +120,43 @@ describe('AiProviderChain', () => {
       ],
     });
     expect(openai.complete.mock.calls[0][0].messages).toEqual(ask().messages);
+  });
+
+  it('guarda a chave conferida, e ela não espera o descanso da antiga', async () => {
+    const { chain, keys, anthropic } = make();
+    anthropic.complete.mockRejectedValueOnce(
+      new AiProviderError('invalid x-api-key', 'account', 401),
+    );
+    await chain.complete(ask());
+
+    await chain.saveKey('anthropic', 'chave-nova');
+
+    expect(anthropic.checkKey).toHaveBeenCalledWith('chave-nova');
+    expect(keys.save).toHaveBeenCalledWith('anthropic', 'chave-nova');
+    await expect(chain.complete(ask())).resolves.toMatchObject({
+      provider: 'anthropic',
+    });
+  });
+
+  it('chave recusada não é guardada, e o erro não repete o texto do provedor', async () => {
+    const { chain, keys, openai } = make();
+    openai.checkKey.mockRejectedValue(
+      new AiProviderError('Incorrect API key: sk-segredo', 'account', 401),
+    );
+
+    const error = await chain.saveKey('openai', 'sk-segredo').catch((e) => e);
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect(error.message).toContain('recusou esta chave');
+    expect(error.message).not.toContain('sk-segredo');
+    expect(keys.save).not.toHaveBeenCalled();
+  });
+
+  it('remover a chave não consulta o provedor', async () => {
+    const { chain, keys, gemini } = make();
+    await chain.saveKey('gemini', null);
+    expect(gemini.checkKey).not.toHaveBeenCalled();
+    expect(keys.save).toHaveBeenCalledWith('gemini', null);
   });
 
   it('quem falhou descansa e depois volta ao lugar dele', async () => {
@@ -217,14 +265,34 @@ describe('AiProviderChain', () => {
     expect(gemini.completeMedia).not.toHaveBeenCalled();
   });
 
-  it('o status diz a ordem e quem tem chave, sem a chave', () => {
+  it('o status diz a ordem e quem tem chave, sem a chave', async () => {
     const { chain } = make({ openai: false });
 
-    expect(chain.status()).toEqual([
-      { name: 'anthropic', configured: true, model: 'modelo-anthropic' },
-      { name: 'openai', configured: false, model: 'modelo-openai' },
-      { name: 'gemini', configured: true, model: 'modelo-gemini' },
-      { name: 'openrouter', configured: true, model: 'modelo-openrouter' },
+    await expect(chain.status()).resolves.toEqual([
+      {
+        name: 'anthropic',
+        configured: true,
+        model: 'modelo-anthropic',
+        source: 'panel',
+      },
+      {
+        name: 'openai',
+        configured: false,
+        model: 'modelo-openai',
+        source: 'panel',
+      },
+      {
+        name: 'gemini',
+        configured: true,
+        model: 'modelo-gemini',
+        source: 'panel',
+      },
+      {
+        name: 'openrouter',
+        configured: true,
+        model: 'modelo-openrouter',
+        source: 'panel',
+      },
     ]);
   });
 });
