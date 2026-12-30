@@ -302,6 +302,60 @@ describe('ProcessService', () => {
     });
   });
 
+  describe('custo com o que estiver cadastrado (30/12/2026)', () => {
+    const measure = { quantity: 1, width: 1000, height: 1000 };
+
+    it('sem tolerância, a linha sem recurso continua sendo erro', async () => {
+      const base = processRow();
+      prisma.process.findFirst.mockResolvedValue({
+        ...base,
+        lines: [{ ...base.lines[0], options: [] }],
+      });
+      await expect(
+        service.lineQuote('c-1', 'p-1', measure, [], true),
+      ).rejects.toThrow('Este processo tem linha sem recurso');
+    });
+
+    it('tolerante, a composição vazia ou só com linha sem recurso dá custo zero', async () => {
+      const base = processRow();
+      prisma.process.findFirst.mockResolvedValue({ ...base, lines: [] });
+      const empty = await service.lineQuote('c-1', 'p-1', measure, [], true, {
+        tolerant: true,
+      });
+      expect(empty).toMatchObject({ price: 0, cost: 0, resolved: [] });
+
+      prisma.process.findFirst.mockResolvedValue({
+        ...base,
+        lines: [{ ...base.lines[0], options: [] }],
+      });
+      const noResource = await service.lineQuote(
+        'c-1',
+        'p-1',
+        measure,
+        [],
+        true,
+        { tolerant: true },
+      );
+      expect(noResource).toMatchObject({ cost: 0, resolved: [] });
+    });
+
+    it('tolerante, a linha sem recurso fica de fora e as outras contam', async () => {
+      const base = processRow();
+      prisma.process.findFirst.mockResolvedValue({
+        ...base,
+        lines: [
+          base.lines[0],
+          { ...base.lines[0], id: 'l-2', name: 'Outro', options: [] },
+        ],
+      });
+      const quote = await service.lineQuote('c-1', 'p-1', measure, [], true, {
+        tolerant: true,
+      });
+      expect(quote.resolved.map((row) => row.lineId)).toEqual(['l-1']);
+      expect(quote.cost).toBeGreaterThan(0);
+    });
+  });
+
   describe('processo oferecido no pedido (29/12/2026)', () => {
     beforeEach(() => {
       prisma.product = { findFirst: jest.fn(), update: jest.fn() };

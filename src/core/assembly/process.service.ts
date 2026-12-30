@@ -436,13 +436,40 @@ export class ProcessService {
     measure: Measure,
     fieldValues: { fieldId: string; value: number }[],
     followsBase: boolean,
+    /**
+     * `tolerant`: o custo conta com o que estiver cadastrado (Maicol,
+     * 30/12/2026). A linha sem recurso fica de fora da conta, em vez de
+     * derrubá-la, e a composição vazia dá custo zero. Serve para o processo
+     * que vende pelo preço tabelado: o preço não depende da composição, o
+     * custo sim. Sem `tolerant`, a regra de antes: linha sem recurso é erro.
+     */
+    options: { tolerant?: boolean } = {},
   ) {
-    const row = await this.findProcess(companyId, id);
+    const found = await this.findProcess(companyId, id);
     // Inativo não entra na venda (PAD-7); linha sem recurso é erro de
     // cadastro (IP-37)
-    if (!row.isActive) bad('Este processo está inativo');
-    if (!row.lines.length || row.lines.some((line) => !line.options.length)) {
+    if (!found.isActive) bad('Este processo está inativo');
+    const usable = found.lines.filter((line) => line.options.length);
+    if (
+      !options.tolerant &&
+      (!found.lines.length || usable.length !== found.lines.length)
+    ) {
       bad('Este processo tem linha sem recurso');
+    }
+    const row = options.tolerant ? { ...found, lines: usable } : found;
+    if (!row.lines.length) {
+      const instructions = row.sellerInstructions.trim();
+      return {
+        name: row.name,
+        sector: row.sector.name,
+        followsBaseDefault: row.afterBase === 'INHERIT',
+        instructions: instructions
+          ? [{ stage: row.name, text: instructions }]
+          : [],
+        price: 0,
+        cost: 0,
+        resolved: [],
+      };
     }
     const values = new Map<string, number>();
     for (const item of fieldValues) {
@@ -733,7 +760,7 @@ export class ProcessService {
       (!row.lines.length || row.lines.some((line) => !line._count.options))
     ) {
       bad(
-        'Monte o processo antes de aprovar: ele precisa de pelo menos uma linha, e toda linha com recurso',
+        'Monte a composição antes de cobrar por ela: ela precisa de pelo menos uma linha, e toda linha com recurso',
       );
     }
     const updated = await this.prisma.process.update({

@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   APPROVED_WITH_STOCK,
   QuotationLinesService,
@@ -231,6 +231,76 @@ describe('QuotationLinesService', () => {
         }),
       }),
     );
+  });
+
+  // Custo e preço são coisas separadas (Maicol, 30/12/2026): a composição do
+  // processo dá o custo sempre; o preço vem dela só quando ele cobra por ela
+  describe('o processo do complemento no PRO', () => {
+    const withProcess = (approved: boolean) =>
+      finishing({
+        complementProcess: {
+          id: 'p-9',
+          isActive: true,
+          complementApprovedAt: approved ? new Date() : null,
+          closedPrice: null,
+        },
+      });
+    const dto = { kind: 'PART', productId: 'pr-2', followsBase: true } as any;
+
+    it('pelo preço tabelado: o preço é o do cadastro e o custo vem da composição', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(false));
+      await service.add(quotationId, itemId, dto, true);
+
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        { tolerant: true },
+      );
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            price: 100,
+            cost: 1080,
+            resolved: [{ resource: 'Filme', cost: 1080 }],
+          }),
+        }),
+      );
+    });
+
+    it('pela composição: o preço e o custo vêm dela, e linha sem recurso continua erro', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      await service.add(quotationId, itemId, dto, true);
+
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        { tolerant: false },
+      );
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ price: 2160, cost: 1080 }),
+        }),
+      );
+    });
+
+    it('a composição que não fecha a conta não derruba a venda pelo preço tabelado', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(false));
+      processes.lineQuote.mockRejectedValueOnce(new Error('inativo'));
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      await service.add(quotationId, itemId, dto, true);
+
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ price: 100, cost: 0 }),
+        }),
+      );
+    });
   });
 
   it('o acabamento com variação grava a variação e explica o preço', async () => {
