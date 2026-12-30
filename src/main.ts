@@ -5,6 +5,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import {
+  JOBS_KEPT_ON_BETA,
   scheduledJobsEnabled,
   stopScheduledJobs,
 } from './shared/utils/scheduled-jobs';
@@ -70,9 +71,12 @@ async function bootstrap() {
   // registra e liga as rotinas; elas param antes de a API aceitar requisição.
   if (!scheduledJobsEnabled(config.get<string>('SCHEDULED_JOBS_ENABLED'))) {
     await app.init();
-    const stopped = stopScheduledJobs(app.get(SchedulerRegistry));
+    const stopped = stopScheduledJobs(
+      app.get(SchedulerRegistry),
+      JOBS_KEPT_ON_BETA,
+    );
     Logger.warn(
-      `Rotinas agendadas desligadas (SCHEDULED_JOBS_ENABLED=false): ${stopped} paradas.`,
+      `Rotinas agendadas desligadas (SCHEDULED_JOBS_ENABLED=false): ${stopped} paradas. Continuam: ${JOBS_KEPT_ON_BETA.join(', ')}.`,
       'Bootstrap',
     );
   }
