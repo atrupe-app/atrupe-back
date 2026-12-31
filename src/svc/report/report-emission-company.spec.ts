@@ -1,3 +1,4 @@
+import { calendarDayWhere } from '../../core/financial/utils/calendar-day';
 import { ReportService } from './report.service';
 
 /**
@@ -30,6 +31,7 @@ describe('relatório avançado por data de emissão', () => {
     endDate: '2026-12-31',
     periodType: 'emission',
   };
+  const december = { start: '2026-12-01', end: '2026-12-31' };
 
   it('receitas: a data de emissão entra junto com a empresa, e não no lugar dela', async () => {
     const { service, prisma } = build();
@@ -41,10 +43,7 @@ describe('relatório avançado por data de emissão', () => {
     expect(where.receivable).toMatchObject({
       companyId: 'c1',
       status: { not: 'CANCELED' },
-      referenceDate: {
-        gte: new Date('2026-12-01T00:00:00.000Z'),
-        lte: new Date('2026-12-31T23:59:59.999Z'),
-      },
+      ...calendarDayWhere('referenceDate', december),
     });
   });
 
@@ -57,7 +56,7 @@ describe('relatório avançado por data de emissão', () => {
     const where = prisma.payableInstallment.findMany.mock.calls[0][0].where;
     expect(where.payable).toMatchObject({
       companyId: 'c1',
-      referenceDate: expect.any(Object),
+      ...calendarDayWhere('referenceDate', december),
     });
   });
 
@@ -70,7 +69,7 @@ describe('relatório avançado por data de emissão', () => {
     } as any);
     const where = prisma.receivableInstallment.findMany.mock.calls[0][0].where;
     expect(where.receivable.companyId).toBe('c1');
-    expect(where.receivable.referenceDate).toBeUndefined();
-    expect(where.dueDate).toBeDefined();
+    expect(where.receivable.OR).toBeUndefined();
+    expect(where).toMatchObject(calendarDayWhere('dueDate', december));
   });
 });

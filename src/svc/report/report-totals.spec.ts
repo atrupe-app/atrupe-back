@@ -1,3 +1,4 @@
+import { calendarDayWhere } from '../../core/financial/utils/calendar-day';
 import { commissionPercentOf, ReportService } from './report.service';
 
 /**
@@ -130,9 +131,9 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
     }),
   ];
 
-  const build = (orders: any[] = []) => {
+  const build = (orders: any[] = [], rows: any[] = receivables) => {
     const prisma: any = {
-      receivableInstallment: table(receivables),
+      receivableInstallment: table(rows),
       payableInstallment: table([]),
       order: table(orders),
       quotationProduct: table([]),
@@ -197,12 +198,144 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
     // trocava o filtro do título inteiro e a consulta trazia todas as empresas
     expect(call.calls[0][0].where.receivable).toMatchObject({
       companyId: 'c1',
-      referenceDate: expect.any(Object),
+      ...calendarDayWhere('referenceDate', {
+        start: '2026-12-01',
+        end: '2026-12-31',
+      }),
     });
     const rows = await call.results[0].value;
     expect(rows.map((row: any) => row.id)).not.toContain('de-outra-empresa');
     expect(rows.map((row: any) => row.id)).not.toContain('cancelada-dia-12');
     expect(rows).toHaveLength(5);
+  });
+
+  /**
+   * O dia vira à meia-noite de Brasília, e não às 21h (item 7 da revisão):
+   * a baixa feita à noite é gravada com a hora, e no relógio do servidor já
+   * é o dia seguinte. O vencimento é gravado sem hora (meia-noite UTC).
+   */
+  describe('o dia vira à meia-noite de Brasília', () => {
+    const pure = (day: string) => at(`${day}T00:00:00.000Z`);
+    const night = [
+      // Baixa às 21h30 do dia 31/12: é de dezembro
+      installment('paga-21h30-dia-31', 40, '2026-12-31', {
+        dueDate: pure('2026-12-31'),
+        status: 'PAID',
+        paidAmount: 40,
+        paidDate: at('2027-01-01T00:30:00.000Z'),
+      }),
+      // Baixa às 21h30 do dia 30/11: é de novembro
+      installment('paga-21h30-dia-30-nov', 70, '2026-11-30', {
+        dueDate: pure('2026-11-30'),
+        status: 'PAID',
+        paidAmount: 70,
+        paidDate: at('2026-12-01T00:30:00.000Z'),
+      }),
+      // Vencimentos sem hora nas duas pontas do mês
+      installment('vence-dia-1', 25, '2026-12-01', {
+        dueDate: pure('2026-12-01'),
+      }),
+      installment('vence-dia-1-de-janeiro', 500, '2027-01-01', {
+        dueDate: pure('2027-01-01'),
+      }),
+    ];
+
+    it('relatório financeiro: a baixa das 21h30 conta no dia em que foi feita', async () => {
+      const { service } = build([], night);
+      const summary = await service.getFinancialSummary('c1', december as any);
+      expect(summary).toMatchObject({
+        received: 40,
+        receivedCount: 1,
+        overdue: 25,
+        toReceive: 0,
+      });
+
+      const november = await service.getFinancialSummary('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      } as any);
+      expect(november).toMatchObject({ received: 70, receivedCount: 1 });
+    });
+
+    it('relatório financeiro: o gráfico põe a baixa das 21h30 no dia 31', async () => {
+      const { service } = build([], night);
+      const chart = await service.getFinancialChart('c1', december as any);
+      expect(chart.map((point) => point.date)).toEqual([
+        '2026-12-01',
+        '2026-12-31',
+      ]);
+      expect(chart[1]).toMatchObject({ label: '31/dez', received: 40 });
+    });
+
+    it('relatório financeiro: a lista escreve a data do dia da baixa', async () => {
+      const { service } = build([], night);
+      const data: any = await service.getFinancialPdfData('c1', {
+        ...december,
+        groupBy: 'none',
+      } as any);
+      const records = data.groups.flatMap((group: any) => group.records);
+      const paid = records.find(
+        (record: any) => record.id === 'paga-21h30-dia-31',
+      );
+      expect(paid).toMatchObject({
+        dueDate: '31/12/2026',
+        receivedDate: '31/12/2026',
+      });
+      expect(records.map((record: any) => record.id)).not.toContain(
+        'paga-21h30-dia-30-nov',
+      );
+    });
+
+    it('a conta que vence hoje não fica vencida às 21h', async () => {
+      // 21h30 do dia 15 em Brasília: no relógio do servidor já é dia 16
+      jest.setSystemTime(at('2026-12-16T00:30:00.000Z'));
+      try {
+        const { service } = build(
+          [],
+          [
+            installment('vence-hoje', 60, '2026-12-15', {
+              dueDate: pure('2026-12-15'),
+            }),
+            installment('venceu-ontem', 15, '2026-12-14', {
+              dueDate: pure('2026-12-14'),
+            }),
+          ],
+        );
+        const summary = await service.getFinancialSummary(
+          'c1',
+          december as any,
+        );
+        expect(summary).toMatchObject({ toReceive: 60, overdue: 15 });
+      } finally {
+        jest.setSystemTime(at('2026-12-15T15:00:00Z'));
+      }
+    });
+
+    it('projeção de caixa: o vencimento sem hora fica no próprio dia, nas duas pontas', async () => {
+      const { service } = build([], night);
+      const summary = await service.getCashFlowSummary('c1', december as any);
+      // 40 (dia 31) + 25 (dia 1º); sem o dia 30/11 e sem o 1º de janeiro
+      expect(summary.expectedRevenue).toBe(65);
+
+      const chart = await service.getCashFlowChart('c1', december as any);
+      expect(chart.map((point) => point.date)).toEqual([
+        '2026-12-01',
+        '2026-12-31',
+      ]);
+      expect(chart[1].label).toBe('31 dez 26');
+    });
+
+    it('DFC realizado: a baixa das 21h30 entra no mês em que foi feita', async () => {
+      const { service } = build([], night);
+      const filters = { ...december, regime: 'realizado' } as any;
+      const summary = await service.getDfcSummary('c1', filters);
+      expect(summary.totalRevenue).toBe(40);
+
+      const chart = await service.getDfcCashFlowChart('c1', filters);
+      expect(chart).toEqual([
+        { month: '2026-12', label: 'Dez 26', positive: 40, negative: 0 },
+      ]);
+    });
   });
 
   describe('comissões e vendas', () => {
