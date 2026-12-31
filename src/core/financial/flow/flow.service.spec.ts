@@ -2,6 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { FlowService } from './flow.service';
 import { PrismaService } from 'nestjs-prisma';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  payableSearchWhere,
+  receivableSearchWhere,
+} from '../utils/installment-list-filter';
 
 describe('FlowService', () => {
   let service: FlowService;
@@ -190,6 +194,32 @@ describe('FlowService', () => {
           }),
         }),
       );
+    });
+
+    it('os totais procuram nos mesmos campos da lista: natureza, categoria e número da venda entram', async () => {
+      prismaMock.receivableInstallment.findMany.mockResolvedValue([]);
+      prismaMock.payableInstallment.findMany.mockResolvedValue([]);
+
+      await service.findAllTotals({
+        companyId: 'comp-1',
+        search: '1520',
+        page: '1',
+        limit: '10',
+      });
+
+      const receivables =
+        prismaMock.receivableInstallment.findMany.mock.calls[0][0].where;
+      const payables =
+        prismaMock.payableInstallment.findMany.mock.calls[0][0].where;
+      expect(receivables.AND).toContainEqual({
+        receivable: { OR: receivableSearchWhere('1520') },
+      });
+      expect(payables.AND).toContainEqual({
+        payable: { OR: payableSearchWhere('1520') },
+      });
+      // A busca não toma o lugar do filtro da empresa
+      expect(receivables.receivable.companyId).toBe('comp-1');
+      expect(payables.payable.companyId).toBe('comp-1');
     });
 
     it('should match provisionDate or paidDate when filtering by payment date', async () => {

@@ -1,7 +1,43 @@
 import {
   installmentListWhere,
   pageInstallmentDays,
+  payableSearchWhere,
+  receivableSearchWhere,
 } from './installment-list-filter';
+
+describe('a busca das listas e dos totais (um lugar só)', () => {
+  const like = (search: string) => ({ contains: search, mode: 'insensitive' });
+
+  it('a receber: cliente, descrição, referência, natureza e categoria', () => {
+    expect(receivableSearchWhere('placa')).toEqual([
+      { client: { name: like('placa') } },
+      { description: like('placa') },
+      { reference: like('placa') },
+      { nature: { description: like('placa') } },
+      { subCategory: { description: like('placa') } },
+    ]);
+  });
+
+  it('a pagar: o fornecedor também, que a lista não procurava', () => {
+    expect(payableSearchWhere('gráfica')).toEqual([
+      { supplier: { name: like('gráfica') } },
+      { client: { name: like('gráfica') } },
+      { description: like('gráfica') },
+      { reference: like('gráfica') },
+      { nature: { description: like('gráfica') } },
+      { subCategory: { description: like('gráfica') } },
+    ]);
+  });
+
+  it('um número procura também pelo número da venda', () => {
+    expect(receivableSearchWhere('1520')).toContainEqual({
+      quotation: { quotationNumber: 1520 },
+    });
+    expect(payableSearchWhere('1520')).toContainEqual({
+      quotation: { quotationNumber: 1520 },
+    });
+  });
+});
 
 describe('installmentListWhere (filtros de Contas a receber e a pagar)', () => {
   it('sem filtro agrupa por vencimento, do mais novo ao mais antigo', () => {

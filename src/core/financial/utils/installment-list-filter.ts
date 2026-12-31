@@ -1,6 +1,52 @@
+import { Prisma } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { IsDate, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
+
+const contains = (search: string) => ({
+  contains: search,
+  mode: 'insensitive' as const,
+});
+
+/**
+ * Onde a busca procura num título a receber (31/12/2026). Um lugar só para a
+ * lista de Contas a receber, o Fluxo financeiro e os totais: a lista
+ * procurava por natureza, categoria e número da venda, e os totais não. O
+ * total acima da lista somava contas que a busca tinha tirado da tela.
+ */
+export function receivableSearchWhere(
+  search: string,
+): Prisma.ReceivableWhereInput[] {
+  const where: Prisma.ReceivableWhereInput[] = [
+    { client: { name: contains(search) } },
+    { description: contains(search) },
+    { reference: contains(search) },
+    { nature: { description: contains(search) } },
+    { subCategory: { description: contains(search) } },
+  ];
+  const number = parseInt(search, 10);
+  if (!isNaN(number)) where.push({ quotation: { quotationNumber: number } });
+  return where;
+}
+
+/**
+ * O mesmo do título a pagar. O fornecedor entra aqui: a lista de Contas a
+ * pagar procurava só pelo cliente, e a busca pelo nome do fornecedor não
+ * achava nada.
+ */
+export function payableSearchWhere(search: string): Prisma.PayableWhereInput[] {
+  const where: Prisma.PayableWhereInput[] = [
+    { supplier: { name: contains(search) } },
+    { client: { name: contains(search) } },
+    { description: contains(search) },
+    { reference: contains(search) },
+    { nature: { description: contains(search) } },
+    { subCategory: { description: contains(search) } },
+  ];
+  const number = parseInt(search, 10);
+  if (!isNaN(number)) where.push({ quotation: { quotationNumber: number } });
+  return where;
+}
 
 /**
  * Os filtros que Contas a receber e Contas a pagar dividem com o Fluxo

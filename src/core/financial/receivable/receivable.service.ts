@@ -13,6 +13,7 @@ import {
   titleCompanyWhere,
   accountCompaniesWhere,
   pageInstallmentDays,
+  receivableSearchWhere,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
 import { ProductionStorageService } from '../../production/storage/production-storage.service';
@@ -433,25 +434,10 @@ export class ReceivableService {
       }
     }
 
-    // Filtro de pesquisa para cliente, categoria ou subcategoria
+    // A busca, nos mesmos campos dos totais e do Fluxo financeiro
     if (search) {
-      const searchConditions: Prisma.ReceivableWhereInput[] = [
-        { client: { name: { contains: search, mode: 'insensitive' } } },
-        { nature: { description: { contains: search, mode: 'insensitive' } } },
-        {
-          subCategory: {
-            description: { contains: search, mode: 'insensitive' },
-          },
-        },
-        { description: { contains: search, mode: 'insensitive' } },
-      ];
-
-      const searchNumber = parseInt(search, 10);
-      if (!isNaN(searchNumber)) {
-        searchConditions.push({ quotation: { quotationNumber: searchNumber } });
-      }
-
-      (filters.receivable as Prisma.ReceivableWhereInput).OR = searchConditions;
+      (filters.receivable as Prisma.ReceivableWhereInput).OR =
+        receivableSearchWhere(search);
     }
 
     // 1. As datas das parcelas da empresa que passam no filtro, agrupadas por

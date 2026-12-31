@@ -6,7 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
-import { titleCompanyWhere } from '../utils/installment-list-filter';
+import {
+  payableSearchWhere,
+  receivableSearchWhere,
+  titleCompanyWhere,
+} from '../utils/installment-list-filter';
 import { FinancialFlowFilterDTO } from './dto/filter.dto';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import { pendencyOf } from '../receivable/receivable.service';
@@ -199,46 +203,12 @@ export class FlowService {
       filtersPayables.bankAccountId = bankAccountId;
     }
 
-    // Filtro de busca
+    // A busca, nos mesmos campos das listas de Contas a receber e a pagar
     if (search) {
       andReceivables.push({
-        OR: [
-          {
-            receivable: {
-              client: { name: { contains: search, mode: 'insensitive' } },
-            },
-          },
-          {
-            receivable: {
-              description: { contains: search, mode: 'insensitive' },
-            },
-          },
-          {
-            receivable: {
-              reference: { contains: search, mode: 'insensitive' },
-            },
-          },
-        ],
+        receivable: { OR: receivableSearchWhere(search) },
       });
-      andPayables.push({
-        OR: [
-          {
-            payable: {
-              supplier: { name: { contains: search, mode: 'insensitive' } },
-            },
-          },
-          {
-            payable: {
-              description: { contains: search, mode: 'insensitive' },
-            },
-          },
-          {
-            payable: {
-              reference: { contains: search, mode: 'insensitive' },
-            },
-          },
-        ],
-      });
+      andPayables.push({ payable: { OR: payableSearchWhere(search) } });
     }
 
     if (andReceivables.length) filtersReceivables.AND = andReceivables;

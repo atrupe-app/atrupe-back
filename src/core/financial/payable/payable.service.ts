@@ -21,6 +21,7 @@ import {
   titleCompanyWhere,
   accountCompaniesWhere,
   pageInstallmentDays,
+  payableSearchWhere,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
 import { ProductionStorageService } from '../../production/storage/production-storage.service';
@@ -353,28 +354,10 @@ export class PayableService {
       }
 
       // Filtro de pesquisa para cliente, categoria ou subcategoria
+      // A busca, nos mesmos campos dos totais e do Fluxo financeiro
       if (search) {
-        const searchConditions: Prisma.PayableWhereInput[] = [
-          { client: { name: { contains: search, mode: 'insensitive' } } },
-          {
-            nature: { description: { contains: search, mode: 'insensitive' } },
-          },
-          {
-            subCategory: {
-              description: { contains: search, mode: 'insensitive' },
-            },
-          },
-          { description: { contains: search, mode: 'insensitive' } },
-        ];
-
-        const searchNumber = parseInt(search, 10);
-        if (!isNaN(searchNumber)) {
-          searchConditions.push({
-            quotation: { quotationNumber: searchNumber },
-          });
-        }
-
-        (filters.payable as Prisma.PayableWhereInput).OR = searchConditions;
+        (filters.payable as Prisma.PayableWhereInput).OR =
+          payableSearchWhere(search);
       }
 
       // 1. As datas das parcelas da empresa que passam no filtro, agrupadas
