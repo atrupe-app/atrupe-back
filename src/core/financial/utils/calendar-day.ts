@@ -44,6 +44,23 @@ export const todayKey = (now = new Date()) => toProjectDateKey(now);
 /** A meia-noite UTC do dia: a data "só dia" gravada, e a data dos grupos. */
 export const pureDate = (day: string) => new Date(`${day}T00:00:00.000Z`);
 
+/** dd/MM/aaaa do dia de calendário da data. */
+export function calendarDateBR(date: Date | string): string {
+  const [year, month, day] = calendarDayKey(date).split('-');
+  return `${day}/${month}/${year}`;
+}
+
+/** O dia, o mês por extenso e o ano do dia de calendário (os recibos). */
+export function calendarDayParts(date: Date | string) {
+  const key = calendarDayKey(date);
+  const [year, , day] = key.split('-');
+  const month = new Intl.DateTimeFormat('pt-BR', {
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(pureDate(key));
+  return { day, month, year };
+}
+
 /** O dia tantos dias depois (ou antes). */
 export const shiftDay = (day: string, days: number) =>
   new Date(pureDate(day).getTime() + days * 86_400_000)

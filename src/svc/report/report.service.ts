@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { saleCompanyWhere } from '../../core/financial/utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
-import { Prisma } from '@prisma/client';
+import { PaymentStatus, Prisma } from '@prisma/client';
 import { ReportMenuDto } from './dto/menu.dto';
 import {
   SalesReportFilterDto,
@@ -40,6 +40,8 @@ import {
   resolveCommercialQuantity,
 } from '../../core/fiscal/utils/commercial-quantity.util';
 import {
+  beforeCalendarDayWhere,
+  calendarDateBR,
   calendarDayKey,
   calendarDayOf,
   calendarDayWhere,
@@ -49,6 +51,7 @@ import {
   shiftDay,
   todayKey,
 } from '../../core/financial/utils/calendar-day';
+import { installmentValueOf } from '../../core/financial/utils/installment-value';
 import { PayableService } from '../../core/financial/payable/payable.service';
 import { ReceivableService } from '../../core/financial/receivable/receivable.service';
 import { startOfMonth, format, differenceInHours } from 'date-fns';
@@ -183,12 +186,6 @@ function formatProjectDate(date: Date | null): string | null {
 /** O where de "a data do campo cai nos dias do período". */
 const inDays = (field: string, days: DayRange): Record<string, any> =>
   calendarDayWhere(field, days) ?? {};
-
-/** dd/MM/yyyy do dia de calendário da data. */
-function calendarDate(date: Date): string {
-  const [year, month, day] = calendarDayKey(date).split('-');
-  return `${day}/${month}/${year}`;
-}
 
 /** O mês (AAAA-MM) do dia de calendário da data. */
 const calendarMonth = (date: Date) => calendarDayKey(date).slice(0, 7);
@@ -1897,6 +1894,23 @@ export class ReportService {
     return 'to_receive';
   }
 
+  /**
+   * As parcelas vencidas com o vencimento fora do período (Maicol,
+   * 31/12/2026). O relatório mostra o vencido do período; o painel, tudo o
+   * que está vencido. Com este número ao lado, a pessoa soma os dois e
+   * chega no total do painel.
+   */
+  private overdueOutsideWhere(days: DayRange) {
+    return {
+      // Em aberto, como o `getInstallmentStatus` entende o vencido
+      status: { notIn: ['CANCELED', 'PAID', 'PROVISIONED'] as PaymentStatus[] },
+      paidDate: null,
+      provisionDate: null,
+      ...beforeCalendarDayWhere('dueDate', todayKey()),
+      NOT: inDays('dueDate', days),
+    };
+  }
+
   async getFinancialSummary(
     companyId: string,
     filters: FinancialReportFilterDto,
@@ -1928,6 +1942,8 @@ export class ReportService {
         confirmedCount: 0,
         toReceiveCount: 0,
         overdueCount: 0,
+        overdueOutside: 0,
+        overdueOutsideCount: 0,
       };
 
       installments.forEach((inst) => {
@@ -1936,7 +1952,7 @@ export class ReportService {
         // parcela marcada como paga sem valor registrado, inflando o card
         // de recebidos/pagos com o valor de face da parcela.
         const valorPago = inst.paidAmount ?? 0;
-        const valorPrevisto = inst.amount;
+        const valorPrevisto = installmentValueOf(inst);
         const isPaidInPeriod = inCalendarDays(inst.paidDate, days);
         const isDueInPeriod = inCalendarDays(inst.dueDate, days);
 
@@ -1958,6 +1974,23 @@ export class ReportService {
           }
         }
       });
+
+      const outside = await this.prisma.receivableInstallment.findMany({
+        where: {
+          receivable: {
+            companyId,
+            status: { not: 'CANCELED' },
+            ...(filters.clientId && { clientId: filters.clientId }),
+          },
+          ...this.overdueOutsideWhere(days),
+        },
+        select: { amount: true, additionalFee: true },
+      });
+      result.overdueOutside = outside.reduce(
+        (sum, inst) => sum + installmentValueOf(inst),
+        0,
+      );
+      result.overdueOutsideCount = outside.length;
 
       return result;
     } else {
@@ -1984,6 +2017,8 @@ export class ReportService {
         confirmedCount: 0,
         toReceiveCount: 0,
         overdueCount: 0,
+        overdueOutside: 0,
+        overdueOutsideCount: 0,
       };
 
       installments.forEach((inst) => {
@@ -1992,7 +2027,7 @@ export class ReportService {
         // parcela marcada como paga sem valor registrado, inflando o card
         // de recebidos/pagos com o valor de face da parcela.
         const valorPago = inst.paidAmount ?? 0;
-        const valorPrevisto = inst.amount;
+        const valorPrevisto = installmentValueOf(inst);
         const isPaidInPeriod = inCalendarDays(inst.paidDate, days);
         const isDueInPeriod = inCalendarDays(inst.dueDate, days);
 
@@ -2014,6 +2049,23 @@ export class ReportService {
           }
         }
       });
+
+      const outside = await this.prisma.payableInstallment.findMany({
+        where: {
+          payable: {
+            companyId,
+            status: { not: 'CANCELED' },
+            ...(filters.clientId && { supplierId: filters.clientId }),
+          },
+          ...this.overdueOutsideWhere(days),
+        },
+        select: { amount: true, additionalFee: true },
+      });
+      result.overdueOutside = outside.reduce(
+        (sum, inst) => sum + installmentValueOf(inst),
+        0,
+      );
+      result.overdueOutsideCount = outside.length;
 
       return result;
     }
@@ -2112,7 +2164,7 @@ export class ReportService {
       }
 
       const key = status === 'to_receive' ? 'toReceive' : status;
-      const amount = inst.paidAmount || inst.amount;
+      const amount = inst.paidAmount || installmentValueOf(inst);
       dailyData[dayKey][key] += amount;
       const countKey = `${key}Count` as keyof (typeof dailyData)[string];
       (dailyData[dayKey][countKey] as number) += 1;
@@ -2198,9 +2250,9 @@ export class ReportService {
             clientId: inst.receivable.clientId || '',
             clientName: inst.receivable.client?.name || 'Não informado',
             description: inst.receivable.description || 'Sem descrição',
-            dueDate: inst.dueDate ? calendarDate(inst.dueDate) : null,
-            receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : null,
-            value: inst.paidAmount || inst.amount,
+            dueDate: inst.dueDate ? calendarDateBR(inst.dueDate) : null,
+            receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : null,
+            value: inst.paidAmount || installmentValueOf(inst),
             status: computedStatus,
           };
         })
@@ -2351,9 +2403,9 @@ export class ReportService {
             clientId: entityId,
             clientName: entityName,
             description: inst.payable.description || 'Sem descrição',
-            dueDate: inst.dueDate ? calendarDate(inst.dueDate) : null,
-            receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : null,
-            value: inst.paidAmount || inst.amount,
+            dueDate: inst.dueDate ? calendarDateBR(inst.dueDate) : null,
+            receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : null,
+            value: inst.paidAmount || installmentValueOf(inst),
             status: computedStatus,
           };
         })
@@ -2539,9 +2591,9 @@ export class ReportService {
           clientId: inst.receivable.clientId || '',
           clientName: inst.receivable.client?.name || 'Não informado',
           description: inst.receivable.description || 'Sem descrição',
-          dueDate: inst.dueDate ? calendarDate(inst.dueDate) : null,
-          receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : null,
-          value: inst.paidAmount || inst.amount,
+          dueDate: inst.dueDate ? calendarDateBR(inst.dueDate) : null,
+          receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : null,
+          value: inst.paidAmount || installmentValueOf(inst),
           status: computedStatus,
         };
       });
@@ -2693,9 +2745,9 @@ export class ReportService {
           clientId: entityId,
           clientName: entityName,
           description: inst.payable.description || 'Sem descrição',
-          dueDate: inst.dueDate ? calendarDate(inst.dueDate) : null,
-          receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : null,
-          value: inst.paidAmount || inst.amount,
+          dueDate: inst.dueDate ? calendarDateBR(inst.dueDate) : null,
+          receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : null,
+          value: inst.paidAmount || installmentValueOf(inst),
           status: computedStatus,
         };
       });
@@ -2859,9 +2911,9 @@ export class ReportService {
             clientId: inst.receivable.clientId || '',
             clientName: inst.receivable.client?.name || 'Não informado',
             description: inst.receivable.description || 'Sem descrição',
-            dueDate: inst.dueDate ? calendarDate(inst.dueDate) : null,
-            receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : null,
-            value: inst.paidAmount || inst.amount,
+            dueDate: inst.dueDate ? calendarDateBR(inst.dueDate) : null,
+            receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : null,
+            value: inst.paidAmount || installmentValueOf(inst),
             percentage: 0,
             status: computedStatus,
           };
@@ -3007,9 +3059,9 @@ export class ReportService {
             clientId: entityId,
             clientName: entityName,
             description: inst.payable.description || 'Sem descrição',
-            dueDate: inst.dueDate ? calendarDate(inst.dueDate) : null,
-            receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : null,
-            value: inst.paidAmount || inst.amount,
+            dueDate: inst.dueDate ? calendarDateBR(inst.dueDate) : null,
+            receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : null,
+            value: inst.paidAmount || installmentValueOf(inst),
             percentage: 0,
             status: computedStatus,
           };
@@ -3146,8 +3198,8 @@ export class ReportService {
           id: inst.id,
           clientName: inst.receivable.client?.name || 'Não informado',
           description: inst.receivable.description || 'Sem descrição',
-          dueDate: calendarDate(inst.dueDate),
-          value: inst.paidAmount || inst.amount,
+          dueDate: calendarDateBR(inst.dueDate),
+          value: inst.paidAmount || installmentValueOf(inst),
           type: 'revenue' as const,
         })),
       );
@@ -3179,8 +3231,8 @@ export class ReportService {
             inst.payable.client?.name ||
             'Não informado',
           description: inst.payable.description || 'Sem descrição',
-          dueDate: calendarDate(inst.dueDate),
-          value: -(inst.paidAmount || inst.amount),
+          dueDate: calendarDateBR(inst.dueDate),
+          value: -(inst.paidAmount || installmentValueOf(inst)),
           type: 'expense' as const,
         })),
       );
@@ -3298,12 +3350,12 @@ export class ReportService {
     });
 
     const expectedRevenue = receivableInstallments.reduce(
-      (sum, inst) => sum + (inst.paidAmount || inst.amount),
+      (sum, inst) => sum + (inst.paidAmount || installmentValueOf(inst)),
       0,
     );
 
     const expectedExpenses = payableInstallments.reduce(
-      (sum, inst) => sum + (inst.paidAmount || inst.amount),
+      (sum, inst) => sum + (inst.paidAmount || installmentValueOf(inst)),
       0,
     );
 
@@ -3346,7 +3398,7 @@ export class ReportService {
       if (!dailyData[dayKey]) {
         dailyData[dayKey] = { date: dayKey, label, revenue: 0, expenses: 0 };
       }
-      dailyData[dayKey].revenue += inst.paidAmount || inst.amount;
+      dailyData[dayKey].revenue += inst.paidAmount || installmentValueOf(inst);
     });
 
     payableInstallments.forEach((inst) => {
@@ -3355,7 +3407,7 @@ export class ReportService {
       if (!dailyData[dayKey]) {
         dailyData[dayKey] = { date: dayKey, label, revenue: 0, expenses: 0 };
       }
-      dailyData[dayKey].expenses += inst.paidAmount || inst.amount;
+      dailyData[dayKey].expenses += inst.paidAmount || installmentValueOf(inst);
     });
 
     // Calculate running balance
@@ -3422,8 +3474,8 @@ export class ReportService {
           clientId: inst.receivable.clientId || '',
           clientName: inst.receivable.client?.name || 'Não informado',
           description: inst.receivable.description || 'Sem descrição',
-          dueDate: calendarDate(inst.dueDate),
-          value: inst.paidAmount || inst.amount,
+          dueDate: calendarDateBR(inst.dueDate),
+          value: inst.paidAmount || installmentValueOf(inst),
           type: 'revenue' as const,
         })),
       );
@@ -3452,8 +3504,8 @@ export class ReportService {
             inst.payable.client?.name ||
             'Não informado',
           description: inst.payable.description || 'Sem descrição',
-          dueDate: calendarDate(inst.dueDate),
-          value: -(inst.paidAmount || inst.amount),
+          dueDate: calendarDateBR(inst.dueDate),
+          value: -(inst.paidAmount || installmentValueOf(inst)),
           type: 'expense' as const,
         })),
       );
@@ -3627,12 +3679,12 @@ export class ReportService {
     });
 
     const totalRevenue = receivableInstallments.reduce(
-      (sum, inst) => sum + (inst.paidAmount || inst.amount),
+      (sum, inst) => sum + (inst.paidAmount || installmentValueOf(inst)),
       0,
     );
 
     const totalExpenses = payableInstallments.reduce(
-      (sum, inst) => sum + (inst.paidAmount || inst.amount),
+      (sum, inst) => sum + (inst.paidAmount || installmentValueOf(inst)),
       0,
     );
 
@@ -3683,7 +3735,8 @@ export class ReportService {
       const monthKey = calendarMonth(d);
       if (!monthlyData[monthKey])
         monthlyData[monthKey] = { revenue: 0, expenses: 0 };
-      monthlyData[monthKey].revenue += inst.paidAmount || inst.amount;
+      monthlyData[monthKey].revenue +=
+        inst.paidAmount || installmentValueOf(inst);
     });
 
     payables.forEach((inst) => {
@@ -3691,7 +3744,8 @@ export class ReportService {
       const monthKey = calendarMonth(d);
       if (!monthlyData[monthKey])
         monthlyData[monthKey] = { revenue: 0, expenses: 0 };
-      monthlyData[monthKey].expenses += inst.paidAmount || inst.amount;
+      monthlyData[monthKey].expenses +=
+        inst.paidAmount || installmentValueOf(inst);
     });
 
     return Object.entries(monthlyData)
@@ -3753,7 +3807,8 @@ export class ReportService {
       const monthKey = calendarMonth(d);
       if (!monthlyData[monthKey])
         monthlyData[monthKey] = { revenue: 0, expenses: 0 };
-      monthlyData[monthKey].revenue += inst.paidAmount || inst.amount;
+      monthlyData[monthKey].revenue +=
+        inst.paidAmount || installmentValueOf(inst);
     });
 
     payables.forEach((inst) => {
@@ -3761,7 +3816,8 @@ export class ReportService {
       const monthKey = calendarMonth(d);
       if (!monthlyData[monthKey])
         monthlyData[monthKey] = { revenue: 0, expenses: 0 };
-      monthlyData[monthKey].expenses += inst.paidAmount || inst.amount;
+      monthlyData[monthKey].expenses +=
+        inst.paidAmount || installmentValueOf(inst);
     });
 
     return Object.entries(monthlyData)
@@ -3940,7 +3996,7 @@ export class ReportService {
           const monthKey = calendarMonth(d);
           if (!months.includes(monthKey)) return;
 
-          const amount = inst.paidAmount || inst.amount;
+          const amount = inst.paidAmount || installmentValueOf(inst);
           const value = isExpense ? -amount : amount;
 
           monthlyTotals[monthKey] = (monthlyTotals[monthKey] || 0) + value;
@@ -4238,8 +4294,8 @@ export class ReportService {
           vendedorId: q.seller?.id || '',
           vendedorName: q.seller?.name || 'Não informado',
           description: `${q.quotationNumber || ''} - ${q.description || 'Sem descrição'}`,
-          saleDate: q.approvedAt ? calendarDate(q.approvedAt) : '',
-          receivedDate: inst.paidDate ? calendarDate(inst.paidDate) : '',
+          saleDate: q.approvedAt ? calendarDateBR(q.approvedAt) : '',
+          receivedDate: inst.paidDate ? calendarDateBR(inst.paidDate) : '',
           saleValue: this.computeQuotationCompositeValue(q),
           receivedValue: inst.paidAmount ?? inst.amount ?? 0,
           percentage: commissionPercentOf(
@@ -4488,8 +4544,8 @@ export class ReportService {
             vendedorId: q.seller?.id || '',
             vendedorName: q.seller?.name || 'Não informado',
             description: `${q.quotationNumber || ''} - ${q.description || 'Sem descrição'}`,
-            saleDate: q.approvedAt ? calendarDate(q.approvedAt) : '',
-            receivedDate: lastPaidDate ? calendarDate(lastPaidDate) : '',
+            saleDate: q.approvedAt ? calendarDateBR(q.approvedAt) : '',
+            receivedDate: lastPaidDate ? calendarDateBR(lastPaidDate) : '',
             saleValue: this.computeQuotationCompositeValue(q),
             receivedValue,
             percentage: commissionPct,

@@ -115,6 +115,18 @@ describe('CreditCheckService', () => {
     service = new CreditCheckService(prisma, plan as any);
   });
 
+  it('o em aberto do cliente soma o acréscimo das parcelas', async () => {
+    // Duas parcelas de 250,00 com 12,50 de acréscimo cada
+    prisma.receivableInstallment.aggregate.mockResolvedValue({
+      _sum: { amount: 50000, additionalFee: 2500 },
+    });
+    const credit = await service.quotationCredit('orc-1');
+    expect(credit).toMatchObject({ openBalance: 52500, used: 52500 });
+    expect(
+      prisma.receivableInstallment.aggregate.mock.calls[0][0]._sum,
+    ).toEqual({ amount: true, additionalFee: true });
+  });
+
   it('em aberto + esta venda acima do limite do cliente: recusa pelo limite', async () => {
     prisma.receivableInstallment.aggregate.mockResolvedValue({
       _sum: { amount: 80000 },

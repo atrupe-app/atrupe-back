@@ -8,7 +8,17 @@ import { commissionPercentOf, ReportService } from './report.service';
  * pegar o que o filtro deixa passar, e não só o que a consulta pede.
  */
 
-const OPERATORS = ['not', 'in', 'gte', 'lte', 'gt', 'lt', 'equals', 'mode'];
+const OPERATORS = [
+  'not',
+  'in',
+  'notIn',
+  'gte',
+  'lte',
+  'gt',
+  'lt',
+  'equals',
+  'mode',
+];
 
 function passes(value: any, condition: any): boolean {
   if (condition instanceof Date) {
@@ -24,6 +34,7 @@ function passes(value: any, condition: any): boolean {
       if (key === 'mode') return true;
       if (key === 'not') return !passes(value, expected);
       if (key === 'in') return expected.includes(value);
+      if (key === 'notIn') return !expected.includes(value);
       if (key === 'equals') return value === expected;
       if (value === null || value === undefined) return false;
       if (key === 'gte') return value >= expected;
@@ -45,6 +56,7 @@ function matches(row: any, where: any): boolean {
     if (key === 'AND') {
       return (condition as any[]).every((c) => matches(row, c));
     }
+    if (key === 'NOT') return !matches(row, condition);
     return passes(row?.[key], condition);
   });
 }
@@ -335,6 +347,135 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
       expect(chart).toEqual([
         { month: '2026-12', label: 'Dez 26', positive: 40, negative: 0 },
       ]);
+    });
+  });
+
+  /**
+   * O acréscimo da forma de pagamento faz parte do valor da parcela (item 4
+   * da revisão, Maicol em 31/12/2026): a venda de 1.050 vale 1.050 nos
+   * relatórios, como já valia nos totais do Fluxo e na conciliação.
+   */
+  describe('o acréscimo faz parte do valor da parcela', () => {
+    // Venda de 1.050: duas parcelas de 500 com 25 de acréscimo cada
+    const withFee = [
+      installment('paga-dia-10', 500, '2026-12-10', {
+        additionalFee: 25,
+        status: 'PAID',
+        paidAmount: 525,
+        paidDate: at('2026-12-10T15:00:00Z'),
+      }),
+      installment('aberta-dia-20', 500, '2026-12-20', { additionalFee: 25 }),
+    ];
+
+    it('relatório financeiro: a receber e recebido com o acréscimo', async () => {
+      const { service } = build([], withFee);
+      const summary = await service.getFinancialSummary('c1', december as any);
+      expect(summary).toMatchObject({ received: 525, toReceive: 525 });
+
+      const table: any = await service.getFinancialPdfData('c1', {
+        ...december,
+        groupBy: 'none',
+      } as any);
+      const records = table.groups.flatMap((group: any) => group.records);
+      expect(
+        records.find((record: any) => record.id === 'aberta-dia-20').value,
+      ).toBe(525);
+    });
+
+    it('projeção de caixa e DFC: a venda de 1.050 soma 1.050', async () => {
+      const { service } = build([], withFee);
+      const cash = await service.getCashFlowSummary('c1', december as any);
+      expect(cash.expectedRevenue).toBe(1050);
+
+      const accrual = await service.getDfcSummary('c1', {
+        ...december,
+        regime: 'competencia',
+      } as any);
+      expect(accrual.totalRevenue).toBe(1050);
+    });
+  });
+
+  /**
+   * O vencido do relatório é o do período; o do painel é tudo o que está
+   * vencido (item 10 da revisão, Maicol em 31/12/2026). O relatório passa a
+   * dizer quanto há de vencido fora do período, para as duas contas
+   * fecharem.
+   */
+  describe('o vencido fora do período', () => {
+    const pure = (day: string) => at(`${day}T00:00:00.000Z`);
+    // Hoje é 15/12. O cliente deve 300 de outubro e 200 de dezembro
+    const overdue = [
+      installment('venceu-em-outubro', 300, '2026-10-10', {
+        dueDate: pure('2026-10-10'),
+      }),
+      installment('venceu-dia-5', 200, '2026-12-05', {
+        dueDate: pure('2026-12-05'),
+      }),
+      // Não contam como vencido de fora: paga, provisionada, cancelada, a
+      // vencer e a de outra empresa
+      installment('paga-de-outubro', 80, '2026-10-12', {
+        dueDate: pure('2026-10-12'),
+        status: 'PAID',
+        paidAmount: 80,
+        paidDate: at('2026-10-12T15:00:00Z'),
+      }),
+      installment('provisionada-de-outubro', 70, '2026-10-15', {
+        dueDate: pure('2026-10-15'),
+        status: 'PROVISIONED',
+        paidAmount: 70,
+        provisionDate: at('2026-10-15T15:00:00Z'),
+      }),
+      installment('cancelada-de-outubro', 60, '2026-10-18', {
+        dueDate: pure('2026-10-18'),
+        status: 'CANCELED',
+      }),
+      installment('vence-em-janeiro', 400, '2027-01-10', {
+        dueDate: pure('2027-01-10'),
+      }),
+      installment('de-outra-empresa', 999, '2026-10-20', {
+        dueDate: pure('2026-10-20'),
+        receivable: title({ companyId: 'c2' }),
+      }),
+    ];
+
+    it('dezembro: 200 vencidos no período e mais 300 de fora', async () => {
+      const { service } = build([], overdue);
+      const summary = await service.getFinancialSummary('c1', december as any);
+      expect(summary).toMatchObject({
+        overdue: 200,
+        overdueCount: 1,
+        overdueOutside: 300,
+        overdueOutsideCount: 1,
+      });
+    });
+
+    it('outubro: o que venceu depois do período também é de fora', async () => {
+      const { service } = build([], overdue);
+      const summary = await service.getFinancialSummary('c1', {
+        startDate: '2026-10-01',
+        endDate: '2026-10-31',
+      } as any);
+      expect(summary).toMatchObject({
+        overdue: 300,
+        overdueOutside: 200,
+        overdueOutsideCount: 1,
+      });
+    });
+
+    it('a conta que vence hoje não é vencida de fora', async () => {
+      const { service } = build(
+        [],
+        [
+          installment('vence-hoje', 50, '2026-12-15', {
+            dueDate: pure('2026-12-15'),
+          }),
+        ],
+      );
+      const summary = await service.getFinancialSummary('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      } as any);
+      expect(summary).toMatchObject({ overdueOutside: 0 });
     });
   });
 

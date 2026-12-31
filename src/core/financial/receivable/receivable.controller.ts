@@ -158,12 +158,14 @@ export class ReceivableController {
     @Param('installmentId') installmentId: string,
     @Query('paidDate') paidDate?: string,
     @Query('paidAmount') paidAmount?: string,
+    @Query('feeIncluded') feeIncluded?: string,
   ): Promise<ReceiptDataResponseDto> {
     return this.receivableService.getReceiptData(
       installmentId,
       paidDate,
       paidAmount,
       req.user.userId,
+      feeIncluded === 'true',
     );
   }
 

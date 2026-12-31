@@ -726,6 +726,91 @@ describe('ReceivableService', () => {
     });
   });
 
+  // ─── getReceiptData ───────────────────────────────────────────────
+
+  describe('getReceiptData: o acréscimo faz parte do valor (31/12/2026)', () => {
+    // Parcela de 500,00 com 25,00 de acréscimo: vale 525,00
+    const parcela = (overrides: Record<string, unknown> = {}) => ({
+      id: 'parc-1',
+      installmentNumber: 1,
+      amount: 50000,
+      additionalFee: 2500,
+      status: 'PENDING',
+      paidAmount: null,
+      paidDate: null,
+      dueDate: new Date('2026-12-31T00:00:00.000Z'),
+      paymentCondition: { name: 'Cartão' },
+      receivable: {
+        companyId: mockCompanyId,
+        description: 'Venda 10-VD',
+        client: { name: 'Cliente' },
+      },
+      ...overrides,
+    });
+    const receipt = async (
+      row: Record<string, unknown>,
+      paidAmount?: string,
+      feeIncluded = false,
+    ) => {
+      prisma.receivableInstallment.findUnique.mockResolvedValue(row);
+      (prisma as any).company = {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ name: 'Empresa', address: [] }),
+      };
+      return service.getReceiptData(
+        'parc-1',
+        undefined,
+        paidAmount,
+        undefined,
+        feeIncluded,
+      );
+    };
+
+    it('a parcela em aberto sai pelo valor cheio', async () => {
+      const data = await receipt(parcela());
+      expect(data.totalValue).toBe(52500);
+      expect(data.items[0].value).toBe(52500);
+    });
+
+    it('na baixa de hoje o recibo é do que foi pago, sem somar o acréscimo de novo', async () => {
+      expect((await receipt(parcela(), '52500', true)).totalValue).toBe(52500);
+      // Com desconto na hora
+      expect((await receipt(parcela(), '50000', true)).totalValue).toBe(50000);
+    });
+
+    it('a parcela paga pelo valor cheio não ganha o acréscimo de novo', async () => {
+      const data = await receipt(
+        parcela({ status: 'PAID', paidAmount: 52500 }),
+      );
+      expect(data.totalValue).toBe(52500);
+    });
+
+    it('a baixa antiga, gravada sem o acréscimo, segue saindo com ele', async () => {
+      const data = await receipt(
+        parcela({ status: 'PAID', paidAmount: 50000 }),
+      );
+      expect(data.totalValue).toBe(52500);
+    });
+
+    it('a data do recibo é a do dia da baixa, mesmo feita às 21h30', async () => {
+      // 21h30 do dia 31/12 em Brasília: no relógio do servidor já é dia 1º
+      const data = await receipt(
+        parcela({
+          status: 'PAID',
+          paidAmount: 52500,
+          paidDate: new Date('2027-01-01T00:30:00.000Z'),
+        }),
+      );
+      expect(data).toMatchObject({
+        day: '31',
+        month: 'dezembro',
+        year: '2026',
+      });
+      expect(data.items[0].date).toBe('31/12/2026');
+    });
+  });
+
   // ─── updateInstallments ───────────────────────────────────────────
 
   describe('updateInstallments', () => {

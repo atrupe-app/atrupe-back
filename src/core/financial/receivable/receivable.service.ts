@@ -12,7 +12,13 @@ import {
   differenceDescriptionOf,
   undoBaixaExtras,
 } from '../utils/baixa-extras';
-import { beforeCalendarDayWhere, todayKey } from '../utils/calendar-day';
+import {
+  beforeCalendarDayWhere,
+  calendarDateBR,
+  calendarDayParts,
+  todayKey,
+} from '../utils/calendar-day';
+import { installmentValueOf, receiptValueOf } from '../utils/installment-value';
 import {
   installmentListWhere,
   titleCompanyWhere,
@@ -40,8 +46,7 @@ import {
 import { ReceivableFilterDto } from './dto/receivable-filter.dto';
 import { ReceiptDataResponseDto } from './dto/receipt-data.dto';
 import { PaymentStatus, Prisma, TransactionType } from '@prisma/client';
-import { endOfDay, add, format } from 'date-fns';
-import { ptBR } from 'date-fns/locale';
+import { endOfDay, add } from 'date-fns';
 import { FinancialHistoryService } from '../history/history.service';
 import { FinancialNotesUtil } from '../utils/financial-notes.util';
 import { BaseTransactionService } from '../utils/base-transaction.service';
@@ -247,8 +252,11 @@ export class ReceivableService {
             ? new Date(installment.paidDate)
             : null,
           status: installment.status || 'PENDING',
-          // Se status é PAID, preenche paidAmount com o valor do amount
-          paidAmount: installment.status === 'PAID' ? installment.amount : null,
+          // Se status é PAID, o pago é o valor da parcela, com o acréscimo
+          paidAmount:
+            installment.status === 'PAID'
+              ? installmentValueOf(installment)
+              : null,
           receivableId: receivable.id,
           bankAccountId:
             installment.bankAccountId || defaultBankAccountId || null,
@@ -2213,10 +2221,7 @@ export class ReceivableService {
       0,
     );
 
-    const today = new Date();
-    const day = format(today, 'dd', { locale: ptBR });
-    const month = format(today, 'MMMM', { locale: ptBR });
-    const year = format(today, 'yyyy', { locale: ptBR });
+    const { day, month, year } = calendarDayParts(new Date());
 
     const clientName = installments[0].receivable.client?.name || 'Cliente';
     const principalAddress = company.address?.[0];
@@ -2224,11 +2229,9 @@ export class ReceivableService {
     const items = installments.map((inst) => ({
       reference: String(inst.installmentNumber || 1).padStart(2, '0'),
       description: inst.receivable.description || 'Descrição do serviço',
-      date: format(inst.paidDate || inst.dueDate, 'dd/MM/yyyy', {
-        locale: ptBR,
-      }),
+      date: calendarDateBR(inst.paidDate || inst.dueDate),
       paymentMethod: inst.paymentCondition?.name || 'N/D',
-      value: (inst.amount || 0) + (inst.additionalFee || 0),
+      value: installmentValueOf(inst),
     }));
 
     return {
@@ -2315,6 +2318,8 @@ export class ReceivableService {
     paidDate?: string,
     paidAmount?: string,
     userId?: string,
+    /** O valor pago informado já traz o acréscimo (a baixa de hoje) */
+    feeIncluded = false,
   ): Promise<ReceiptDataResponseDto> {
     // Buscar a parcela com todas as informações necessárias
     const installment = await this.prisma.receivableInstallment.findUnique({
@@ -2383,20 +2388,18 @@ export class ReceivableService {
         })
       : null;
 
-    // Calcular o valor base do recibo (usar paidAmount do frontend, ou do DB se estiver paga/parcialmente paga, senão usar valor original)
-    let baseAmount = installment.amount || 0;
-    if (paidAmount && !isNaN(Number(paidAmount))) {
-      baseAmount = Number(paidAmount);
-    } else if (installment.status === 'PAID') {
-      if (
-        installment.paidAmount !== null &&
-        installment.paidAmount !== undefined
-      ) {
-        baseAmount = installment.paidAmount;
-      }
-    }
-
-    const totalValue = baseAmount + (installment.additionalFee || 0);
+    // O valor do recibo: o pago informado pela tela, ou o gravado na parcela
+    // paga; sem pagamento, o valor da parcela. O acréscimo faz parte do
+    // valor (31/12/2026) e não é somado duas vezes (`receiptValueOf`)
+    const typed =
+      paidAmount && !isNaN(Number(paidAmount)) ? Number(paidAmount) : null;
+    const stored =
+      installment.status === 'PAID' ? installment.paidAmount : null;
+    const totalValue = receiptValueOf(
+      installment,
+      typed ?? stored,
+      typed !== null && feeIncluded,
+    );
 
     // Formatar data do recibo (usar data de pagamento se existir, senão data de vencimento)
     let receiptDate = installment.paidDate || installment.dueDate || new Date();
@@ -2405,9 +2408,9 @@ export class ReceivableService {
       receiptDate = new Date(paidDate);
     }
 
-    const day = format(receiptDate, 'dd', { locale: ptBR });
-    const month = format(receiptDate, 'MMMM', { locale: ptBR });
-    const year = format(receiptDate, 'yyyy', { locale: ptBR });
+    // O dia do recibo é o de Brasília (calendar-day.ts): a baixa feita
+    // depois das 21h saía com a data do dia seguinte
+    const { day, month, year } = calendarDayParts(receiptDate);
 
     // Nome do cliente
     const clientName = installment.receivable.client?.name || 'Cliente';
@@ -2461,7 +2464,7 @@ export class ReceivableService {
           ),
           description:
             installment.receivable.description || 'Descrição do serviço',
-          date: format(installment.dueDate, 'dd/MM/yyyy', { locale: ptBR }),
+          date: calendarDateBR(installment.dueDate),
           paymentMethod: installment.paymentCondition?.name || 'N/D',
           value: totalValue,
         },

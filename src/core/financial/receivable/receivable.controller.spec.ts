@@ -232,8 +232,30 @@ describe('ReceivableController', () => {
         '2024-01-01',
         '150',
         mockReq.user.userId,
+        false,
       );
       expect(result).toEqual({ amount: 100 });
+    });
+
+    it('avisa o service quando o valor digitado já inclui o acréscimo', async () => {
+      serviceMock.getReceiptData.mockResolvedValue({ amount: 100 });
+      const mockReq = { user: { userId: 'u1' } };
+
+      await controller.getReceiptData(
+        mockReq,
+        'inst-1',
+        '2024-01-01',
+        '150',
+        'true',
+      );
+
+      expect(serviceMock.getReceiptData).toHaveBeenCalledWith(
+        'inst-1',
+        '2024-01-01',
+        '150',
+        mockReq.user.userId,
+        true,
+      );
     });
   });
 });

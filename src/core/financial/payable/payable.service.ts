@@ -35,6 +35,7 @@ import { add, endOfDay } from 'date-fns';
 import { CompensateDto } from '../receivable/dto/create-receivable.dto';
 import { FinancialHistoryService } from '../history/history.service';
 import { FinancialNotesUtil } from '../utils/financial-notes.util';
+import { installmentValueOf } from '../utils/installment-value';
 import { BaseTransactionService } from '../utils/base-transaction.service';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import {
@@ -163,8 +164,11 @@ export class PayableService {
             ? new Date(installment.paidDate)
             : null,
           status: installment.status || 'PENDING',
-          // Se status é PAID, preenche paidAmount com o valor do amount
-          paidAmount: installment.status === 'PAID' ? installment.amount : null,
+          // Se status é PAID, o pago é o valor da parcela, com o acréscimo
+          paidAmount:
+            installment.status === 'PAID'
+              ? installmentValueOf(installment)
+              : null,
           payableId: payable.id,
           bankAccountId:
             installment.bankAccountId || defaultBankAccountId || null,
