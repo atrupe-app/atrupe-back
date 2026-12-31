@@ -21,6 +21,7 @@ import {
   titleCompanyWhere,
   accountCompaniesWhere,
   pageInstallmentDays,
+  payableSearchWhere,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
 import { ProductionStorageService } from '../../production/storage/production-storage.service';
@@ -34,8 +35,14 @@ import { add, endOfDay } from 'date-fns';
 import { CompensateDto } from '../receivable/dto/create-receivable.dto';
 import { FinancialHistoryService } from '../history/history.service';
 import { FinancialNotesUtil } from '../utils/financial-notes.util';
+import { installmentValueOf } from '../utils/installment-value';
 import { BaseTransactionService } from '../utils/base-transaction.service';
 import { InstallmentStatusCheck } from '../utils/financial.types';
+import {
+  differenceDescriptionOf,
+  undoBaixaExtras,
+} from '../utils/baixa-extras';
+import { beforeCalendarDayWhere, todayKey } from '../utils/calendar-day';
 import {
   assertFinancialRefsOfCompany,
   FinancialRefs,
@@ -157,8 +164,11 @@ export class PayableService {
             ? new Date(installment.paidDate)
             : null,
           status: installment.status || 'PENDING',
-          // Se status é PAID, preenche paidAmount com o valor do amount
-          paidAmount: installment.status === 'PAID' ? installment.amount : null,
+          // Se status é PAID, o pago é o valor da parcela, com o acréscimo
+          paidAmount:
+            installment.status === 'PAID'
+              ? installmentValueOf(installment)
+              : null,
           payableId: payable.id,
           bankAccountId:
             installment.bankAccountId || defaultBankAccountId || null,
@@ -338,14 +348,13 @@ export class PayableService {
 
       if (status) {
         if (status === 'OVERDUE') {
-          const today = new Date();
-          today.setUTCHours(0, 0, 0, 0);
-
+          // Atrasado é o que venceu antes de hoje, no dia de calendário: a
+          // conta que vence hoje não vira atrasada às 21h (calendar-day.ts)
           filters.status = 'PENDING';
           filters.dueDate = {
             ...((filters.dueDate as Prisma.DateTimeFilter<'PayableInstallment'>) ||
               {}),
-            lt: today,
+            ...beforeCalendarDayWhere('dueDate', todayKey()).dueDate,
           };
         } else {
           filters.status = status as any;
@@ -353,28 +362,10 @@ export class PayableService {
       }
 
       // Filtro de pesquisa para cliente, categoria ou subcategoria
+      // A busca, nos mesmos campos dos totais e do Fluxo financeiro
       if (search) {
-        const searchConditions: Prisma.PayableWhereInput[] = [
-          { client: { name: { contains: search, mode: 'insensitive' } } },
-          {
-            nature: { description: { contains: search, mode: 'insensitive' } },
-          },
-          {
-            subCategory: {
-              description: { contains: search, mode: 'insensitive' },
-            },
-          },
-          { description: { contains: search, mode: 'insensitive' } },
-        ];
-
-        const searchNumber = parseInt(search, 10);
-        if (!isNaN(searchNumber)) {
-          searchConditions.push({
-            quotation: { quotationNumber: searchNumber },
-          });
-        }
-
-        (filters.payable as Prisma.PayableWhereInput).OR = searchConditions;
+        (filters.payable as Prisma.PayableWhereInput).OR =
+          payableSearchWhere(search);
       }
 
       // 1. As datas das parcelas da empresa que passam no filtro, agrupadas
@@ -454,7 +445,11 @@ export class PayableService {
           ofDay.has(inst.id),
         );
         const expectedRevenue = dayInstallments
-          .filter((inst) => inst.payable?.status !== 'CANCELED')
+          // Nem o título cancelado nem a parcela cancelada de um título ativo
+          .filter(
+            (inst) =>
+              inst.payable?.status !== 'CANCELED' && inst.status !== 'CANCELED',
+          )
           .reduce(
             (sum, inst) => sum + (inst.amount || 0) + (inst.additionalFee || 0),
             0,
@@ -1030,7 +1025,10 @@ export class PayableService {
 
           // Para payables: difference > 0 = despesa adicional, difference < 0 = receita adicional (economia)
           const transactionType = difference < 0 ? 'receivable' : 'payable';
-          const differenceDescription = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalPayable.description || 'Sem descrição'}`;
+          const differenceDescription = differenceDescriptionOf(
+            installmentData.installmentNumber,
+            originalPayable.description,
+          );
 
           if (transactionType === 'payable') {
             // Criar conta a pagar para diferença positiva (paguei mais = despesa adicional)
@@ -1038,6 +1036,8 @@ export class PayableService {
               data: {
                 referenceDate: originalPayable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalPayable.companyId,
                 clientId: originalPayable.clientId, // Herdar clientId da transação original
                 supplierId: originalPayable.supplierId, // Herdar supplierId da transação original
@@ -1125,6 +1125,8 @@ export class PayableService {
               data: {
                 referenceDate: originalPayable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalPayable.companyId,
                 clientId: originalPayable.clientId, // Herdar clientId da transação original
                 supplierId: originalPayable.supplierId, // Herdar supplierId da transação original
@@ -1428,7 +1430,6 @@ export class PayableService {
       const previousPaidAmount = installmentData.paidAmount;
 
       const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
-        // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalPayable = await tx.payable.findUnique({
           where: { id: installmentData.payableId },
           select: {
@@ -1439,30 +1440,20 @@ export class PayableService {
           },
         });
 
-        const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalPayable?.description || 'Sem descrição'}`;
-
-        // Os lançamentos de diferença são achados pela descrição: só os da
-        // mesma empresa. Sem a empresa, estornar aqui cancelava os de outra
-        // empresa com a mesma descrição ("Aluguel", por exemplo)
-        // Encontrar e cancelar payables de diferença
-        await tx.payable.updateMany({
-          where: {
+        // O que nasceu desta baixa sai junto: o título da diferença e o da
+        // taxa da operadora são cancelados, e o que eles puseram na conta é
+        // estornado. Antes só o título da diferença mudava de status
+        await undoBaixaExtras(
+          tx,
+          {
+            installmentId,
             companyId: originalPayable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
+            installmentNumber: installmentData.installmentNumber,
+            titleDescription: originalPayable?.description,
           },
-          data: { status: 'CANCELED' },
-        });
-
-        // Encontrar e cancelar receivables de diferença
-        await tx.receivable.updateMany({
-          where: {
-            companyId: originalPayable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
-          },
-          data: { status: 'CANCELED' },
-        });
+          { id: userId ?? null, name: userName || 'Usuário', isAdmin },
+          reason,
+        );
 
         const nextStatus = resolveStatusAfterUndo(originalPayable);
 

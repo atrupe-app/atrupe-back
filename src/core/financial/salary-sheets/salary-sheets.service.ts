@@ -611,6 +611,41 @@ export class SalarySheetsService {
     }
   }
 
+  /**
+   * O salário pago fecha a folha (Maicol, 31/12/2026). A baixa já a fecha;
+   * aqui fica a trava para a folha que sobrou aberta com o salário pago ou
+   * provisionado: ela é fechada e não muda mais. A diferença é um lançamento
+   * novo, e não uma mudança no que já foi pago.
+   */
+  private async assertSalaryNotPaid(payroll: {
+    id: string;
+    companyId: string;
+    employeeId: string;
+    month: number;
+    year: number;
+  }) {
+    const paid = await this.prisma.payable.findFirst({
+      where: {
+        companyId: payroll.companyId,
+        employeeId: payroll.employeeId,
+        expenseSource: 'EMPLOYEE',
+        financialType: 'MAIN',
+        description: `Folha ${String(payroll.month + 1).padStart(2, '0')}/${payroll.year} - Salário`,
+        status: { not: 'CANCELED' },
+        installments: { some: { status: { in: ['PAID', 'PROVISIONED'] } } },
+      },
+      select: { id: true },
+    });
+    if (!paid) return;
+    await this.prisma.payroll.update({
+      where: { id: payroll.id },
+      data: { status: 'CLOSED' },
+    });
+    throw new BadRequestException(
+      'O salário desta folha já foi pago e a folha está fechada. Lance a diferença como um novo lançamento.',
+    );
+  }
+
   async addSalaryItem(payrollId: string, addSalaryItemDto: AddSalaryItemDto) {
     try {
       const { type, amount, description, paymentDate } = addSalaryItemDto;
@@ -624,6 +659,8 @@ export class SalarySheetsService {
           'Folha de pagamento não encontrada ou não está aberta.',
         );
       }
+
+      await this.assertSalaryNotPaid(payroll);
 
       // Buscar itens atuais da folha para calcular o saldo
       const currentItems = await this.prisma.payrollItem.findMany({
@@ -729,6 +766,8 @@ export class SalarySheetsService {
       );
     }
 
+    await this.assertSalaryNotPaid(payroll);
+
     // Armazenar valor antigo para possível sincronização de adiantamentos
     const oldAmount = payrollItem.amount;
     const oldType = payrollItem.type;
@@ -819,6 +858,8 @@ export class SalarySheetsService {
         'Folha de pagamento não encontrada ou não está aberta.',
       );
     }
+
+    await this.assertSalaryNotPaid(payroll);
 
     // Para adiantamentos, verificar se o payable associado já foi pago
     if (payrollItem.type === 'ADVANCE') {

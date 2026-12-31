@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
+import { isBeforeDay, todayKey } from './calendar-day';
 import {
   ReceivableWithInstallments,
   PayableWithInstallments,
@@ -86,11 +87,10 @@ export class BaseTransactionService {
    * Retorna o status real da parcela considerando atraso.
    */
   getActualStatus(installment: InstallmentStatusCheck): string {
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    // Atrasada é a que venceu antes de hoje, no dia de calendário
     if (
       installment.status === 'PENDING' &&
-      new Date(installment.dueDate) < today
+      isBeforeDay(installment.dueDate, todayKey())
     ) {
       return 'OVERDUE';
     }
