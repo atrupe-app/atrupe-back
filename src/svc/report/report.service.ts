@@ -2417,12 +2417,13 @@ export class ReportService {
       include: { address: true },
     });
 
+    // O filtro da parcela. Por emissão a data é do título e entra no filtro
+    // dele (`titlePeriod`): devolver aqui um `receivable`/`payable` próprio
+    // trocava o filtro do título inteiro e derrubava o da empresa.
     const buildDateFilter = () => {
       switch (periodType) {
         case 'emission':
-          return {
-            receivable: { referenceDate: { gte: startDate, lte: endDate } },
-          };
+          return {};
         case 'payment':
           return { paidDate: { gte: startDate, lte: endDate } };
         case 'cancel':
@@ -2432,22 +2433,10 @@ export class ReportService {
           return { dueDate: { gte: startDate, lte: endDate } };
       }
     };
-
-    const buildDateFilterDespesas = () => {
-      switch (periodType) {
-        case 'emission':
-          return {
-            payable: { referenceDate: { gte: startDate, lte: endDate } },
-          };
-        case 'payment':
-          return { paidDate: { gte: startDate, lte: endDate } };
-        case 'cancel':
-          return { dueDate: { gte: startDate, lte: endDate } };
-        case 'dueDate':
-        default:
-          return { dueDate: { gte: startDate, lte: endDate } };
-      }
-    };
+    const titlePeriod =
+      periodType === 'emission'
+        ? { referenceDate: { gte: startDate, lte: endDate } }
+        : {};
 
     if (isReceitas) {
       const receivableWhere: any = {
@@ -2468,7 +2457,7 @@ export class ReportService {
       }
 
       const where: any = {
-        receivable: receivableWhere,
+        receivable: { ...receivableWhere, ...titlePeriod },
         ...buildDateFilter(),
       };
 
@@ -2617,8 +2606,8 @@ export class ReportService {
       }
 
       const where: any = {
-        payable: payableWhere,
-        ...buildDateFilterDespesas(),
+        payable: { ...payableWhere, ...titlePeriod },
+        ...buildDateFilter(),
       };
 
       if (filters.bankAccountId) {
