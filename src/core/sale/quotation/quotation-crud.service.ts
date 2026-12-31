@@ -45,6 +45,31 @@ const EXPORT_LIMIT = '10000';
  * QuotationCrudService
  * Responsável por operações CRUD básicas do orçamento.
  */
+
+/**
+ * O nome de cada campo editado, como aparece na linha do tempo do orçamento:
+ * a pessoa lê "próximo contato", não o nome interno do campo (30/12/2026).
+ */
+const EDITED_FIELD_LABELS: Record<string, string> = {
+  description: 'descrição',
+  clientId: 'cliente',
+  contactId: 'contato do cliente',
+  contactSourceId: 'origem do contato',
+  sellerId: 'vendedor',
+  tagId: 'fase',
+  nextContactAt: 'próximo contato',
+  nextContactNote: 'lembrete',
+  approvedAt: 'data de aprovação',
+  createdAt: 'data de criação',
+  companyId: 'empresa',
+  subCompanyId: 'empresa',
+  totalValue: 'valor',
+  serie: 'série',
+};
+
+export const editedFieldLabel = (field: string) =>
+  EDITED_FIELD_LABELS[field] ?? field;
+
 @Injectable()
 export class QuotationCrudService {
   private readonly logger = new Logger(QuotationCrudService.name);
@@ -695,6 +720,11 @@ export class QuotationCrudService {
                   id: quotation.client.id,
                   name: quotation.client.name,
                   email: quotation.client.email,
+                  // O botão do WhatsApp da linha: celular e, sem ele, telefone
+                  phoneNumber:
+                    (quotation.client as any).mobile ||
+                    (quotation.client as any).phone ||
+                    null,
                 }
               : null,
           } as any);
@@ -1063,7 +1093,7 @@ export class QuotationCrudService {
               data: {
                 quotationId: id,
                 action: 'EDITED',
-                description: `Orçamento editado por ${user?.name || 'Usuário'} — campos: ${fieldNames.join(', ')}`,
+                description: `Orçamento editado por ${user?.name || 'Usuário'} — campos: ${fieldNames.map(editedFieldLabel).join(', ')}`,
                 changes: { before, after },
                 createdBy: userId,
                 createdByName: user?.name || null,

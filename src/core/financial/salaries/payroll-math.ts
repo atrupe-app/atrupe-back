@@ -253,9 +253,11 @@ export const CHARGE_TEMPLATES: Record<
 /**
  * Os encargos da CLT a partir do salário base (F-14): o INSS do
  * colaborador (descontado dele), o INSS da empresa e o FGTS pelas alíquotas
- * dos itens da empresa; 13º e férias 1/12 ao mês cada, com o INSS da
- * empresa e o FGTS sobre eles. Pró-labore e MEI/PJ não têm encargos da CLT
- * (F-9, F-10).
+ * dos itens da empresa. O 13º é 1/12 do salário ao mês. As férias são só o
+ * terço (1/12 ÷ 3), como no legado: o salário do mês de férias já está nos
+ * doze salários do ano, e o que a empresa paga a mais é o terço (30/12/2026;
+ * antes eram 1/12, o mesmo valor do 13º). Os dois levam o INSS da empresa e
+ * o FGTS. Pró-labore e MEI/PJ não têm encargos da CLT (F-9, F-10).
  */
 export const chargesOf = (
   contract: 'CLT' | 'PRO_LABORE' | 'MEI_PJ' | null,
@@ -267,14 +269,14 @@ export const chargesOf = (
   const inssEmployer = Math.round((baseSalary * rates.inssEmployer) / 100);
   const fgts = Math.round((baseSalary * rates.fgts) / 100);
   const twelfth = baseSalary / 12;
-  const withCharges = Math.round(
-    twelfth * (1 + (rates.inssEmployer + rates.fgts) / 100),
-  );
+  const companyCharges = 1 + (rates.inssEmployer + rates.fgts) / 100;
+  const thirteenth = Math.round(twelfth * companyCharges);
+  const vacationThird = Math.round((twelfth / 3) * companyCharges);
   return {
     INSS: { increase: inss, discount: inss },
     INSS_EMPLOYER: { increase: inssEmployer, discount: 0 },
     FGTS: { increase: fgts, discount: 0 },
-    THIRTEENTH: { increase: withCharges, discount: 0 },
-    VACATION: { increase: withCharges, discount: 0 },
+    THIRTEENTH: { increase: thirteenth, discount: 0 },
+    VACATION: { increase: vacationThird, discount: 0 },
   };
 };

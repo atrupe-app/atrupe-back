@@ -7,6 +7,12 @@ import {
   ProductComplementService,
 } from './product-complement.service';
 
+// O que é oferecido: cadastro de venda ativo e, quando há processo, ativo
+const OFFERED = {
+  isActive: true,
+  OR: [{ complementProcess: null }, { complementProcess: { isActive: true } }],
+};
+
 describe('ProductComplementService (complementos do produto)', () => {
   let prisma: any;
   let service: ProductComplementService;
@@ -83,8 +89,13 @@ describe('ProductComplementService (complementos do produto)', () => {
 
   it('grava a lista na ordem e tira o que não veio', async () => {
     await service.replace('c-1', 'p-1', ['b', 'a']);
+    // Só sai o que a tela mostra: o vínculo do inativo fica guardado
     expect(prisma.productComplement.deleteMany).toHaveBeenCalledWith({
-      where: { productId: 'p-1', complementId: { notIn: ['b', 'a'] } },
+      where: {
+        productId: 'p-1',
+        complementId: { notIn: ['b', 'a'] },
+        complement: OFFERED,
+      },
     });
     expect(prisma.productComplement.upsert).toHaveBeenNthCalledWith(
       1,
@@ -98,6 +109,59 @@ describe('ProductComplementService (complementos do produto)', () => {
         create: { productId: 'p-1', complementId: 'a', position: 1 },
       }),
     );
+  });
+
+  describe('processo inativo e preço pela composição (30/12/2026)', () => {
+    it('o processo inativo sai da lista do produto e da escolha', async () => {
+      await service.list('c-1', 'p-1');
+      expect(prisma.productComplement.findMany.mock.calls[0][0].where).toEqual({
+        productId: 'p-1',
+        complement: { companyId: 'c-1', ...OFFERED },
+      });
+      await service.all('c-1');
+      expect(prisma.product.findMany.mock.calls[0][0].where).toEqual({
+        companyId: 'c-1',
+        isComplement: true,
+        ...OFFERED,
+      });
+    });
+
+    it('lido por outro caminho, o cadastro de venda do processo inativo conta como inativo', async () => {
+      prisma.product.findMany.mockResolvedValue([
+        row('a', {
+          complementProcess: {
+            isActive: false,
+            closedPrice: null,
+            complementApprovedAt: new Date(),
+          },
+        }),
+      ]);
+      const { data } = await service.all('c-1');
+      expect(data[0]).toMatchObject({ isActive: false, byComposition: false });
+    });
+
+    it('diz quando o preço sai da composição: processo ativo e marcado', async () => {
+      const process = (complementApprovedAt: Date | null) => ({
+        complementProcess: {
+          isActive: true,
+          closedPrice: null,
+          complementApprovedAt,
+        },
+      });
+      prisma.product.findMany.mockResolvedValue([
+        row('a', process(new Date())),
+        row('b', process(null)),
+        // No LITE não há processo por trás: vale o tabelado
+        row('c'),
+      ]);
+      const { data } = await service.all('c-1');
+      expect(data.map((item) => item.byComposition)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+      expect(data.map((item) => item.isActive)).toEqual([true, true, true]);
+    });
   });
 
   it('recusa o que não é complemento da empresa', async () => {

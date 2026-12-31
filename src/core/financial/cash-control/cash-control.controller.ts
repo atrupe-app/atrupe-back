@@ -38,12 +38,14 @@ import { AbacService } from 'src/core/auth/abac/abac.service';
 import { canViewValues } from 'src/core/auth/abac/values-visibility.interceptor';
 import { CashDayService } from './cash-day.service';
 import {
+  AccountMovementsFilterDto,
   CashAdjustmentDto,
   CashDayCloseDto,
   CashDayFilterDto,
   CashDayOpenDto,
   CashDayReopenDto,
   CashTransferDto,
+  CashTransferReverseDto,
 } from './dto/cash-day.dto';
 
 const RESOURCE = 'cash-control';
@@ -156,6 +158,24 @@ export class CashControlController {
     );
   }
 
+  @Get('account/:bankAccountId/movements')
+  @HasPermission('view', 'financial:cash_control')
+  @ApiOperation({
+    summary:
+      'Os lançamentos de uma conta num período, com ou sem controle de caixa',
+  })
+  async accountMovements(
+    @Req() req,
+    @Param('bankAccountId') bankAccountId: string,
+    @Query() query: AccountMovementsFilterDto,
+  ) {
+    return this.cashDay.accountMovements(
+      req.user.companyId,
+      bankAccountId,
+      query,
+    );
+  }
+
   @Get(':id/day')
   @HasPermission('view', 'financial:cash_control')
   @TenantResource('cashRegister')
@@ -256,6 +276,23 @@ export class CashControlController {
       dto as unknown as TransferDto,
       req.user.companyId,
     );
+  }
+
+  @Post('transfer/:movementId/reverse')
+  @HasPermission('edit', 'financial:cash_control')
+  @ApiOperation({
+    summary:
+      'Estorna uma transferência entre contas: só o administrador, com motivo',
+  })
+  async reverseTransfer(
+    @Req() req,
+    @Param('movementId') movementId: string,
+    @Body() dto: CashTransferReverseDto,
+  ) {
+    return this.cashDay.reverseTransfer(req.user.companyId, movementId, dto, {
+      ...(await this.cashDay.actorOf(req.user)),
+      isAdmin: !!req.user.isAdmin,
+    });
   }
 
   @Post('reopen/:id')

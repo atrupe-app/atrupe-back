@@ -44,6 +44,17 @@ export class LineFieldDto {
   value: number;
 }
 
+/** A opção escolhida numa linha "Escolha de um" do processo (30/12/2026). */
+export class LineChoiceDto {
+  @IsUUID('all', { message: 'Linha do processo não encontrada' })
+  @ApiProperty()
+  lineId: string;
+
+  @IsUUID('all', { message: 'Opção não encontrada' })
+  @ApiProperty()
+  optionId: string;
+}
+
 /**
  * A linha acrescentada dentro do item (ORC-5): um processo, um item pronto do
  * catálogo (parte) ou um terceirizado avulso. Medidas em mm, dinheiro em
@@ -97,6 +108,23 @@ export class ItemLineDto {
   @Type(() => LineFieldDto)
   @ApiProperty({ required: false, type: [LineFieldDto] })
   fields?: LineFieldDto[];
+
+  // O que o vendedor escolheu nas linhas "Escolha de um" do processo (a
+  // chapa em que o adesivo é aplicado); sem isto, vale a opção padrão
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => LineChoiceDto)
+  @ApiProperty({ required: false, type: [LineChoiceDto] })
+  choices?: LineChoiceDto[];
+
+  // A linha que esta substitui (a edição da quantidade lança a nova e tira a
+  // antiga): sem escolha nova, vale a que a antiga tinha
+  @IsOptional()
+  @IsUUID('all', { message: 'Linha não encontrada' })
+  @ApiProperty({ required: false })
+  replaces?: string;
 
   @IsOptional()
   @IsUUID('all', { message: 'Fornecedor não encontrado' })

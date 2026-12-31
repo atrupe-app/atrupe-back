@@ -28,6 +28,8 @@ export const QUOTATION_CLIENT_SELECT = {
   cpf: true,
   email: true,
   phone: true,
+  // O WhatsApp do orçamento usa o celular; sem ele, o telefone (30/12/2026)
+  mobile: true,
 } as const;
 
 export const QUOTATION_SELLER_INCLUDE = {
@@ -341,6 +343,8 @@ export const QUOTATION_FIND_ONE_INCLUDE = {
   },
   // Motivo da rejeição (24/10/2026)
   reasons: { select: { id: true, reason: true } },
+  // A fase da negociação: o orçamento aberto a mostra como a lista (30/12/2026)
+  tag: { select: { id: true, title: true, color: true } },
   order: {
     select: QUOTATION_ORDER_SELECT,
   },

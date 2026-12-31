@@ -348,6 +348,28 @@ describe('CashControlService', () => {
   // ─── transferFunds ────────────────────────────────────────────────
 
   describe('transferFunds', () => {
+    it('recusa a mesma conta nas duas pontas e o valor zero ou negativo (30/12/2026)', async () => {
+      const corpo = {
+        sourceBankAccountId: 'src-bank',
+        targetBankAccountId: 'tgt-bank',
+        amount: 100,
+        transferMethod: 'PIX',
+        transferDate: '2026-03-09',
+      };
+      await expect(
+        service.transferFunds(
+          { ...corpo, targetBankAccountId: 'src-bank' } as any,
+          mockCompanyId,
+        ),
+      ).rejects.toThrow('Origem e destino precisam ser diferentes');
+      for (const amount of [0, -50]) {
+        await expect(
+          service.transferFunds({ ...corpo, amount } as any, mockCompanyId),
+        ).rejects.toThrow('O valor precisa ser maior que zero');
+      }
+      expect(prisma.transaction.create).not.toHaveBeenCalled();
+    });
+
     it('recusa conta de outra empresa antes de lançar qualquer coisa', async () => {
       prisma.bankAccount.count.mockResolvedValueOnce(1);
 

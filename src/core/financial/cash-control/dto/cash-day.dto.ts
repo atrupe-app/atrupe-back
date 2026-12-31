@@ -119,6 +119,31 @@ export class CashDayReopenDto {
   reason?: string;
 }
 
+/** O período da lista de lançamentos de uma conta (30/12/2026). */
+export class AccountMovementsFilterDto {
+  @ApiPropertyOptional({
+    example: '2026-12-01',
+    description: 'Sem ela, o dia 1º do mês',
+  })
+  @IsOptional()
+  @Matches(DAY, { message: 'Data inválida' })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-30', description: 'Sem ela, hoje' })
+  @IsOptional()
+  @Matches(DAY, { message: 'Data inválida' })
+  to?: string;
+}
+
+/** O estorno de uma transferência entre contas (30/12/2026): pede o motivo. */
+export class CashTransferReverseDto {
+  @ApiProperty()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
 /**
  * A transferência: o corpo novo (fromId, toId, method, amount em centavos,
  * date) ou o da tela antiga (sourceBankAccountId…, em reais), que convive

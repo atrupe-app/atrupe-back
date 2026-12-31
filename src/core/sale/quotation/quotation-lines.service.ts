@@ -12,7 +12,7 @@ import {
 import { Prisma, QuotationLineKind } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { UnitKind } from '../../assembly/engine/types';
-import { ProcessService } from '../../assembly/process.service';
+import { LineChoice, ProcessService } from '../../assembly/process.service';
 import { ProductSaleService } from '../../assembly/product-sale.service';
 import { sheetFormatKey } from '../../material/paper';
 import { PlanControlService } from '../../plan/plan-control.service';
@@ -34,6 +34,7 @@ import {
 import { COMMERCIAL_FACTOR } from '../../assembly/assembly-graph';
 import {
   PartProduct,
+  byPerimeter,
   isMeasured,
   partAmount,
   partMeasureOf,
@@ -62,6 +63,39 @@ const LINE_MONEY = [
 type Measure = { quantity: number; width: number; height: number };
 type FieldValue = { fieldId: string; value: number };
 type Instruction = { stage: string; text: string };
+/** Uma linha "Escolha de um" do processo, com as opções e a que valeu. */
+type ProcessChoice = {
+  lineId: string;
+  name: string;
+  selectedId: string;
+  options: { id: string; name: string }[];
+};
+
+/** O nome do que foi escolhido, para a linha do orçamento dizer (PS 2 mm). */
+const choiceTags = (choices: ProcessChoice[] | null | undefined) =>
+  (choices ?? [])
+    .map(
+      (choice) =>
+        choice.options.find((option) => option.id === choice.selectedId)?.name,
+    )
+    .filter((name): name is string => !!name);
+
+/**
+ * As escolhas já gravadas na linha: o recurso de cada linha do processo, do
+ * retrato dela. A conta refeita com a medida nova mantém o que o vendedor
+ * escolheu, em vez de voltar à opção padrão.
+ */
+const storedChoices = (resolved: unknown): LineChoice[] =>
+  Array.isArray(resolved)
+    ? resolved
+        .filter(
+          (row) =>
+            row &&
+            typeof row.lineId === 'string' &&
+            typeof row.resourceId === 'string',
+        )
+        .map((row) => ({ lineId: row.lineId, resourceId: row.resourceId }))
+    : [];
 
 /** O cálculo de uma linha, antes de gravar. */
 type LineQuote = {
@@ -80,6 +114,8 @@ type LineQuote = {
   price: number;
   cost: number;
   resolved: unknown;
+  /** As linhas "Escolha de um" do processo, para a tela mostrar a lista */
+  choices?: ProcessChoice[];
   instructions: Instruction[];
   suggestedPrice: number | null;
   markup: number | null;
@@ -130,12 +166,16 @@ const measureTags = (measure: Measure) => [
 ];
 
 // A medida da parte como a tela mostra: só quantidade no vendido por
-// unidade, quantidade e metros no vendido por metro
-const partTags = (unitKind: UnitKind, measure: Measure) =>
+// unidade, quantidade e metros no vendido por metro. O metro que veio do
+// contorno do item diz que é perímetro (30/12/2026)
+const partTags = (unitKind: UnitKind, measure: Measure, perimeter = false) =>
   unitKind === 'AREA'
     ? measureTags(measure)
     : unitKind === 'LENGTH'
-      ? [`${num(measure.quantity)} un`, `${num(measure.width / 1000)} m`]
+      ? [
+          `${num(measure.quantity)} un`,
+          `${num(measure.width / 1000)} m${perimeter ? ' de perímetro' : ''}`,
+        ]
       : [`${num(measure.quantity)} un`];
 
 // A proporção da parte ao mudar a medida do item (contrato, módulo 2)
@@ -227,6 +267,8 @@ export class QuotationLinesService {
         suggestedPrice: quote.suggestedPrice,
         markup: quote.markup,
         ...(quote.detail ? { detail: quote.detail } : {}),
+        // As listas de "Escolha de um" do processo, com a opção desta conta
+        choices: quote.choices ?? [],
       },
       values,
     );
@@ -534,6 +576,7 @@ export class QuotationLinesService {
             fields: true,
             price: true,
             cost: true,
+            resolved: true,
           },
         },
       },
@@ -551,12 +594,13 @@ export class QuotationLinesService {
             measure,
             (line.fields as FieldValue[] | null) ?? [],
             true,
+            { choices: storedChoices(line.resolved) },
           );
           await this.prisma.quotationItemLine.update({
             where: { id: line.id },
             data: {
               measure: asJson(measure),
-              tags: measureTags(measure),
+              tags: [...measureTags(measure), ...choiceTags(quote.choices)],
               price: quote.price,
               cost: quote.cost,
               resolved: asJson(quote.resolved),
@@ -587,7 +631,7 @@ export class QuotationLinesService {
         // O valor fechado por faixa não acompanha a medida do item
         if (product?.closedPrice) continue;
         const next = product
-          ? partMeasureOf(product.unitKind, measure)
+          ? partMeasureOf(product.unitKind, measure, product.lengthBy)
           : measure;
         const before = partMeasure(line.measure as Measure);
         if (!(before > 0)) continue;
@@ -595,6 +639,7 @@ export class QuotationLinesService {
         let price = Math.round((line.price / before) * after);
         let cost = Math.round((line.cost / before) * after);
         let resolved: unknown;
+        let chosen: string[] = [];
         let byProcess = false;
         if (product?.processId) {
           // O custo e os recursos são refeitos pela composição do processo;
@@ -607,10 +652,14 @@ export class QuotationLinesService {
               measure,
               [],
               true,
-              { tolerant: !byComposition },
+              {
+                tolerant: !byComposition,
+                choices: storedChoices(line.resolved),
+              },
             );
             cost = quote.cost;
             resolved = quote.resolved;
+            chosen = choiceTags(quote.choices);
             if (byComposition) {
               price = quote.price;
               byProcess = true;
@@ -639,9 +688,16 @@ export class QuotationLinesService {
           where: { id: line.id },
           data: {
             measure: asJson(next),
-            tags: product
-              ? partTags(product.unitKind, next)
-              : measureTags(next),
+            tags: [
+              ...(product
+                ? partTags(
+                    product.unitKind,
+                    next,
+                    byPerimeter(product.unitKind, product.lengthBy),
+                  )
+                : measureTags(next)),
+              ...chosen,
+            ],
             price,
             cost,
             ...(resolved !== undefined && { resolved: asJson(resolved) }),
@@ -730,20 +786,41 @@ export class QuotationLinesService {
     };
   }
 
-  private quote(item: ItemContext, dto: ItemLineDto, values: boolean) {
+  private async quote(item: ItemContext, dto: ItemLineDto, values: boolean) {
+    const choices = await this.choicesFor(item, dto);
     switch (dto.kind) {
       case 'PROCESS':
-        return this.processQuote(item, dto);
+        return this.processQuote(item, dto, choices);
       case 'PART':
-        return this.partQuote(item, dto);
+        return this.partQuote(item, dto, choices);
       default:
         return this.looseQuote(item, dto, values);
     }
   }
 
+  /**
+   * As escolhas nas listas do processo: as que o vendedor mandou ou, na
+   * linha que substitui outra (a edição da quantidade), as que a antiga
+   * tinha, lidas do retrato dela. Sem isso, editar a quantidade voltava à
+   * opção padrão.
+   */
+  private async choicesFor(
+    item: ItemContext,
+    dto: ItemLineDto,
+  ): Promise<LineChoice[] | undefined> {
+    if (dto.choices?.length || !dto.replaces) return dto.choices;
+    const replaced = await this.prisma.quotationItemLine.findFirst({
+      where: { id: dto.replaces, quotationProductId: item.id },
+      select: { resolved: true },
+    });
+    const kept = storedChoices(replaced?.resolved);
+    return kept.length ? kept : undefined;
+  }
+
   private async processQuote(
     item: ItemContext,
     dto: ItemLineDto,
+    choices?: LineChoice[],
   ): Promise<LineQuote> {
     if (!dto.processId) bad('Escolha o processo');
     const companyId = item.companies[0];
@@ -764,12 +841,14 @@ export class QuotationLinesService {
       measure,
       fields,
       followsBase,
+      { choices },
     );
     return {
       kind: 'PROCESS',
       name: quote.name,
       sector: quote.sector,
-      tags: measureTags(measure),
+      tags: [...measureTags(measure), ...choiceTags(quote.choices)],
+      choices: quote.choices,
       processId: dto.processId!,
       productId: null,
       supplierId: null,
@@ -798,6 +877,7 @@ export class QuotationLinesService {
         isActive: true,
         minQuantity: true,
         structure: true,
+        complementLengthBy: true,
         sector: { select: { name: true } },
         items: {
           select: { unitKind: true, unitCost: true },
@@ -843,6 +923,8 @@ export class QuotationLinesService {
       composed: !!assembly?._count.blocks && assembly.status === 'RELEASED',
       name: product.name,
       unitKind: (product.items[0]?.unitKind ?? 'UNITY') as UnitKind,
+      // O metro linear pelo contorno do item, quando acompanha o item
+      lengthBy: product.complementLengthBy,
       rawUnitCost: product.items[0]?.unitCost ?? null,
       single: product.items.length === 1,
       minQuantity: product.minQuantity,
@@ -860,6 +942,8 @@ export class QuotationLinesService {
       processId: product.complementProcess?.isActive
         ? product.complementProcess.id
         : null,
+      processInactive:
+        !!product.complementProcess && !product.complementProcess.isActive,
       // O preço pela composição (23/12/2026; em 30/12 o "aprovado" passou a
       // querer dizer só isto): marcado, o processo vende pela conta dele;
       // sem marcar, pelo preço tabelado do cadastro
@@ -878,11 +962,17 @@ export class QuotationLinesService {
   private async partQuote(
     item: ItemContext,
     dto: ItemLineDto,
+    picked?: LineChoice[],
   ): Promise<LineQuote> {
     if (!dto.productId) bad('Escolha o produto');
     const product = await this.partProduct(item.companies, dto.productId!);
     if (!product) throw new NotFoundException('Produto não encontrado');
     if (!product.isActive) bad('Produto inativo não entra no orçamento');
+    // O processo inativo não é mais oferecido (PAD-7, 30/12/2026). As linhas
+    // que já estão nos orçamentos ficam: só a nova é recusada
+    if (product.processInactive) {
+      bad('Este processo está inativo e não entra no orçamento');
+    }
     const { unitKind } = product;
 
     // A variação de gráfica sem preço não fica à venda, como na inclusão do
@@ -912,8 +1002,11 @@ export class QuotationLinesService {
       : dto.followsBase === true
         ? true
         : null;
+    // O metro linear pelo perímetro só existe na medida do item: informado
+    // à mão, o vendedor digita os metros
+    const perimeter = !!followsBase && byPerimeter(unitKind, product.lengthBy);
     const measure: Measure = followsBase
-      ? partMeasureOf(unitKind, item.measure)
+      ? partMeasureOf(unitKind, item.measure, product.lengthBy)
       : measured
         ? this.ownMeasure(dto.measure, unitKind === 'AREA')
         : { quantity: dto.measure?.quantity ?? 1, width: 0, height: 0 };
@@ -969,6 +1062,7 @@ export class QuotationLinesService {
     let price = priced.price;
     let unitPrice = priced.unitPrice;
     let tierFrom = priced.tierFrom;
+    let choices: ProcessChoice[] = [];
     // O preço do produto que acompanha a composição, na medida desta linha.
     // A tabela por tamanho da folha vale no lugar do preço do produto
     if (followed !== null && !priced.format) {
@@ -986,12 +1080,14 @@ export class QuotationLinesService {
           [],
           !!followsBase,
           // Pelo preço tabelado a conta não pode falhar por causa da
-          // composição; pela composição, linha sem recurso continua erro
-          { tolerant: !byComposition },
+          // composição; pela composição, linha sem recurso continua erro.
+          // A escolha do vendedor nas linhas "Escolha de um" vai junto
+          { tolerant: !byComposition, choices: picked },
         );
         cost = quote.cost;
         resolved = quote.resolved;
         instructions = quote.instructions;
+        choices = quote.choices;
         if (byComposition) {
           price = quote.price;
           const amount = partMeasure(measure);
@@ -1011,7 +1107,7 @@ export class QuotationLinesService {
     // na frente do preço do cadastro e da conta do processo; o custo
     // continua o da composição do processo
     let fields: FieldValue[] | null = null;
-    const tags = partTags(unitKind, measure);
+    const tags = partTags(unitKind, measure, perimeter);
     if (product.closedPrice) {
       const closed = closedPriceFor(
         product.closedPrice,
@@ -1024,6 +1120,8 @@ export class QuotationLinesService {
       fields = [{ fieldId: CLOSED_FIELD_ID, value: dto.extra! }];
       tags.push(`${product.closedPrice.fieldName}: ${dto.extra}`);
     }
+    // O que foi escolhido aparece na linha do orçamento
+    tags.push(...choiceTags(choices));
 
     return {
       kind: 'PART',
@@ -1042,6 +1140,7 @@ export class QuotationLinesService {
       price,
       cost,
       resolved,
+      choices,
       instructions,
       suggestedPrice: null,
       markup: null,

@@ -2,6 +2,8 @@ import {
   PART_VARIATION_NOT_FOUND,
   PART_WITHOUT_PRICE,
   PartProduct,
+  partAmount,
+  partMeasureOf,
   partVariationRequired,
   pricePart,
 } from './part-price';
@@ -205,5 +207,55 @@ describe('pricePart', () => {
       expect(sized.tierFrom).toBeNull();
       expect(pricePart(both, null, units(5), 'A3').price).toBe(50);
     });
+  });
+});
+
+/**
+ * O processo vendido por metro linear pode contar o contorno da peça
+ * (30/12/2026): um banner de 0,60 × 0,90 m tem 0,60 m de largura e 3 m de
+ * perímetro.
+ */
+describe('o metro linear pelo perímetro do item', () => {
+  const banner = { quantity: 2, width: 600, height: 900 };
+
+  it('pela largura, a medida da linha é a do item', () => {
+    expect(partMeasureOf('LENGTH', banner)).toEqual(banner);
+    expect(partMeasureOf('LENGTH', banner, 'WIDTH')).toEqual(banner);
+    expect(partAmount('LENGTH', partMeasureOf('LENGTH', banner))).toBe(0.6);
+  });
+
+  it('pelo perímetro, o comprimento da linha é o contorno: os quatro lados', () => {
+    const measure = partMeasureOf('LENGTH', banner, 'PERIMETER');
+    expect(measure).toEqual({ quantity: 2, width: 3000, height: 0 });
+    expect(partAmount('LENGTH', measure)).toBe(3);
+  });
+
+  it('só vale no metro linear: por área e por unidade nada muda', () => {
+    expect(partMeasureOf('AREA', banner, 'PERIMETER')).toEqual(banner);
+    expect(partMeasureOf('UNITY', banner, 'PERIMETER')).toEqual({
+      quantity: 2,
+      width: 0,
+      height: 0,
+    });
+  });
+
+  it('o preço é o do metro vezes o contorno e a quantidade, com o mínimo do cadastro', () => {
+    const product: PartProduct = {
+      name: 'Bainha',
+      unitKind: 'LENGTH',
+      // R$ 5,00 por metro: centavos por mm
+      rawUnitCost: 0.5,
+      single: true,
+      minQuantity: null,
+      variations: [],
+      tiers: [],
+    };
+    const measure = partMeasureOf('LENGTH', banner, 'PERIMETER');
+    // 3 m × 2 peças × R$ 5,00
+    expect(pricePart(product, null, measure).price).toBe(3000);
+    // Mínimo de 10 m: cobra os 10 m
+    expect(
+      pricePart({ ...product, minQuantity: 10 }, null, measure),
+    ).toMatchObject({ price: 5000, minimum: 10 });
   });
 });

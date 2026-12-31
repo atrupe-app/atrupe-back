@@ -134,6 +134,43 @@ export function priceSimpleItem(input: SimpleItemPriceInput): ItemPrice | null {
   };
 }
 
+/**
+ * O valor do item simples que chegou sem a quantidade mínima do produto
+ * (27/10/2026). A tela é quem calcula o valor do item, e o que ela manda é
+ * gravado. Quando o valor chega igual a preço × medida, com a medida abaixo
+ * do mínimo, o mínimo ficou de fora (o defeito achado em 30/12/2026, ou um
+ * cliente da API): o servidor cobra pelo mínimo, como a regra manda. O valor
+ * que o vendedor digita muda o preço por unidade junto, deixa de bater com
+ * preço × medida e fica como veio. Nulo quando não há o que corrigir.
+ */
+export function minimumCharge(input: {
+  unitKind: string;
+  /** Centavos por unidade bruta: o unitCost da linha */
+  unitCost: number | null | undefined;
+  /** A medida da linha, em unidade bruta */
+  measure: Omit<Row, 'unitKind' | 'quantity' | 'productItem'>;
+  quantity: number | null | undefined;
+  /** A quantidade mínima do produto, na unidade comercial */
+  minQuantity: number | null | undefined;
+  /** O valor que veio para a linha, em centavos */
+  total: number | null | undefined;
+}): number | null {
+  const { unitKind, unitCost, minQuantity, total } = input;
+  if (!minQuantity || !(minQuantity > 0)) return null;
+  if (!unitCost || !(unitCost > 0)) return null;
+  if (total === null || total === undefined) return null;
+  const measured =
+    rawMeasure({ ...input.measure, unitKind }, unitKind) *
+    (input.quantity || 1);
+  const minRaw = minQuantity * rawPerUnit(unitKind);
+  if (!(measured < minRaw)) return null;
+  const charged = Math.round(unitCost * minRaw);
+  // Só o valor que é exatamente preço × medida: o resto foi digitado
+  return Math.abs(total - unitCost * measured) <= 1 && charged - total > 1
+    ? charged
+    : null;
+}
+
 /** O produto de várias linhas: a medida do cadastro × a quantidade. */
 export function priceMultiRowItem(
   rows: (Row & { unitCost?: number | null })[],

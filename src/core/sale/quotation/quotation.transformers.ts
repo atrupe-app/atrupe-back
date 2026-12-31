@@ -54,7 +54,9 @@ type QuotationWithRelations = {
     cpf: string | null;
     email: string | null;
     phone: string | null;
+    mobile?: string | null;
   } | null;
+  tag?: { id: string; title: string; color: string | null } | null;
   deliveryInfo?: any;
   quotationPayment?: any;
   quotationProduct: any[];
@@ -115,7 +117,9 @@ export function transformClient(client: QuotationWithRelations['client']) {
     cnpj: client.cnpj,
     cpf: client.cpf,
     email: client.email,
-    phoneNumber: client.phone,
+    // O número de contato do cliente: o celular e, sem ele, o telefone, como
+    // na ficha do cliente. É o que o botão do WhatsApp usa (30/12/2026)
+    phoneNumber: client.mobile || client.phone,
   };
 }
 
@@ -398,6 +402,14 @@ export function transformQuotationToResponse(
       : null,
     nextContactAt: (quotation as any).nextContactAt ?? null,
     nextContactNote: (quotation as any).nextContactNote ?? null,
+    // A fase, no formato da lista de orçamentos (id, text, color)
+    tag: quotation.tag
+      ? {
+          id: quotation.tag.id,
+          text: quotation.tag.title,
+          color: quotation.tag.color,
+        }
+      : null,
     serie: transformSeries(quotation.series, quotation.quotationNumber),
     seller: transformSeller(quotation.seller),
     contact: transformContact(quotation.contact),

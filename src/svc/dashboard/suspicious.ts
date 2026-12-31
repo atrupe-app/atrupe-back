@@ -23,7 +23,9 @@ export type SuspiciousKind =
   | 'new_supplier_paid'
   | 'same_day_cash'
   | 'undo_payment'
-  | 'canceled_after_paid';
+  | 'canceled_after_paid'
+  // O estorno de uma transferência entre contas (30/12/2026)
+  | 'transfer_reversed';
 
 export type TitleEvent = {
   id: string;
@@ -55,7 +57,8 @@ export type TitleEvent = {
 export type SuspiciousAlert = {
   key: string;
   kind: SuspiciousKind;
-  side: 'payable' | 'receivable';
+  /** 'transfer': o aviso não é de um título (o estorno da transferência) */
+  side: 'payable' | 'receivable' | 'transfer';
   at: string;
   userId: string;
   userName: string | null;
@@ -207,3 +210,41 @@ export const suspiciousOf = (
   }
   return alerts.sort((a, b) => (a.at < b.at ? 1 : -1));
 };
+
+/** O estorno de uma ponta da transferência, como sai do caixa. */
+export type TransferReversal = {
+  id: string;
+  createdAt: Date;
+  amount: number;
+  description: string | null;
+  reason: string | null;
+  responsibleId: string | null;
+  responsibleName: string | null;
+  accountName: string | null;
+};
+
+/**
+ * O aviso do estorno de uma transferência entre contas (Maicol, 30/12/2026):
+ * todo estorno aparece, com quem fez, as contas, o motivo e o valor. Lançar e
+ * depois estornar é o caminho clássico para esconder um desvio.
+ */
+export const transferReversalAlert = (
+  row: TransferReversal,
+): SuspiciousAlert => ({
+  key: `transfer_reversed:${row.id}`,
+  kind: 'transfer_reversed',
+  side: 'transfer',
+  at: row.createdAt.toISOString(),
+  userId: row.responsibleId ?? '',
+  userName: row.responsibleName,
+  titleId: '',
+  description: [
+    row.accountName,
+    (row.description ?? '').replace(/^Estorno · /, '') || null,
+  ]
+    .filter(Boolean)
+    .join(' · '),
+  partyName: row.reason ? `motivo: ${row.reason}` : null,
+  amount: Math.round(row.amount),
+  date: null,
+});

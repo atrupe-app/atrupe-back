@@ -96,6 +96,8 @@ describe('QuotationLinesService', () => {
       { quantity: 2, width: 900, height: 1200 },
       [],
       true,
+      // A escolha do vendedor nas linhas "Escolha de um"; aqui, nenhuma
+      { choices: undefined },
     );
     expect(preview).toMatchObject({
       price: 2160,
@@ -115,6 +117,8 @@ describe('QuotationLinesService', () => {
       tags: ['terceirizado'],
       followsBaseDefault: null,
       instructions: [],
+      // As listas de escolha do processo não são dinheiro: ficam
+      choices: [],
     });
   });
 
@@ -233,6 +237,80 @@ describe('QuotationLinesService', () => {
     );
   });
 
+  // O processo por metro linear que conta o contorno do item (30/12/2026).
+  // O item do teste tem 0,90 × 1,20 m e 2 peças: 0,90 m de largura e 4,20 m
+  // de perímetro por peça
+  describe('o metro linear pelo perímetro do item', () => {
+    const hem = (lengthBy: 'WIDTH' | 'PERIMETER') =>
+      finishing({
+        id: 'pr-3',
+        name: 'Bainha',
+        // R$ 5,00 por metro: centavos por mm
+        items: [{ unitKind: 'LENGTH', unitCost: 0.5 }],
+        complementLengthBy: lengthBy,
+      });
+
+    it('pela largura, cobra a largura do item', async () => {
+      prisma.product.findFirst.mockResolvedValue(hem('WIDTH'));
+      const preview = await service.preview(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-3', followsBase: true } as any,
+        true,
+      );
+      // 0,90 m × 2 peças × R$ 5,00
+      expect(preview).toMatchObject({ price: 900, tags: ['2 un', '0,9 m'] });
+    });
+
+    it('pelo perímetro, cobra o contorno e a linha diz que é perímetro', async () => {
+      prisma.product.findFirst.mockResolvedValue(hem('PERIMETER'));
+      const preview = await service.preview(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-3', followsBase: true } as any,
+        true,
+      );
+      // 4,20 m × 2 peças × R$ 5,00
+      expect(preview).toMatchObject({
+        price: 4200,
+        tags: ['2 un', '4,2 m de perímetro'],
+      });
+      // A linha guarda o contorno como o comprimento dela
+      await service.add(
+        quotationId,
+        itemId,
+        { kind: 'PART', productId: 'pr-3', followsBase: true } as any,
+        true,
+      );
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            followsBase: true,
+            measure: { quantity: 2, width: 4200, height: 0 },
+            tags: ['2 un', '4,2 m de perímetro'],
+            price: 4200,
+          }),
+        }),
+      );
+    });
+
+    it('com a medida informada na venda, vale o comprimento digitado', async () => {
+      prisma.product.findFirst.mockResolvedValue(hem('PERIMETER'));
+      const preview = await service.preview(
+        quotationId,
+        itemId,
+        {
+          kind: 'PART',
+          productId: 'pr-3',
+          followsBase: false,
+          measure: { quantity: 1, width: 2000, height: 0 },
+        } as any,
+        true,
+      );
+      expect(preview).toMatchObject({ price: 1000, tags: ['1 un', '2 m'] });
+    });
+  });
+
   // Custo e preço são coisas separadas (Maicol, 30/12/2026): a composição do
   // processo dá o custo sempre; o preço vem dela só quando ele cobra por ela
   describe('o processo do complemento no PRO', () => {
@@ -287,6 +365,125 @@ describe('QuotationLinesService', () => {
           data: expect.objectContaining({ price: 2160, cost: 1080 }),
         }),
       );
+    });
+
+    it('a escolha do vendedor vai para a conta do processo e aparece na linha (30/12/2026)', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      processes.lineQuote.mockResolvedValueOnce({
+        price: 3434,
+        cost: 1700,
+        resolved: [{ lineId: 'l-1', resourceId: 'material:ps2' }],
+        instructions: [],
+        choices: [
+          {
+            lineId: 'l-1',
+            name: 'Chapa',
+            selectedId: 'o-2',
+            options: [
+              { id: 'o-1', name: 'PS 1 mm' },
+              { id: 'o-2', name: 'PS 2 mm' },
+            ],
+          },
+        ],
+      });
+      const choices = [{ lineId: 'l-1', optionId: 'o-2' }];
+
+      await service.add(quotationId, itemId, { ...dto, choices }, true);
+
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        { tolerant: false, choices },
+      );
+      expect(prisma.quotationItemLine.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            price: 3434,
+            tags: expect.arrayContaining(['PS 2 mm']),
+          }),
+        }),
+      );
+    });
+
+    it('a linha que substitui outra (edição da quantidade) mantém a escolha da antiga', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      prisma.quotationItemLine.findFirst = jest.fn().mockResolvedValue({
+        resolved: [
+          { lineId: 'l-1', resourceId: 'material:ps2' },
+          // Linha sem recurso gravado não vira escolha
+          { lineId: 'l-2', resourceId: null },
+        ],
+      });
+
+      await service.add(
+        quotationId,
+        itemId,
+        { ...dto, replaces: 'linha-antiga' },
+        true,
+      );
+
+      expect(prisma.quotationItemLine.findFirst).toHaveBeenCalledWith({
+        where: { id: 'linha-antiga', quotationProductId: itemId },
+        select: { resolved: true },
+      });
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        {
+          tolerant: false,
+          choices: [{ lineId: 'l-1', resourceId: 'material:ps2' }],
+        },
+      );
+    });
+
+    it('a prévia devolve as listas de escolha do processo', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      const lista = [
+        {
+          lineId: 'l-1',
+          name: 'Chapa',
+          selectedId: 'o-1',
+          options: [
+            { id: 'o-1', name: 'PS 1 mm' },
+            { id: 'o-2', name: 'PS 2 mm' },
+          ],
+        },
+      ];
+      processes.lineQuote.mockResolvedValueOnce({
+        price: 1977,
+        cost: 900,
+        resolved: [],
+        instructions: [],
+        choices: lista,
+      });
+
+      const preview = await service.preview(quotationId, itemId, dto, true);
+
+      expect(preview).toMatchObject({ price: 1977, choices: lista });
+    });
+
+    it('o processo inativo não entra em linha nova (PAD-7, 30/12/2026)', async () => {
+      prisma.product.findFirst.mockResolvedValue(
+        finishing({
+          complementProcess: {
+            id: 'p-9',
+            isActive: false,
+            complementApprovedAt: null,
+            closedPrice: null,
+          },
+        }),
+      );
+
+      await expect(service.add(quotationId, itemId, dto, true)).rejects.toThrow(
+        'Este processo está inativo e não entra no orçamento',
+      );
+      expect(prisma.quotationItemLine.create).not.toHaveBeenCalled();
     });
 
     it('a composição que não fecha a conta não derruba a venda pelo preço tabelado', async () => {
@@ -422,6 +619,45 @@ describe('QuotationLinesService', () => {
           tags: ['500 un'],
           price: 15000, // 500 × R$ 0,30 da faixa, e não a proporção (25000)
           cost: 5000,
+        }),
+      }),
+    );
+  });
+
+  it('a medida nova do item refaz o processo pelo perímetro novo', async () => {
+    prisma.quotationProduct.findUnique = jest.fn().mockResolvedValue({
+      quantity: 1,
+      items: [{ width: 1000, height: 2000 }],
+      quotation: { companyId: 'c-1', subCompanyId: null },
+      lines: [
+        {
+          id: 'l-10',
+          kind: 'PART',
+          processId: null,
+          productId: 'pr-3',
+          variationId: null,
+          measure: { quantity: 1, width: 3000, height: 0 },
+          fields: null,
+          price: 1500,
+          cost: 0,
+        },
+      ],
+    });
+    prisma.quotationItemLine.update = jest.fn();
+    prisma.product.findFirst.mockResolvedValue(
+      finishing({
+        id: 'pr-3',
+        items: [{ unitKind: 'LENGTH', unitCost: 0.5 }],
+        complementLengthBy: 'PERIMETER',
+      }),
+    );
+    expect(await service.recalculate(itemId)).toBe(1);
+    expect(prisma.quotationItemLine.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          measure: { quantity: 1, width: 6000, height: 0 },
+          tags: ['1 un', '6 m de perímetro'],
+          price: 3000, // 6 m × R$ 5,00
         }),
       }),
     );

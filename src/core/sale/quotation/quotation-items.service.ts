@@ -27,6 +27,7 @@ import {
   copyItemLines,
   QuotationLinesService,
 } from './quotation-lines.service';
+import { minimumCharge } from './item-price';
 import { itemValue, recalculateQuotationTotal } from './quotation-totals';
 import {
   AddMaterialItemDto,
@@ -367,6 +368,43 @@ export class QuotationItemsService {
   }
 
   /**
+   * A quantidade mínima do produto no item que entra (27/10/2026): o item
+   * simples que chega valendo preço × medida, com a medida abaixo do mínimo,
+   * passa a valer o mínimo (`minimumCharge`).
+   */
+  private applyMinimumCharge(
+    data: AddItemDto,
+    product: {
+      minQuantity: number | null;
+      items: { id: string; unitKind: string | null }[];
+    },
+  ) {
+    if (data.items.length !== 1 || product.items.length !== 1) return;
+    const [line] = data.items;
+    const catalog = product.items.find((item) => item.id === line.id);
+    const charged = minimumCharge({
+      unitKind: line.unitKind || catalog?.unitKind || 'UNITY',
+      unitCost: line.unitCost,
+      measure: line,
+      quantity: line.quantity,
+      minQuantity: product.minQuantity,
+      total: line.salePrice ?? line.totalValue,
+    });
+    if (charged === null) return;
+    line.salePrice = charged;
+    line.totalValue = charged;
+    // O total do item, quando veio, era o mesmo valor sem o mínimo
+    if (data.totalValue) {
+      data.totalValue = charged;
+      data.finalValue = calculateFinalValue(
+        charged,
+        data.discount ?? 0,
+        data.discountType ?? 'VALUE',
+      );
+    }
+  }
+
+  /**
    * Returns the quotationId for a given quotation product ID.
    */
   async getQuotationIdByProductId(productId: string): Promise<string | null> {
@@ -480,6 +518,8 @@ export class QuotationItemsService {
       // O produto que acompanha a composição (DC-14): quem não calculou o
       // preço dela (o rascunho da IA, a tela antiga) manda o do cadastro
       this.applyCompositionPrice(data, product.items, composed?.price ?? null);
+      // Abaixo do mínimo, o item vale o mínimo, mesmo que a tela não mande
+      this.applyMinimumCharge(data, product);
       // A locação no item (área 14): início, fim pelos dias do período
       const rental = await rentalItemData(
         this.prisma,
@@ -871,6 +911,32 @@ export class QuotationItemsService {
             let calculatedTotalValue = item.totalValue;
             if (item.salePrice !== undefined) {
               calculatedTotalValue = item.salePrice;
+            }
+            // A quantidade mínima do produto vale também na edição: a
+            // medida e o preço que não vieram são os gravados
+            const stored = product.items.find((row) => row.id === item.id);
+            const charged =
+              stored && product.items.length === 1
+                ? minimumCharge({
+                    unitKind: stored.unitKind || 'UNITY',
+                    unitCost: item.unitCost ?? stored.unitCost,
+                    measure: {
+                      width: item.width ?? stored.width,
+                      height: item.height ?? stored.height,
+                      length: item.length ?? stored.length,
+                      volume: item.volume ?? stored.volume,
+                      weight: item.weight ?? stored.weight,
+                      distance: item.distance ?? stored.distance,
+                      duration: item.duration ?? stored.duration,
+                    },
+                    quantity: item.quantity ?? stored.quantity,
+                    minQuantity: product.product?.minQuantity,
+                    total: calculatedTotalValue,
+                  })
+                : null;
+            if (charged !== null) {
+              calculatedTotalValue = charged;
+              item.salePrice = charged;
             }
 
             await this.prisma.quotationProductItem.update({

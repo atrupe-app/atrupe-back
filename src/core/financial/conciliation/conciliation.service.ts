@@ -1745,16 +1745,21 @@ export class ConciliationService {
     }
     const incoming = line.amount > 0;
     const day = lineDay(line.date);
-    const transfer = await this.cashDay.transfer(
-      companyId,
-      {
-        fromId: incoming ? other.id : line.bankAccountId,
-        toId: incoming ? line.bankAccountId : other.id,
-        amount: Math.abs(line.amount),
-        date: day,
-      },
-      actor,
-    );
+    // A transferência que o sistema já tem para esta linha casa com ela, em
+    // vez de nascer outra igual (30/12/2026)
+    const existing = await this.existingTransfer(line, other.id, day);
+    const transfer =
+      existing ??
+      (await this.cashDay.transfer(
+        companyId,
+        {
+          fromId: incoming ? other.id : line.bankAccountId,
+          toId: incoming ? line.bankAccountId : other.id,
+          amount: Math.abs(line.amount),
+          date: day,
+        },
+        actor,
+      ));
     const now = new Date();
     // A outra ponta no extrato da outra conta, se já foi importado
     const pair = await this.prisma.bankStatementLine.findMany({
@@ -1800,7 +1805,69 @@ export class ConciliationService {
         : []),
     ]);
     await this.rememberTransfer(companyId, line.memo, other.id);
-    return { ...(await this.lineView(id)), pairLineId: closest?.id ?? null };
+    return {
+      ...(await this.lineView(id)),
+      pairLineId: closest?.id ?? null,
+      // A linha casou com uma transferência que já existia
+      reused: !!existing,
+    };
+  }
+
+  /**
+   * A transferência que o sistema já tem para a linha (30/12/2026): a que
+   * foi feita no Controle de caixa, ou a de uma linha cujo casamento foi
+   * desfeito. Mesmo valor e sentido nesta conta, perto do dia do extrato,
+   * ainda sem linha casada e com a outra ponta na conta escolhida. Sem isto,
+   * lançar a transferência pela linha criava um segundo par.
+   */
+  private async existingTransfer(
+    line: { bankAccountId: string; amount: number; date: Date },
+    otherAccountId: string,
+    day: string,
+  ) {
+    const incoming = line.amount > 0;
+    const [used, rows] = await Promise.all([
+      this.linked(line.bankAccountId),
+      this.prisma.transaction.findMany({
+        where: {
+          bankAccountId: line.bankAccountId,
+          type: incoming ? 'TRANSFER_INCOME' : 'TRANSFER_OUTCOME',
+          kind: null,
+          awaitingApproval: false,
+          amount: Math.abs(line.amount),
+          linkedId: { not: null },
+          transactionDate: {
+            gte: new Date(`${lineDay(addDays(day, -PAIR_DAYS))}T00:00:00Z`),
+            lte: new Date(`${lineDay(addDays(day, PAIR_DAYS))}T23:59:59Z`),
+          },
+        },
+        select: { id: true, linkedId: true, transactionDate: true },
+      }),
+    ]);
+    const free = rows
+      .filter((row) => !used.has(row.id))
+      .sort(
+        (a, b) =>
+          Math.abs(a.transactionDate.getTime() - line.date.getTime()) -
+          Math.abs(b.transactionDate.getTime() - line.date.getTime()),
+      );
+    for (const row of free) {
+      const pair = await this.prisma.transaction.findFirst({
+        where: {
+          linkedId: row.linkedId,
+          bankAccountId: otherAccountId,
+          type: incoming ? 'TRANSFER_OUTCOME' : 'TRANSFER_INCOME',
+          kind: null,
+        },
+        select: { id: true },
+      });
+      if (pair) {
+        return incoming
+          ? { in: { id: row.id }, out: { id: pair.id } }
+          : { out: { id: row.id }, in: { id: pair.id } };
+      }
+    }
+    return null;
   }
 
   /**

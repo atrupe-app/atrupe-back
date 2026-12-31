@@ -33,6 +33,7 @@ const COMPLEMENT_SELECT = {
   isActive: true,
   sectorId: true,
   complementFollowsItem: true,
+  complementLengthBy: true,
   sector: { select: { name: true } },
   items: {
     orderBy: { position: 'asc' },
@@ -44,7 +45,9 @@ const COMPLEMENT_SELECT = {
       sector: { select: { name: true } },
     },
   },
-  complementProcess: { select: { isActive: true, closedPrice: true } },
+  complementProcess: {
+    select: { isActive: true, closedPrice: true, complementApprovedAt: true },
+  },
   // Um produto de gráfica (impresso em folha) que oferece este complemento:
   // só nele o preço por tamanho da folha tem uso (Maicol, 29/12/2026)
   complementOf: {
@@ -60,6 +63,17 @@ const COMPLEMENT_SELECT = {
 type ComplementRow = Prisma.ProductGetPayload<{
   select: typeof COMPLEMENT_SELECT;
 }>;
+
+/**
+ * O que é oferecido: o cadastro de venda ativo cujo processo, quando existe
+ * (PRO), também está ativo. O processo inativo sai da lista do produto e do
+ * pedido (PAD-7; Maicol, 30/12/2026). O vínculo fica guardado: reativado, o
+ * processo volta aos produtos que o ofereciam.
+ */
+const OFFERED: Prisma.ProductWhereInput = {
+  isActive: true,
+  OR: [{ complementProcess: null }, { complementProcess: { isActive: true } }],
+};
 
 const closedFieldOf = (
   process: { isActive: boolean; closedPrice: unknown } | null,
@@ -82,7 +96,7 @@ const toComplement = (row: ComplementRow) => {
     id: row.id,
     name: row.name,
     code: row.code,
-    isActive: row.isActive,
+    isActive: row.isActive && (row.complementProcess?.isActive ?? true),
     sectorId: row.sectorId,
     sector: row.sector?.name ?? '',
     unitKind,
@@ -92,6 +106,8 @@ const toComplement = (row: ComplementRow) => {
     stageSectorId: row.items[0]?.sectorId ?? null,
     stage: row.items[0]?.sector?.name ?? null,
     followsItem: row.complementFollowsItem,
+    /** O que o metro linear conta na medida do item: largura ou perímetro */
+    lengthBy: row.complementLengthBy,
     hasTiers: row._count.priceTiers > 0,
     /** Tem preço por tamanho da folha (23/12/2026) */
     hasFormatPrices: row._count.formatPrices > 0,
@@ -100,6 +116,15 @@ const toComplement = (row: ComplementRow) => {
      * preenche e o limite dele; nulo, o complemento não tem a tabela
      */
     closedField: closedFieldOf(row.complementProcess),
+    /**
+     * O preço sai da composição do processo (PRO): o tabelado não é o que
+     * será cobrado, e as telas não o mostram (30/12/2026). A mesma condição
+     * da venda (quotation-lines): processo ativo e marcado para cobrar por ela
+     */
+    byComposition: !!(
+      row.complementProcess?.isActive &&
+      row.complementProcess.complementApprovedAt
+    ),
     /** Em quantos produtos este complemento é oferecido */
     usedIn: row._count.complementOf,
     /** É oferecido por algum produto de gráfica: o tamanho vem do papel */
@@ -122,7 +147,7 @@ export class ProductComplementService {
   /** Todos os complementos da empresa, para acrescentar a um produto. */
   async all(companyId: string) {
     const rows = await this.prisma.product.findMany({
-      where: { companyId, isComplement: true, isActive: true },
+      where: { companyId, isComplement: true, ...OFFERED },
       select: COMPLEMENT_SELECT,
       orderBy: { name: 'asc' },
     });
@@ -133,7 +158,7 @@ export class ProductComplementService {
   async list(companyId: string, productId: string) {
     await this.product(companyId, productId);
     const links = await this.prisma.productComplement.findMany({
-      where: { productId, complement: { companyId } },
+      where: { productId, complement: { companyId, ...OFFERED } },
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
       select: { complement: { select: COMPLEMENT_SELECT } },
     });
@@ -156,7 +181,13 @@ export class ProductComplementService {
     }
     await this.prisma.$transaction(async (tx) => {
       await tx.productComplement.deleteMany({
-        where: { productId, complementId: { notIn: complementIds } },
+        where: {
+          productId,
+          complementId: { notIn: complementIds },
+          // O inativo não aparece na lista que a tela grava: o vínculo dele
+          // fica, para voltar quando for reativado
+          complement: OFFERED,
+        },
       });
       for (const [position, complementId] of complementIds.entries()) {
         await tx.productComplement.upsert({
