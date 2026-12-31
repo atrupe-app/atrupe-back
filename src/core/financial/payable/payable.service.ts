@@ -1,6 +1,7 @@
 import {
   Optional,
   BadRequestException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -1324,6 +1325,14 @@ export class PayableService {
       };
     } catch (error) {
       this.logger.error('Erro ao pagar parcela', error.stack);
+      // O erro chega a quem pediu a baixa (31/12/2026), como no a receber.
+      // Engolido, a tela dizia "Pagamento confirmado!" com a parcela ainda em
+      // aberto (o caixa fechado, por exemplo), e a conciliação casava a linha
+      // do extrato com uma conta que não tinha sido paga
+      if (error instanceof HttpException) throw error;
+      throw new BadRequestException(
+        'Não foi possível dar baixa na parcela. Tente de novo.',
+      );
     }
   }
 

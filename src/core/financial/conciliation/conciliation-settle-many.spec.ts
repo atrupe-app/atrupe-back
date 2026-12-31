@@ -53,13 +53,28 @@ describe('ConciliationService.settle: mais de uma conta e ficou devendo (31/12/2
   const build = (
     line: any,
     rows: Row[],
-    options: { failOn?: string; payroll?: boolean } = {},
+    options: {
+      /** A baixa desta conta dá erro, sem gravar nada */
+      failOn?: string;
+      /** A baixa desta conta volta sem erro e sem pagar (o caixa fechado) */
+      silentOn?: string;
+      /** A baixa desta conta grava a parcela paga e dá erro depois */
+      failAfterPayOn?: string;
+      /** O desfazer desta conta é recusado (a venda da frente de caixa) */
+      stuckOn?: string;
+      payroll?: boolean;
+    } = {},
   ) => {
     const store = new Map(rows.map((item) => [item.id, { ...item }]));
     let created = 0;
     // As parcelas, do a pagar e do a receber: o mesmo depósito de mentira
     const installments = (titleKey: 'receivableId' | 'payableId') => ({
-      findFirst: jest.fn(async ({ where }: any) => store.get(where.id) ?? null),
+      // A parcela com o título dela, que tem natureza e categoria
+      findFirst: jest.fn(async ({ where }: any) => {
+        const item = store.get(where.id);
+        const owner = { natureId: 'n1', subCategoryId: 's1', description: '' };
+        return item ? { ...item, payable: owner, receivable: owner } : null;
+      }),
       findUnique: jest.fn(async ({ where }: any) => {
         const item = store.get(where.id);
         return item ? { ...item, [titleKey]: item.titleId } : null;
@@ -132,21 +147,33 @@ describe('ConciliationService.settle: mais de uma conta e ficou devendo (31/12/2
           },
         ]),
       },
-      subCategory: { findFirst: jest.fn().mockResolvedValue(null) },
+      // A categoria escolhida para a diferença: os juros recebidos da empresa
+      subCategory: {
+        findFirst: jest.fn(async ({ where }: any) =>
+          where.id === 'c-juros' ? { nature: { level1: '01' } } : null,
+        ),
+      },
     };
     prisma.$transaction = jest.fn(async (run: any) => run(prisma));
     // A baixa de mentira: marca a parcela paga e dá um lançamento a ela
     const pay = jest.fn(async (id: string, payment: any) => {
       if (id === options.failOn) {
-        throw new BadRequestException('Natureza e categoria faltando');
+        throw new BadRequestException('O caixa do dia já foi fechado');
       }
+      if (id === options.silentOn) return;
       Object.assign(store.get(id)!, {
         status: 'PAID',
         paidAmount: payment.amount,
         transactionId: `tx-${id}`,
       });
+      if (id === options.failAfterPayOn) {
+        throw new BadRequestException('A compensação falhou');
+      }
     });
     const undo = jest.fn(async (id: string) => {
+      if (id === options.stuckOn) {
+        throw new BadRequestException('Use "Cancelar venda paga"');
+      }
       Object.assign(store.get(id)!, {
         status: 'PENDING',
         paidAmount: null,
@@ -310,7 +337,7 @@ describe('ConciliationService.settle: mais de uma conta e ficou devendo (31/12/2
           },
           actor,
         ),
-      ).rejects.toThrow('Natureza e categoria faltando');
+      ).rejects.toThrow('O caixa do dia já foi fechado');
       expect(pay).toHaveBeenCalledTimes(3);
       // Da última para a primeira
       expect(undo.mock.calls.map((call) => call[0])).toEqual(['b', 'a']);
@@ -318,6 +345,171 @@ describe('ConciliationService.settle: mais de uma conta e ficou devendo (31/12/2
       expect(store.get('b')!.status).toBe('PENDING');
       // A linha continua sem casar
       expect(prisma.bankStatementLine.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a baixa que não termina (31/12/2026)', () => {
+    it('a baixa que volta sem pagar não casa a linha e desfaz as anteriores', async () => {
+      const { service, undo, store, prisma } = build(
+        statement(-30000),
+        [row('a', 15000), row('b', 15000)],
+        { silentOn: 'b' },
+      );
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          { kind: 'payable', installmentId: 'a', extraInstallmentIds: ['b'] },
+          actor,
+        ),
+      ).rejects.toThrow('A baixa da conta não foi concluída');
+      expect(undo.mock.calls.map((call) => call[0])).toEqual(['a']);
+      expect(store.get('a')!.status).toBe('PENDING');
+      expect(store.get('b')!.status).toBe('PENDING');
+      expect(prisma.bankStatementLine.update).not.toHaveBeenCalled();
+    });
+
+    it('ficou devendo com a baixa que volta sem pagar: a conta volta ao valor inteiro', async () => {
+      const { service, store, history, prisma } = build(
+        statement(-8000),
+        [row('a', 10000)],
+        { silentOn: 'a' },
+      );
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          { kind: 'payable', installmentId: 'a', owing: true },
+          actor,
+        ),
+      ).rejects.toThrow('A baixa da conta não foi concluída');
+      expect(store.get('a')).toMatchObject({
+        amount: 10000,
+        status: 'PENDING',
+      });
+      expect(store.has('novo-1')).toBe(false);
+      expect(history.create).not.toHaveBeenCalled();
+      expect(prisma.bankStatementLine.update).not.toHaveBeenCalled();
+    });
+
+    it('a conta que ficou paga e deu erro depois também volta', async () => {
+      const { service, undo, store, prisma } = build(
+        statement(30000),
+        [row('a', 15000), row('b', 15000)],
+        { failAfterPayOn: 'b' },
+      );
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          {
+            kind: 'receivable',
+            installmentId: 'a',
+            extraInstallmentIds: ['b'],
+          },
+          actor,
+        ),
+      ).rejects.toThrow('A compensação falhou');
+      // A que parou no meio volta primeiro
+      expect(undo.mock.calls.map((call) => call[0])).toEqual(['b', 'a']);
+      expect(store.get('a')!.status).toBe('PENDING');
+      expect(store.get('b')!.status).toBe('PENDING');
+      expect(prisma.bankStatementLine.update).not.toHaveBeenCalled();
+    });
+
+    it('ficou devendo, a conta ficou paga e deu erro depois: volta ao valor inteiro', async () => {
+      const { service, store } = build(statement(8000), [row('a', 10000)], {
+        failAfterPayOn: 'a',
+      });
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          { kind: 'receivable', installmentId: 'a', owing: true },
+          actor,
+        ),
+      ).rejects.toThrow('A compensação falhou');
+      expect(store.get('a')).toMatchObject({
+        amount: 10000,
+        status: 'PENDING',
+      });
+      expect(store.has('novo-1')).toBe(false);
+    });
+
+    it('a conta que não voltou a ficar em aberto é avisada no erro', async () => {
+      const { service, store } = build(
+        statement(30000),
+        [row('a', 15000), row('b', 15000)],
+        { failOn: 'b', stuckOn: 'a' },
+      );
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          {
+            kind: 'receivable',
+            installmentId: 'a',
+            extraInstallmentIds: ['b'],
+          },
+          actor,
+        ),
+      ).rejects.toThrow(
+        'O caixa do dia já foi fechado. Atenção: uma conta já baixada não voltou a ficar em aberto. Confira em A receber',
+      );
+      expect(store.get('a')!.status).toBe('PAID');
+    });
+
+    it('ficou devendo e o desfazer recusado: a divisão fica, com o histórico', async () => {
+      // A conta ficou paga pelos R$ 80 e não voltou: os R$ 20 seguem em aberto
+      const { service, store, history } = build(
+        statement(8000),
+        [row('a', 10000)],
+        { failAfterPayOn: 'a', stuckOn: 'a' },
+      );
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          { kind: 'receivable', installmentId: 'a', owing: true },
+          actor,
+        ),
+      ).rejects.toThrow('Atenção');
+      expect(store.get('a')).toMatchObject({ amount: 8000, status: 'PAID' });
+      expect(store.get('novo-1')).toMatchObject({
+        amount: 2000,
+        status: 'PENDING',
+      });
+      expect(history.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('o título sem natureza e categoria recusa tudo, antes de baixar qualquer uma', async () => {
+      const { service, pay, prisma } = build(statement(30000), [
+        row('a', 15000),
+        row('b', 15000),
+      ]);
+      prisma.receivableInstallment.findFirst.mockImplementation(
+        async ({ where }: any) => ({
+          ...row(where.id, 15000),
+          receivable: {
+            natureId: where.id === 'b' ? null : 'n1',
+            subCategoryId: 's1',
+            description: 'Placa',
+          },
+        }),
+      );
+      await expect(
+        service.settle(
+          'c1',
+          'l1',
+          {
+            kind: 'receivable',
+            installmentId: 'a',
+            extraInstallmentIds: ['b'],
+          },
+          actor,
+        ),
+      ).rejects.toThrow('A conta "Placa" está sem natureza e categoria');
+      expect(pay).not.toHaveBeenCalled();
     });
   });
 
@@ -502,7 +694,7 @@ describe('ConciliationService.settle: mais de uma conta e ficou devendo (31/12/2
           { kind: 'receivable', installmentId: 'a', owing: true },
           actor,
         ),
-      ).rejects.toThrow('Natureza e categoria faltando');
+      ).rejects.toThrow('O caixa do dia já foi fechado');
       expect(store.get('a')).toMatchObject({
         amount: 10000,
         status: 'PENDING',
