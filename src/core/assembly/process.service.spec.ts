@@ -174,12 +174,10 @@ describe('ProcessService', () => {
         sale: 3000,
         selectedId: 'o-1',
       });
-      // Preparo: 10 min da hora de R$ 45,00 e da hora vendida de R$ 120,00
-      expect(detail.block.setupCost).toBe(750);
-      expect(detail.block.setupSale).toBe(2000);
-      expect(detail.cost).toBe(2250);
+      // Os 10 min de preparo são só tempo: não somam custo (31/12/2026)
+      expect(detail.block.setupMinutes).toBe(10);
+      expect(detail.cost).toBe(1500);
       expect(detail.resourceSummary.map((item) => item.resourceId)).toEqual([
-        'labor:s-1',
         'material:lona',
       ]);
     });
@@ -192,9 +190,7 @@ describe('ProcessService', () => {
         { values: false },
       );
       const text = JSON.stringify(detail);
-      expect(text).not.toMatch(
-        /"(cost|sale|unitCost|unitSale|setupCost|setupSale)"/,
-      );
+      expect(text).not.toMatch(/"(cost|sale|unitCost|unitSale)"/);
       expect(detail.block.lines[0].quantity).toBe(1.2);
     });
 

@@ -44,26 +44,6 @@ export const materialTypeOf = (material: {
         ? 'perfil'
         : 'outros';
 
-/**
- * Os recursos resolvidos para o motor, com o custo-hora de cada setor que a
- * base de custos já calcula (módulo 4). Sem cálculo, vale o custo-hora
- * informado no setor.
- */
-export class ResourceMap extends Map<string, AssemblyResource> {
-  hourCosts = new Map<string, number>();
-}
-
-/** O custo-hora do setor da etapa: o calculado, senão o informado. */
-export const hourCostOf = (
-  resources: Map<string, AssemblyResource>,
-  sector: { id: string; hourCost: number | null } | null | undefined,
-) =>
-  sector
-    ? ((resources as ResourceMap).hourCosts?.get(sector.id) ??
-      sector.hourCost ??
-      0)
-    : 0;
-
 export type ResourceFilter = {
   kind?: ResourceKind;
   search?: string;
@@ -374,9 +354,8 @@ export class AssemblyResourceService {
     companyId: string,
     resourceIds: string[],
   ): Promise<Map<string, AssemblyResource>> {
-    const result = new ResourceMap();
+    const result = new Map<string, AssemblyResource>();
     const rates = await this.ratesOf(companyId);
-    result.hourCosts = rates.hourCosts;
     const wanted = new Set(resourceIds);
     const materialIds = new Set<string>();
     const sectorIds = new Set<string>();

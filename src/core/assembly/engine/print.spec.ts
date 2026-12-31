@@ -70,8 +70,6 @@ const card = (quantity = 1000): EngineAssembly => ({
       dependsOn: [],
       baseBlockId: null,
       setupMinutes: 0,
-      sectorHourCost: 0,
-      sectorHourSale: 0,
       originalRules: rules,
       localRules: null,
       lines: [

@@ -18,8 +18,6 @@ export const ASSEMBLY_MONEY_FIELDS = new Set([
   'unitSale',
   'cost',
   'sale',
-  'setupCost',
-  'setupSale',
   'suggestedPrice',
   'suggestedUnitPrice',
   'margin',

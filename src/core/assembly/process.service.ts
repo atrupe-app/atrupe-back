@@ -10,7 +10,6 @@ import { PricingParametersService } from '../pricing/pricing-parameters.service'
 import {
   AssemblyResource,
   AssemblyResourceService,
-  hourCostOf,
 } from './assembly-resource.service';
 import {
   ASSEMBLY_MONEY_FIELDS,
@@ -172,8 +171,6 @@ const processBlock = (
   dependsOn: [],
   baseBlockId: null,
   setupMinutes: row.setupMinutes,
-  sectorHourCost: hourCostOf(resources, row.sector),
-  sectorHourSale: row.sector.hourSale ?? 0,
   originalRules: rulesOf(row.rules),
   localRules: null,
   lines: row.lines.map((line) => toEngineLine(line, resources)),
@@ -201,8 +198,6 @@ const engineAssemblyOf = (
           dependsOn: [],
           baseBlockId: null,
           setupMinutes: 0,
-          sectorHourCost: 0,
-          sectorHourSale: 0,
           originalRules: { ...BASE_RULES },
           localRules: null,
           lines: [],
@@ -381,11 +376,6 @@ export class ProcessService {
       },
       null,
       0,
-      // O preparo entra no resumo como a mão de obra do setor
-      () => ({
-        id: `labor:${row.sectorId}`,
-        name: `Mão de obra · ${row.sector.name}`,
-      }),
     );
     const block = computed.blocks.find((item) => item.id !== SIM_BASE_ID)!;
     const used = (await this.linkedProducts(companyId, [id])).get(id);
@@ -403,8 +393,6 @@ export class ProcessService {
         taskType: row.taskType,
         rules: block.rules,
         measure: measureMm(block.measure),
-        setupCost: block.setupCost,
-        setupSale: block.setupSale,
         cost: block.cost,
         sale: block.sale,
         lines: blockLinesView(block, markup, formulaNames),

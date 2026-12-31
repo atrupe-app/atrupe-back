@@ -668,7 +668,6 @@ export class ProductSaleService {
             ?.find((item) => item.blockId === block.id)
             ?.text.trim() || null,
         setupMinutes: block.setupMinutes + block.partSetupMinutes,
-        setupCost: block.setupCost,
         cost: block.cost + listCost,
         sale: block.sale,
         lines: stageLines,
@@ -779,7 +778,6 @@ export class ProductSaleService {
       fields: stageFieldTexts(block, computed.fields),
       note: null,
       setupMinutes: block.setupMinutes + block.partSetupMinutes,
-      setupCost: block.setupCost,
       cost: block.cost,
       sale: block.sale,
       lines: [...block.partLines, ...block.lines].map((line) => ({
