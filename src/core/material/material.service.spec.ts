@@ -447,6 +447,34 @@ describe('MaterialService', () => {
       });
     });
 
+    it('aceita só a marca ou só a cor; sem nenhuma, recusa (31/12/2026)', async () => {
+      prisma.material.findFirst.mockResolvedValue(material());
+      await service.createVariations(
+        'c-1',
+        'm-1',
+        { brands: [], colors: ['Azul', 'Verde'], cost: 100 },
+        VALUES,
+      );
+      expect(
+        prisma.materialVariation.create.mock.calls.map(([{ data }]: any) => [
+          data.brand,
+          data.color,
+          data.matchKey,
+        ]),
+      ).toEqual([
+        ['', 'Azul', '|azul'],
+        ['', 'Verde', '|verde'],
+      ]);
+      await expect(
+        service.createVariations(
+          'c-1',
+          'm-1',
+          { brands: [], colors: [] },
+          VALUES,
+        ),
+      ).rejects.toThrow('Informe ao menos uma marca ou uma cor');
+    });
+
     it('sem combinação nova, não cria nem zera nada', async () => {
       prisma.material.findFirst.mockResolvedValue(
         material({ variations: [variation()] }),

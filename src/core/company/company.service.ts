@@ -16,7 +16,6 @@ import {
   Prisma,
   ReasonType,
   RecurringType,
-  SectorNature,
 } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { BaseFilterDTO } from 'src/shared/dto/filter.dto';
@@ -1768,12 +1767,9 @@ export class CompanyService {
       name: sector.name,
       icon: sector.icon,
       kind: sector.kind as any,
-      // A natureza na base de custos segue o tipo: sem ela, Administração e
-      // Comercial nasciam produtivos e entravam na Distribuição
-      nature:
-        sector.kind === 'ADMINISTRATIVE'
-          ? SectorNature.ADMINISTRATIVE
-          : SectorNature.PRODUCTIVE,
+      // Administrativo ou produtivo na base de custos, e como o setor vende
+      nature: sector.nature,
+      saleUnit: sector.saleUnit,
       isProductionStage: sector.isProductionStage,
       isSystem: sector.isSystem,
       companyId: companyId,

@@ -17,6 +17,7 @@ import {
   dayOf,
   dayRange,
   findPostingRegister,
+  INCOMING,
   postMovement,
   reverseTransaction,
   signedCents,
@@ -144,6 +145,20 @@ type Movement = ReturnType<typeof movementView> | ProvisionMovement;
 type ProvisionMovement = Omit<ReturnType<typeof movementView>, 'settled'> & {
   settled: false;
 };
+
+/**
+ * Os lançamentos da conta com controle que ficaram sem caixa (não havia
+ * nenhum aberto) depois de um caixa dela. Os de antes ficam como estão: o
+ * saldo já conferido da conta não muda sozinho.
+ */
+export const looseSince = (
+  bankAccountId: string,
+  since: Date,
+): Prisma.TransactionWhereInput => ({
+  bankAccountId,
+  cashRegisterId: null,
+  createdAt: { gte: since },
+});
 
 /** Os totais do dia (CX-2): só o compensado mexe no saldo. */
 export const dayTotals = (opening: number, movements: Movement[]) => {
@@ -435,11 +450,24 @@ export class CashDayService {
       const last = await this.prisma.cashRegister.findFirst({
         where: { bankAccountId: account.id },
         orderBy: { openingDate: 'desc' },
-        select: { id: true },
+        select: { id: true, createdAt: true },
       });
-      return last
-        ? this.balanceOfDay(last.id)
-        : (toCents(account.openingBalance) ?? 0);
+      if (!last) return toCents(account.openingBalance) ?? 0;
+      // Mais o que foi lançado na conta sem caixa aberto depois deste caixa
+      // (conciliação, estorno, fechamento da frente de caixa): ainda não
+      // está em caixa nenhum e entra no próximo que abrir (ver `open`).
+      // Sem somar aqui, o valor nunca chegava ao saldo da conta
+      const loose = await this.prisma.transaction.findMany({
+        where: {
+          ...looseSince(account.id, last.createdAt),
+          awaitingApproval: false,
+        },
+        select: { type: true, amount: true },
+      });
+      return (
+        (await this.balanceOfDay(last.id)) +
+        loose.reduce((sum, row) => sum + signedCents(row), 0)
+      );
     }
     const rows = await this.prisma.transaction.findMany({
       where: {
@@ -580,26 +608,37 @@ export class CashDayService {
     const to = filter.to ?? today;
     if (from > to) bad('A data inicial precisa ser anterior à final');
     const range = { gte: dayRange(from).gte, lte: dayRange(to).lte };
-    const rows = await this.prisma.transaction.findMany({
-      where: {
-        // O lançamento antigo do caixa guarda só o caixa, sem a conta
-        OR: [
-          { bankAccountId: account.id },
-          { cashRegister: { bankAccountId: account.id } },
-        ],
-        AND: [
-          {
-            OR: [
-              { operationDate: range },
-              { operationDate: null, transactionDate: range },
-            ],
-          },
-        ],
-      },
-      orderBy: [{ transactionDate: 'desc' }, { createdAt: 'desc' }],
-      take: ACCOUNT_MOVEMENTS_LIMIT + 1,
-      select: MOVEMENT_SELECT,
-    });
+    const where: Prisma.TransactionWhereInput = {
+      // O lançamento antigo do caixa guarda só o caixa, sem a conta
+      OR: [
+        { bankAccountId: account.id },
+        { cashRegister: { bankAccountId: account.id } },
+      ],
+      AND: [
+        {
+          OR: [
+            { operationDate: range },
+            { operationDate: null, transactionDate: range },
+          ],
+        },
+      ],
+    };
+    const [rows, settledRows] = await Promise.all([
+      this.prisma.transaction.findMany({
+        where,
+        orderBy: [{ transactionDate: 'desc' }, { createdAt: 'desc' }],
+        take: ACCOUNT_MOVEMENTS_LIMIT + 1,
+        select: MOVEMENT_SELECT,
+      }),
+      // O que entrou e o que saiu é do período inteiro: somando só as
+      // linhas mostradas, o mês com mais lançamentos que o limite da lista
+      // aparecia com o total menor
+      this.prisma.transaction.findMany({
+        where: { AND: [where, { awaitingApproval: false }] },
+        select: { type: true, amount: true },
+      }),
+    ]);
+    const settledAmounts = settledRows.map((row) => signedCents(row));
     const shown = rows.slice(0, ACCOUNT_MOVEMENTS_LIMIT);
     const [names, transferMarks] = await Promise.all([
       this.names(companyId, [
@@ -612,7 +651,6 @@ export class CashDayService {
       ...movementView(item, names),
       ...transferMarks(item),
     }));
-    const settled = movements.filter((item) => item.settled);
     return {
       account: {
         id: account.id,
@@ -623,12 +661,12 @@ export class CashDayService {
       from,
       to,
       // O que entrou e o que saiu no período (só o compensado)
-      entries: settled
-        .filter((item) => item.amount > 0)
-        .reduce((sum, item) => sum + item.amount, 0),
-      exits: settled
-        .filter((item) => item.amount < 0)
-        .reduce((sum, item) => sum - item.amount, 0),
+      entries: settledAmounts
+        .filter((amount) => amount > 0)
+        .reduce((sum, amount) => sum + amount, 0),
+      exits: settledAmounts
+        .filter((amount) => amount < 0)
+        .reduce((sum, amount) => sum - amount, 0),
       // O saldo de hoje da conta, o mesmo da tela de contas
       balance: await this.accountBalance(account),
       truncated: rows.length > ACCOUNT_MOVEMENTS_LIMIT,
@@ -732,7 +770,7 @@ export class CashDayService {
     const previous = await this.prisma.cashRegister.findFirst({
       where: { bankAccountId: account.id, openingDate: { lt: range.gte } },
       orderBy: { openingDate: 'desc' },
-      select: { id: true },
+      select: { id: true, createdAt: true },
     });
     const opening = previous
       ? await this.balanceOfDay(previous.id)
@@ -758,7 +796,7 @@ export class CashDayService {
           },
         });
       }
-      return tx.cashRegister.create({
+      const register = await tx.cashRegister.create({
         data: {
           companyId,
           bankAccountId: account.id,
@@ -772,6 +810,47 @@ export class CashDayService {
         },
         select: { id: true },
       });
+      // O que foi lançado na conta enquanto ela estava sem caixa aberto entra
+      // neste caixa como retroativo, como o lançamento de um dia já fechado
+      // (CX-3). Antes ficava sem caixa para sempre e fora do saldo; e o valor
+      // da frente de caixa nessa situação não tinha onde ser aprovado
+      const loose = previous
+        ? await tx.transaction.findMany({
+            where: looseSince(account.id, previous.createdAt),
+            select: {
+              id: true,
+              type: true,
+              amount: true,
+              transactionDate: true,
+            },
+          })
+        : [];
+      if (loose.length) {
+        const ofDay = (row: { transactionDate: Date }) =>
+          row.transactionDate >= range.gte && row.transactionDate <= range.lte;
+        const idsOf = (rows: { id: string }[]) => rows.map((row) => row.id);
+        await tx.transaction.updateMany({
+          where: { id: { in: idsOf(loose.filter(ofDay)) } },
+          data: { cashRegisterId: register.id },
+        });
+        await tx.transaction.updateMany({
+          where: { id: { in: idsOf(loose.filter((row) => !ofDay(row))) } },
+          data: { cashRegisterId: register.id, retroactive: true },
+        });
+        // Os contadores antigos do caixa, como no lançamento (`postMovement`)
+        const sumOf = (incoming: boolean) =>
+          loose
+            .filter((row) => INCOMING.includes(row.type) === incoming)
+            .reduce((sum, row) => sum + Math.abs(row.amount), 0);
+        await tx.cashRegister.update({
+          where: { id: register.id },
+          data: {
+            totalIncomes: { increment: sumOf(true) },
+            totalOutcomes: { increment: sumOf(false) },
+          },
+        });
+      }
+      return register;
     });
     return this.detail(companyId, created.id);
   }

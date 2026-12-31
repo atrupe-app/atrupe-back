@@ -50,7 +50,9 @@ export class LineChoiceDto {
   @ApiProperty()
   lineId: string;
 
-  @IsUUID('all', { message: 'Opção não encontrada' })
+  // A opção gravada ou, na marca e cor do material, ela com a variação
+  @IsString({ message: 'Opção não encontrada' })
+  @MaxLength(80, { message: 'Opção não encontrada' })
   @ApiProperty()
   optionId: string;
 }

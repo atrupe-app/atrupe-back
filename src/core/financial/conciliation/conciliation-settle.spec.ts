@@ -15,9 +15,17 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
     memo: 'TARIFA MENSAL',
     status,
   });
+  // O título da conta, com a natureza e a categoria que a baixa exige
+  const title = { natureId: 'n1', subCategoryId: 's1', description: 'Conta' };
+  // As categorias da empresa: '01' é receita e '02' é despesa
+  const levels: Record<string, string> = {
+    'c-juros': '02',
+    'c-desc': '02',
+    'c-juros-recebidos': '01',
+  };
   const build = (
     statement: any,
-    installment: any = {
+    open: any = {
       amount: 10000,
       status: 'PENDING',
       paymentConditionId: 'pc-boleto',
@@ -32,7 +40,11 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
         incomeType: 'PAYSOFF',
       },
     ],
+    category: any = null,
+    // Como a parcela fica depois da baixa
+    after = 'PAID',
   ) => {
+    const installment = { payable: title, receivable: title, ...open };
     const prisma: any = {
       // O extrato do banco não tem fatura de cartão (CX-7.7)
       creditCardInvoice: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -44,15 +56,32 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
       },
       payableInstallment: {
         findFirst: jest.fn().mockResolvedValue(installment),
-        findUnique: jest.fn().mockResolvedValue({ transactionId: 'tx-1' }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ transactionId: 'tx-1', status: after }),
       },
       receivableInstallment: {
         findFirst: jest.fn().mockResolvedValue(installment),
-        findUnique: jest.fn().mockResolvedValue({ transactionId: 'tx-2' }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ transactionId: 'tx-2', status: after }),
         findMany: jest.fn().mockResolvedValue([]),
       },
       bankAccountCashControl: {
         findMany: jest.fn().mockResolvedValue(configs),
+      },
+      // A categoria que a empresa tem para a diferença (juros ou desconto).
+      // Com o id, é a conferência da categoria escolhida, antes da baixa
+      subCategory: {
+        findFirst: jest.fn(({ where }) =>
+          Promise.resolve(
+            where.id
+              ? levels[where.id]
+                ? { nature: { level1: levels[where.id] } }
+                : null
+              : category,
+          ),
+        ),
       },
     };
     const payable = { payInstallment: jest.fn().mockResolvedValue({}) };
@@ -85,7 +114,9 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
       'i1',
       {
         amount: 10000,
-        paidDate: '2026-12-10',
+        // O meio do dia do extrato: a data sem hora caía na véspera no
+        // horário do Brasil
+        paidDate: '2026-12-10T12:00:00.000Z',
         paymentConditionId: 'pc-debito',
         bankAccountId: 'acc-a',
       },
@@ -128,6 +159,62 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
       'payment_difference',
     );
     expect(result.difference).toBe(200);
+  });
+
+  it('o acréscimo da parcela faz parte do valor da conta: extrato igual não tem diferença', async () => {
+    const { service, receivable, plan } = build(line(10300), {
+      amount: 10000,
+      additionalFee: 300,
+      status: 'PENDING',
+      paymentConditionId: null,
+    });
+    const result = await service.settle(
+      'c1',
+      'l1',
+      { kind: 'receivable', installmentId: 'i2' },
+      actor,
+    );
+    const payment = receivable.payInstallment.mock.calls[0][1];
+    expect(payment.amount).toBe(10300);
+    expect(payment.difference).toBeUndefined();
+    expect(plan.enforceFeature).not.toHaveBeenCalled();
+    expect(result.difference).toBe(0);
+    expect(result.differenceLabel).toBeNull();
+  });
+
+  it('diferença sem natureza informada: o sistema identifica e usa a categoria da empresa', async () => {
+    const categoria = {
+      id: 'c-juros-recebidos',
+      description: 'Juros Recebidos',
+      natureId: 'n-vendas',
+      nature: { description: 'Vendas' },
+    };
+    const { service, prisma, receivable } = build(
+      line(10250),
+      undefined,
+      undefined,
+      categoria,
+    );
+    const result = await service.settle(
+      'c1',
+      'l1',
+      { kind: 'receivable', installmentId: 'i2' },
+      actor,
+    );
+    // Recebeu a mais: juros recebidos, uma receita, na categoria da base
+    expect(prisma.subCategory.findFirst.mock.calls[0][0].where).toMatchObject({
+      companyId: 'c1',
+      isActive: true,
+      description: { equals: 'Juros Recebidos', mode: 'insensitive' },
+      nature: { isActive: true, level1: '01' },
+    });
+    expect(receivable.payInstallment.mock.calls[0][1]).toMatchObject({
+      amount: 10000,
+      difference: 250,
+      differenceNatureId: 'n-vendas',
+      differenceCategoryId: 'c-juros-recebidos',
+    });
+    expect(result.differenceLabel).toBe('Juros recebidos');
   });
 
   it('recebeu menos: diferença negativa, pelo a receber', async () => {
@@ -222,6 +309,174 @@ describe('ConciliationService.settle (conta em aberto pelo extrato, 11/12/2026)'
   });
 });
 
+describe('ConciliationService.settle: conferido antes da baixa (31/12/2026)', () => {
+  const actor = { id: 'u1', name: 'Ana' } as any;
+  const statement = (amount: number) => ({
+    id: 'l1',
+    companyId: 'c1',
+    bankAccountId: 'acc-a',
+    date: new Date('2026-12-10T00:00:00Z'),
+    amount,
+    memo: 'PIX',
+    status: 'UNMATCHED',
+  });
+  const build = (options: {
+    amount: number;
+    title?: any;
+    category?: any;
+    after?: string;
+  }) => {
+    const title = options.title ?? {
+      natureId: 'n1',
+      subCategoryId: 's1',
+      description: 'Aluguel',
+    };
+    const open = {
+      amount: 10000,
+      status: 'PENDING',
+      paymentConditionId: null,
+      payable: title,
+      receivable: title,
+    };
+    const paid = {
+      transactionId: 'tx-1',
+      status: options.after ?? 'PAID',
+    };
+    const prisma: any = {
+      creditCardInvoice: { findFirst: jest.fn().mockResolvedValue(null) },
+      bankStatementLine: {
+        findFirst: jest.fn().mockResolvedValue(statement(options.amount)),
+        findMany: jest.fn().mockResolvedValue([]),
+        update: jest.fn().mockResolvedValue({}),
+        findUniqueOrThrow: jest
+          .fn()
+          .mockResolvedValue(statement(options.amount)),
+      },
+      payableInstallment: {
+        findFirst: jest.fn().mockResolvedValue(open),
+        findUnique: jest.fn().mockResolvedValue(paid),
+      },
+      receivableInstallment: {
+        findFirst: jest.fn().mockResolvedValue(open),
+        findUnique: jest.fn().mockResolvedValue(paid),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      bankAccountCashControl: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            paymentConditionId: 'pc-debito',
+            isDefault: true,
+            acceptPayments: true,
+            paymentType: 'PAYSOFF',
+            acceptIncomes: true,
+            incomeType: 'PAYSOFF',
+          },
+        ]),
+      },
+      subCategory: {
+        findFirst: jest.fn().mockResolvedValue(options.category ?? null),
+      },
+    };
+    const payable = { payInstallment: jest.fn().mockResolvedValue(undefined) };
+    const receivable = { payInstallment: jest.fn().mockResolvedValue({}) };
+    const plan = { enforceFeature: jest.fn().mockResolvedValue(undefined) };
+    const moduleRef: any = {
+      get: jest.fn((token) =>
+        token === PayableService
+          ? payable
+          : token === ReceivableService
+            ? receivable
+            : token === PlanControlService
+              ? plan
+              : undefined,
+      ),
+    };
+    const service = new ConciliationService(prisma, {} as any, moduleRef);
+    return { service, prisma, payable, receivable };
+  };
+
+  it('a baixa que não aconteceu não casa a linha do extrato', async () => {
+    // O caixa fechado, por exemplo: a baixa volta sem erro e a parcela
+    // continua em aberto
+    const { service, prisma, payable } = build({
+      amount: -10000,
+      after: 'PENDING',
+    });
+    await expect(
+      service.settle(
+        'c1',
+        'l1',
+        { kind: 'payable', installmentId: 'i1' },
+        actor,
+      ),
+    ).rejects.toThrow('A baixa da conta não foi concluída');
+    expect(payable.payInstallment).toHaveBeenCalledTimes(1);
+    expect(prisma.bankStatementLine.update).not.toHaveBeenCalled();
+  });
+
+  it('o título sem natureza e categoria é recusado antes da baixa', async () => {
+    const { service, payable } = build({
+      amount: -10000,
+      title: { natureId: null, subCategoryId: null, description: 'Aluguel' },
+    });
+    await expect(
+      service.settle(
+        'c1',
+        'l1',
+        { kind: 'payable', installmentId: 'i1' },
+        actor,
+      ),
+    ).rejects.toThrow('A conta "Aluguel" está sem natureza e categoria');
+    expect(payable.payInstallment).not.toHaveBeenCalled();
+  });
+
+  it('a categoria da diferença que não é da empresa é recusada antes da baixa', async () => {
+    const { service, prisma, payable } = build({ amount: -10200 });
+    await expect(
+      service.settle(
+        'c1',
+        'l1',
+        {
+          kind: 'payable',
+          installmentId: 'i1',
+          differenceNatureId: 'n-outra',
+          differenceCategoryId: 'c-outra',
+        },
+        actor,
+      ),
+    ).rejects.toThrow('não foi encontrada');
+    expect(prisma.subCategory.findFirst.mock.calls[0][0].where).toMatchObject({
+      id: 'c-outra',
+      natureId: 'n-outra',
+      isActive: true,
+      nature: { companyId: 'c1', isActive: true },
+    });
+    expect(payable.payInstallment).not.toHaveBeenCalled();
+  });
+
+  it('a natureza do tipo errado é recusada antes da baixa', async () => {
+    // Pagou a mais: juros pagos, uma despesa. A natureza escolhida é receita
+    const { service, payable } = build({
+      amount: -10200,
+      category: { nature: { level1: '01' } },
+    });
+    await expect(
+      service.settle(
+        'c1',
+        'l1',
+        {
+          kind: 'payable',
+          installmentId: 'i1',
+          differenceNatureId: 'n-receita',
+          differenceCategoryId: 'c-receita',
+        },
+        actor,
+      ),
+    ).rejects.toThrow('Esta diferença é despesa');
+    expect(payable.payInstallment).not.toHaveBeenCalled();
+  });
+});
+
 describe('ConciliationService.openInstallments', () => {
   it('o débito busca o a pagar; o mesmo valor vem primeiro, depois o vencimento mais perto', async () => {
     const statement = {
@@ -260,6 +515,21 @@ describe('ConciliationService.openInstallments', () => {
             row('used', 10200, '2026-12-10'),
           ]),
       },
+      // Pagou a mais é "Juros Pagos"; pagou a menos, "Descontos Recebidos"
+      subCategory: {
+        findFirst: jest.fn((args: any) =>
+          Promise.resolve(
+            args.where.description.equals === 'Juros Pagos'
+              ? {
+                  id: 'c-juros-pagos',
+                  description: 'Juros Pagos',
+                  natureId: 'n-financeiras',
+                  nature: { description: 'Despesas Financeiras' },
+                }
+              : null,
+          ),
+        ),
+      },
     };
     const service = new ConciliationService(prisma, {} as any, {} as any);
     const result = await service.openInstallments('c1', 'l1');
@@ -270,6 +540,45 @@ describe('ConciliationService.openInstallments', () => {
       'longe',
     ]);
     expect(result.items[1].difference).toBe(200);
+    // A diferença já vem identificada, com a categoria da empresa
+    expect(result.items[1].differenceLabel).toBe('Juros pagos');
+    expect(result.items[1].differenceSuggestion).toMatchObject({
+      natureId: 'n-financeiras',
+      categoryId: 'c-juros-pagos',
+      category: 'Juros Pagos',
+    });
+    expect(result.items[0].differenceLabel).toBeNull();
+    expect(result.items[0].differenceSuggestion).toBeNull();
+  });
+
+  it('o valor da conta em aberto leva o acréscimo da parcela', async () => {
+    const prisma: any = {
+      bankStatementLine: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'l1',
+          bankAccountId: 'a',
+          date: new Date('2026-12-10T00:00:00Z'),
+          amount: 10300,
+        }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      receivableInstallment: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'com-juros',
+            amount: 10000,
+            additionalFee: 300,
+            dueDate: new Date('2026-12-10T12:00:00Z'),
+            installmentNumber: 1,
+            receivable: { description: 'Venda', installmentQty: 1 },
+          },
+        ]),
+      },
+      subCategory: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const service = new ConciliationService(prisma, {} as any, {} as any);
+    const result = await service.openInstallments('c1', 'l1');
+    expect(result.items[0]).toMatchObject({ amount: 10300, difference: 0 });
   });
 
   it('a busca por valor filtra pelo valor exato', async () => {
@@ -284,6 +593,7 @@ describe('ConciliationService.openInstallments', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       receivableInstallment: { findMany: jest.fn().mockResolvedValue([]) },
+      subCategory: { findFirst: jest.fn().mockResolvedValue(null) },
     };
     const service = new ConciliationService(prisma, {} as any, {} as any);
     await service.openInstallments('c1', 'l1', 'R$ 1.020,50');

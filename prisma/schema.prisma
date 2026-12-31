@@ -1089,6 +1089,9 @@ model Receivable {
   isImported        Boolean                 @default(false)
   /// O título que libera a venda pendente (PA-5, "⚠️ Pendência")
   releasesQuotation Boolean                 @default(false)
+  /// A parcela cuja baixa criou este título (diferença no pagamento):
+  /// desfazer a baixa leva este título junto
+  fromInstallmentId String?
   history           ReceivableHistory[]
   installments      ReceivableInstallment[]
   client            Client?                 @relation(fields: [clientId], references: [id])
@@ -1099,6 +1102,7 @@ model Receivable {
   supplier          Supplier?               @relation(fields: [supplierId], references: [id])
 
   @@index([companyId, subCompanyId])
+  @@index([fromInstallmentId])
   @@map("receivables")
 }
 
@@ -1173,6 +1177,9 @@ model Payable {
   mainAdditionalFee  Float?
   totalValue         Float?
   scheduledExpenseId String?
+  /// A parcela cuja baixa criou este título (diferença no pagamento ou taxa
+  /// da operadora): desfazer a baixa leva este título junto
+  fromInstallmentId  String?
   financialType      FinancialType        @default(MAIN)
   expenseSource      ExpenseSource        @default(SUPPLIER)
   isImported         Boolean              @default(false)
@@ -1189,6 +1196,7 @@ model Payable {
   supplier           Supplier?            @relation(fields: [supplierId], references: [id])
 
   @@index([companyId, subCompanyId])
+  @@index([fromInstallmentId])
   @@map("payables")
 }
 
@@ -2043,26 +2051,29 @@ model DeliveryInfo {
 }
 
 model Order {
-  id               String            @id @default(uuid())
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime?         @updatedAt
-  quotationId      String            @unique
-  status           OrderStatus       @default(IN_PRODUCTION)
-  isActive         Boolean           @default(true)
-  isImported       Boolean           @default(false)
-  canceledAt       DateTime?
-  deliveredAt      DateTime?
-  reasonId         String?
-  deliverySchedule DeliverySchedule?
-  quotation        Quotation         @relation(fields: [quotationId], references: [id])
-  cancelReason     Reasons?          @relation(fields: [reasonId], references: [id])
-  history          OrderHistory[]
-  nfes             Nfe[]
-  nfeOrders        NfeOrder[]
-  nfses            Nfse[]
-  nfseOrders       NfseOrder[]
-  nfces            Nfce[]
-  files            OrderFile[]
+  id                      String            @id @default(uuid())
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime?         @updatedAt
+  quotationId             String            @unique
+  status                  OrderStatus       @default(IN_PRODUCTION)
+  isActive                Boolean           @default(true)
+  isImported              Boolean           @default(false)
+  canceledAt              DateTime?
+  deliveredAt             DateTime?
+  reasonId                String?
+  /// O percentual de comissão do vendedor no dia da aprovação: mudar o do
+  /// perfil não muda as comissões passadas. Vazio usa o do perfil.
+  sellerCommissionPercent Float?
+  deliverySchedule        DeliverySchedule?
+  quotation               Quotation         @relation(fields: [quotationId], references: [id])
+  cancelReason            Reasons?          @relation(fields: [reasonId], references: [id])
+  history                 OrderHistory[]
+  nfes                    Nfe[]
+  nfeOrders               NfeOrder[]
+  nfses                   Nfse[]
+  nfseOrders              NfseOrder[]
+  nfces                   Nfce[]
+  files                   OrderFile[]
 
   @@index([id])
   @@map("orders")
@@ -3630,7 +3641,10 @@ enum SheetFormat {
 }
 
 enum SectorSaleUnit {
+  /// A hora das pessoas do setor: a mão de obra
   HOUR
+  /// A hora do equipamento (CNC): o operador já está no custo dela
+  MACHINE_HOUR
   M2
   M
   UN
@@ -5966,6 +5980,9 @@ model BankStatementLine {
   matchedByName           String?
   /// Por que foi reconhecida: MEMORY, NAME ou nulo (só valor e data)
   matchReason             String?
+  /// "Pagar mais de uma conta" (31/12/2026): os lançamentos das outras contas
+  /// que esta linha baixou; o da primeira fica em transactionId
+  extraTransactionIds     String[]            @default([])
   company                 Company             @relation(fields: [companyId], references: [id])
   bankAccount             BankAccount         @relation(fields: [bankAccountId], references: [id])
 

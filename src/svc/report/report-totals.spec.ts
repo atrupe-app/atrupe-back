@@ -1,0 +1,705 @@
+import { calendarDayWhere } from '../../core/financial/utils/calendar-day';
+import { commissionPercentOf, ReportService } from './report.service';
+
+/**
+ * Os totais dos relatórios conferidos com dados de exemplo (revisão de
+ * 31/12/2026, por reclamação de cliente: os números não batiam). O banco é
+ * uma lista em memória que aplica o filtro de cada consulta, para o teste
+ * pegar o que o filtro deixa passar, e não só o que a consulta pede.
+ */
+
+const OPERATORS = [
+  'not',
+  'in',
+  'notIn',
+  'gte',
+  'lte',
+  'gt',
+  'lt',
+  'equals',
+  'mode',
+];
+
+function passes(value: any, condition: any): boolean {
+  if (condition instanceof Date) {
+    return value instanceof Date && value.getTime() === condition.getTime();
+  }
+  if (condition === null || typeof condition !== 'object') {
+    return value === condition;
+  }
+  const keys = Object.keys(condition);
+  if (keys.length && keys.every((key) => OPERATORS.includes(key))) {
+    return keys.every((key) => {
+      const expected = condition[key];
+      if (key === 'mode') return true;
+      if (key === 'not') return !passes(value, expected);
+      if (key === 'in') return expected.includes(value);
+      if (key === 'notIn') return !expected.includes(value);
+      if (key === 'equals') return value === expected;
+      if (value === null || value === undefined) return false;
+      if (key === 'gte') return value >= expected;
+      if (key === 'lte') return value <= expected;
+      if (key === 'gt') return value > expected;
+      return value < expected;
+    });
+  }
+  // Filtro de relação: o registro ligado precisa passar
+  if (value === null || value === undefined) return false;
+  return matches(value, condition);
+}
+
+function matches(row: any, where: any): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([key, condition]) => {
+    if (condition === undefined) return true;
+    if (key === 'OR') return (condition as any[]).some((c) => matches(row, c));
+    if (key === 'AND') {
+      return (condition as any[]).every((c) => matches(row, c));
+    }
+    if (key === 'NOT') return !matches(row, condition);
+    return passes(row?.[key], condition);
+  });
+}
+
+const table = (rows: any[]) => ({
+  findMany: jest.fn((args: any = {}) =>
+    Promise.resolve(rows.filter((row) => matches(row, args.where))),
+  ),
+  count: jest.fn((args: any = {}) =>
+    Promise.resolve(rows.filter((row) => matches(row, args.where)).length),
+  ),
+});
+
+const at = (value: string) => new Date(value);
+
+describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
+  beforeAll(() => {
+    jest.useFakeTimers().setSystemTime(at('2026-12-15T15:00:00Z'));
+  });
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
+  const title = (overrides: Record<string, unknown> = {}) => ({
+    companyId: 'c1',
+    status: 'PENDING',
+    clientId: 'cli-1',
+    financialType: 'MAIN',
+    referenceDate: at('2026-12-01T12:00:00Z'),
+    description: 'Venda',
+    client: { id: 'cli-1', name: 'Cliente' },
+    ...overrides,
+  });
+  const installment = (
+    id: string,
+    amount: number,
+    due: string,
+    overrides: Record<string, unknown> = {},
+  ) => ({
+    id,
+    amount,
+    additionalFee: 0,
+    paidAmount: null,
+    status: 'PENDING',
+    dueDate: at(`${due}T03:00:00Z`),
+    paidDate: null,
+    provisionDate: null,
+    installmentNumber: 1,
+    receivable: title(),
+    ...overrides,
+  });
+
+  // Dezembro da empresa c1. O certo: recebido 180; a receber 190; nada
+  // vencido (a parcela de 150 foi cancelada com a O.S.)
+  const receivables = [
+    installment('paga-dia-10', 100, '2026-12-10', {
+      status: 'PAID',
+      paidAmount: 100,
+      paidDate: at('2026-12-10T15:00:00Z'),
+    }),
+    installment('aberta-dia-20', 80, '2026-12-20'),
+    // A O.S. cancelada com parte recebida: o título segue ativo, a parcela
+    // que faltava é cancelada
+    installment('sinal-recebido', 50, '2026-12-05', {
+      status: 'PAID',
+      paidAmount: 50,
+      paidDate: at('2026-12-05T15:00:00Z'),
+      receivable: title({ status: 'PAID' }),
+    }),
+    installment('cancelada-dia-12', 150, '2026-12-12', {
+      status: 'CANCELED',
+      receivable: title({ status: 'PAID' }),
+    }),
+    // O último dia do período
+    installment('aberta-dia-31', 110, '2026-12-31'),
+    installment('paga-dia-31', 30, '2026-12-31', {
+      status: 'PAID',
+      paidAmount: 30,
+      paidDate: at('2026-12-31T15:00:00Z'),
+    }),
+    // Outra empresa, com emissão no mesmo mês
+    installment('de-outra-empresa', 999, '2026-12-15', {
+      receivable: title({ companyId: 'c2' }),
+    }),
+  ];
+
+  const build = (orders: any[] = [], rows: any[] = receivables) => {
+    const prisma: any = {
+      receivableInstallment: table(rows),
+      payableInstallment: table([]),
+      order: table(orders),
+      quotationProduct: table([]),
+      companySector: { findMany: jest.fn().mockResolvedValue([]) },
+      company: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ name: 'Empresa', address: [] }),
+      },
+    };
+    const service = new ReportService(
+      prisma,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+    return { service, prisma };
+  };
+  const december = { startDate: '2026-12-01', endDate: '2026-12-31' };
+
+  it('relatório financeiro: a parcela cancelada de um título ativo não é vencida nem a receber', async () => {
+    const { service } = build();
+    const summary = await service.getFinancialSummary('c1', december as any);
+    expect(summary).toMatchObject({
+      received: 180,
+      overdue: 0,
+      toReceive: 190,
+    });
+  });
+
+  it('projeção de caixa: soma o último dia do período e deixa a parcela cancelada de fora', async () => {
+    const { service } = build();
+    const summary = await service.getCashFlowSummary('c1', december as any);
+    // 100 + 80 + 50 + 110 + 30; sem os 150 cancelados
+    expect(summary.expectedRevenue).toBe(370);
+  });
+
+  it('DFC: o recebido no último dia entra no realizado, e a competência não conta a cancelada', async () => {
+    const { service } = build();
+    const realized = await service.getDfcSummary('c1', {
+      ...december,
+      regime: 'realizado',
+    } as any);
+    expect(realized.totalRevenue).toBe(180);
+    const accrual = await service.getDfcSummary('c1', {
+      ...december,
+      regime: 'competencia',
+    } as any);
+    expect(accrual.totalRevenue).toBe(370);
+  });
+
+  it('relatório avançado por data de emissão: só os títulos da empresa', async () => {
+    const { service, prisma } = build();
+    await service.getAdvancedFinancialPdfData('c1', {
+      ...december,
+      tab: 'receitas',
+      periodType: 'emission',
+    } as any);
+    const call = prisma.receivableInstallment.findMany.mock;
+    // O filtro da data de emissão entra junto com o da empresa: antes ele
+    // trocava o filtro do título inteiro e a consulta trazia todas as empresas
+    expect(call.calls[0][0].where.receivable).toMatchObject({
+      companyId: 'c1',
+      ...calendarDayWhere('referenceDate', {
+        start: '2026-12-01',
+        end: '2026-12-31',
+      }),
+    });
+    const rows = await call.results[0].value;
+    expect(rows.map((row: any) => row.id)).not.toContain('de-outra-empresa');
+    expect(rows.map((row: any) => row.id)).not.toContain('cancelada-dia-12');
+    expect(rows).toHaveLength(5);
+  });
+
+  /**
+   * O dia vira à meia-noite de Brasília, e não às 21h (item 7 da revisão):
+   * a baixa feita à noite é gravada com a hora, e no relógio do servidor já
+   * é o dia seguinte. O vencimento é gravado sem hora (meia-noite UTC).
+   */
+  describe('o dia vira à meia-noite de Brasília', () => {
+    const pure = (day: string) => at(`${day}T00:00:00.000Z`);
+    const night = [
+      // Baixa às 21h30 do dia 31/12: é de dezembro
+      installment('paga-21h30-dia-31', 40, '2026-12-31', {
+        dueDate: pure('2026-12-31'),
+        status: 'PAID',
+        paidAmount: 40,
+        paidDate: at('2027-01-01T00:30:00.000Z'),
+      }),
+      // Baixa às 21h30 do dia 30/11: é de novembro
+      installment('paga-21h30-dia-30-nov', 70, '2026-11-30', {
+        dueDate: pure('2026-11-30'),
+        status: 'PAID',
+        paidAmount: 70,
+        paidDate: at('2026-12-01T00:30:00.000Z'),
+      }),
+      // Vencimentos sem hora nas duas pontas do mês
+      installment('vence-dia-1', 25, '2026-12-01', {
+        dueDate: pure('2026-12-01'),
+      }),
+      installment('vence-dia-1-de-janeiro', 500, '2027-01-01', {
+        dueDate: pure('2027-01-01'),
+      }),
+    ];
+
+    it('relatório financeiro: a baixa das 21h30 conta no dia em que foi feita', async () => {
+      const { service } = build([], night);
+      const summary = await service.getFinancialSummary('c1', december as any);
+      expect(summary).toMatchObject({
+        received: 40,
+        receivedCount: 1,
+        overdue: 25,
+        toReceive: 0,
+      });
+
+      const november = await service.getFinancialSummary('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      } as any);
+      expect(november).toMatchObject({ received: 70, receivedCount: 1 });
+    });
+
+    it('relatório financeiro: o gráfico põe a baixa das 21h30 no dia 31', async () => {
+      const { service } = build([], night);
+      const chart = await service.getFinancialChart('c1', december as any);
+      expect(chart.map((point) => point.date)).toEqual([
+        '2026-12-01',
+        '2026-12-31',
+      ]);
+      expect(chart[1]).toMatchObject({ label: '31/dez', received: 40 });
+    });
+
+    it('relatório financeiro: a lista escreve a data do dia da baixa', async () => {
+      const { service } = build([], night);
+      const data: any = await service.getFinancialPdfData('c1', {
+        ...december,
+        groupBy: 'none',
+      } as any);
+      const records = data.groups.flatMap((group: any) => group.records);
+      const paid = records.find(
+        (record: any) => record.id === 'paga-21h30-dia-31',
+      );
+      expect(paid).toMatchObject({
+        dueDate: '31/12/2026',
+        receivedDate: '31/12/2026',
+      });
+      expect(records.map((record: any) => record.id)).not.toContain(
+        'paga-21h30-dia-30-nov',
+      );
+    });
+
+    it('a conta que vence hoje não fica vencida às 21h', async () => {
+      // 21h30 do dia 15 em Brasília: no relógio do servidor já é dia 16
+      jest.setSystemTime(at('2026-12-16T00:30:00.000Z'));
+      try {
+        const { service } = build(
+          [],
+          [
+            installment('vence-hoje', 60, '2026-12-15', {
+              dueDate: pure('2026-12-15'),
+            }),
+            installment('venceu-ontem', 15, '2026-12-14', {
+              dueDate: pure('2026-12-14'),
+            }),
+          ],
+        );
+        const summary = await service.getFinancialSummary(
+          'c1',
+          december as any,
+        );
+        expect(summary).toMatchObject({ toReceive: 60, overdue: 15 });
+      } finally {
+        jest.setSystemTime(at('2026-12-15T15:00:00Z'));
+      }
+    });
+
+    it('projeção de caixa: o vencimento sem hora fica no próprio dia, nas duas pontas', async () => {
+      const { service } = build([], night);
+      const summary = await service.getCashFlowSummary('c1', december as any);
+      // 40 (dia 31) + 25 (dia 1º); sem o dia 30/11 e sem o 1º de janeiro
+      expect(summary.expectedRevenue).toBe(65);
+
+      const chart = await service.getCashFlowChart('c1', december as any);
+      expect(chart.map((point) => point.date)).toEqual([
+        '2026-12-01',
+        '2026-12-31',
+      ]);
+      expect(chart[1].label).toBe('31 dez 26');
+    });
+
+    it('DFC realizado: a baixa das 21h30 entra no mês em que foi feita', async () => {
+      const { service } = build([], night);
+      const filters = { ...december, regime: 'realizado' } as any;
+      const summary = await service.getDfcSummary('c1', filters);
+      expect(summary.totalRevenue).toBe(40);
+
+      const chart = await service.getDfcCashFlowChart('c1', filters);
+      expect(chart).toEqual([
+        { month: '2026-12', label: 'Dez 26', positive: 40, negative: 0 },
+      ]);
+    });
+  });
+
+  /**
+   * O acréscimo da forma de pagamento faz parte do valor da parcela (item 4
+   * da revisão, Maicol em 31/12/2026): a venda de 1.050 vale 1.050 nos
+   * relatórios, como já valia nos totais do Fluxo e na conciliação.
+   */
+  describe('o acréscimo faz parte do valor da parcela', () => {
+    // Venda de 1.050: duas parcelas de 500 com 25 de acréscimo cada
+    const withFee = [
+      installment('paga-dia-10', 500, '2026-12-10', {
+        additionalFee: 25,
+        status: 'PAID',
+        paidAmount: 525,
+        paidDate: at('2026-12-10T15:00:00Z'),
+      }),
+      installment('aberta-dia-20', 500, '2026-12-20', { additionalFee: 25 }),
+    ];
+
+    it('relatório financeiro: a receber e recebido com o acréscimo', async () => {
+      const { service } = build([], withFee);
+      const summary = await service.getFinancialSummary('c1', december as any);
+      expect(summary).toMatchObject({ received: 525, toReceive: 525 });
+
+      const table: any = await service.getFinancialPdfData('c1', {
+        ...december,
+        groupBy: 'none',
+      } as any);
+      const records = table.groups.flatMap((group: any) => group.records);
+      expect(
+        records.find((record: any) => record.id === 'aberta-dia-20').value,
+      ).toBe(525);
+    });
+
+    it('projeção de caixa e DFC: a venda de 1.050 soma 1.050', async () => {
+      const { service } = build([], withFee);
+      const cash = await service.getCashFlowSummary('c1', december as any);
+      expect(cash.expectedRevenue).toBe(1050);
+
+      const accrual = await service.getDfcSummary('c1', {
+        ...december,
+        regime: 'competencia',
+      } as any);
+      expect(accrual.totalRevenue).toBe(1050);
+    });
+  });
+
+  /**
+   * O vencido do relatório é o do período; o do painel é tudo o que está
+   * vencido (item 10 da revisão, Maicol em 31/12/2026). O relatório passa a
+   * dizer quanto há de vencido fora do período, para as duas contas
+   * fecharem.
+   */
+  describe('o vencido fora do período', () => {
+    const pure = (day: string) => at(`${day}T00:00:00.000Z`);
+    // Hoje é 15/12. O cliente deve 300 de outubro e 200 de dezembro
+    const overdue = [
+      installment('venceu-em-outubro', 300, '2026-10-10', {
+        dueDate: pure('2026-10-10'),
+      }),
+      installment('venceu-dia-5', 200, '2026-12-05', {
+        dueDate: pure('2026-12-05'),
+      }),
+      // Não contam como vencido de fora: paga, provisionada, cancelada, a
+      // vencer e a de outra empresa
+      installment('paga-de-outubro', 80, '2026-10-12', {
+        dueDate: pure('2026-10-12'),
+        status: 'PAID',
+        paidAmount: 80,
+        paidDate: at('2026-10-12T15:00:00Z'),
+      }),
+      installment('provisionada-de-outubro', 70, '2026-10-15', {
+        dueDate: pure('2026-10-15'),
+        status: 'PROVISIONED',
+        paidAmount: 70,
+        provisionDate: at('2026-10-15T15:00:00Z'),
+      }),
+      installment('cancelada-de-outubro', 60, '2026-10-18', {
+        dueDate: pure('2026-10-18'),
+        status: 'CANCELED',
+      }),
+      installment('vence-em-janeiro', 400, '2027-01-10', {
+        dueDate: pure('2027-01-10'),
+      }),
+      installment('de-outra-empresa', 999, '2026-10-20', {
+        dueDate: pure('2026-10-20'),
+        receivable: title({ companyId: 'c2' }),
+      }),
+    ];
+
+    it('dezembro: 200 vencidos no período e mais 300 de fora', async () => {
+      const { service } = build([], overdue);
+      const summary = await service.getFinancialSummary('c1', december as any);
+      expect(summary).toMatchObject({
+        overdue: 200,
+        overdueCount: 1,
+        overdueOutside: 300,
+        overdueOutsideCount: 1,
+      });
+    });
+
+    it('outubro: o que venceu depois do período também é de fora', async () => {
+      const { service } = build([], overdue);
+      const summary = await service.getFinancialSummary('c1', {
+        startDate: '2026-10-01',
+        endDate: '2026-10-31',
+      } as any);
+      expect(summary).toMatchObject({
+        overdue: 300,
+        overdueOutside: 200,
+        overdueOutsideCount: 1,
+      });
+    });
+
+    it('a conta que vence hoje não é vencida de fora', async () => {
+      const { service } = build(
+        [],
+        [
+          installment('vence-hoje', 50, '2026-12-15', {
+            dueDate: pure('2026-12-15'),
+          }),
+        ],
+      );
+      const summary = await service.getFinancialSummary('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      } as any);
+      expect(summary).toMatchObject({ overdueOutside: 0 });
+    });
+  });
+
+  describe('comissões e vendas', () => {
+    const order = (
+      id: string,
+      approvedAt: string,
+      overrides: Record<string, unknown> = {},
+      quotation: Record<string, unknown> = {},
+    ) => ({
+      id,
+      status: 'IN_PRODUCTION',
+      sellerCommissionPercent: null,
+      deliverySchedule: null,
+      quotation: {
+        id: `q-${id}`,
+        companyId: 'c1',
+        clientId: 'cli-1',
+        sellerId: 'vend-1',
+        quotationNumber: 10,
+        description: 'Fachada',
+        approvedAt: at(approvedAt),
+        dueDate: null,
+        totalValue: 1000,
+        deliveryInfo: { value: null, estimatedDate: null, clientAddress: null },
+        quotationPayment: {
+          discountTotal: 100,
+          downPaymentAdditionalFee: 0,
+          commission: null,
+          quotationInstallment: [],
+        },
+        client: { id: 'cli-1', name: 'Cliente', address: [] },
+        seller: {
+          id: 'vend-1',
+          name: 'Vendedor',
+          sellerProfile: { commission: 5 },
+        },
+        series: { code: 'VD' },
+        receivable: [],
+        ...quotation,
+      },
+      ...overrides,
+    });
+
+    const orders = [
+      // Vendida no último dia do mês, às 10h de Brasília, com 4% guardados
+      order('do-dia-31', '2026-12-31T13:00:00Z', {
+        sellerCommissionPercent: 4,
+      }),
+      order('cancelada', '2026-12-10T13:00:00Z', { status: 'CANCELED' }),
+      // 30/11 às 22h de Brasília: é de novembro
+      order('de-novembro', '2026-12-01T01:00:00Z'),
+    ];
+
+    it('comissões pelo vendido: o último dia entra, a cancelada e a de novembro não; a base é o valor com o desconto e o percentual é o da venda', async () => {
+      const { service } = build(orders);
+      const summary = await service.getCommissionSummary('c1', {
+        ...december,
+        commissionType: 'sold_value',
+      } as any);
+      expect(summary.salesCount).toBe(1);
+      // 1.000 de itens − 100 de desconto
+      expect(summary.salesTotal).toBe(900);
+      // 4% guardados na venda, e não os 5% de hoje do perfil
+      expect(summary.commissionTotal).toBeCloseTo(36);
+
+      const tableData: any = await service.getCommissionTable('c1', {
+        ...december,
+        commissionType: 'sold_value',
+        groupBy: 'none',
+      } as any);
+      expect(tableData.records).toHaveLength(1);
+      expect(tableData.records[0]).toMatchObject({
+        id: 'q-do-dia-31',
+        saleValue: 900,
+        percentage: 4,
+      });
+    });
+
+    it('a venda sem percentual guardado usa o do perfil do vendedor', () => {
+      expect(commissionPercentOf({ sellerCommissionPercent: null }, 5)).toBe(5);
+      expect(commissionPercentOf({ sellerCommissionPercent: 0 }, 5)).toBe(0);
+      expect(commissionPercentOf(null, undefined)).toBe(0);
+    });
+
+    it('relatório de vendas: a comissão do card usa o percentual guardado na venda', async () => {
+      const { service, prisma } = build(orders);
+      prisma.quotation = table([]);
+      const summary: any = await service.getSalesReportSummary(
+        'c1',
+        december as any,
+      );
+      expect(summary.approvedTotal).toBe(900);
+      expect(summary.commission).toBeCloseTo(36);
+    });
+
+    it('tabela de vendas: a cancelada aparece na lista, mas fica fora da quantidade e dos totais', async () => {
+      const { service } = build(orders);
+      const result: any = await service.getSalesTableData('c1', {
+        ...december,
+        groupBy: 'client',
+      } as any);
+      expect(result.totalCount).toBe(1);
+      expect(result.totalValue).toBe(900);
+      expect(result.groups[0]).toMatchObject({ count: 1, total: 900 });
+      expect(
+        result.groups[0].records.map((record: any) => record.phase),
+      ).toContain('cancelada');
+
+      const flat: any = await service.getSalesTableData('c1', {
+        ...december,
+        groupBy: 'none',
+      } as any);
+      expect(flat.totalValue).toBe(900);
+      expect(flat.totalCount).toBe(1);
+      // A paginação segue pelas linhas mostradas, com a cancelada
+      expect(flat.pagination.totalRecords).toBe(2);
+    });
+
+    /**
+     * Os dias e os meses dos gráficos de vendas são os de Brasília, os
+     * mesmos do filtro (achado 22): pelo relógio do servidor, o gráfico por
+     * mês ganhava um mês a mais no fim e a venda aprovada depois das 21h
+     * caía no dia seguinte.
+     */
+    describe('evolução das vendas no dia de Brasília', () => {
+      it('por mês: só os meses do período, e a venda das 22h fica no mês em que foi feita', async () => {
+        const { service } = build([
+          order('de-janeiro', '2026-01-15T13:00:00Z'),
+          // 30/06 às 22h de Brasília: é de junho
+          order('de-junho-22h', '2026-07-01T01:00:00Z'),
+          order('de-julho', '2026-07-10T13:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', {
+          startDate: '2026-01-01',
+          endDate: '2026-06-30',
+        } as any);
+        expect(result.mode).toBe('monthly');
+        expect(result.data.map((point) => point.day)).toEqual([
+          'jan/26',
+          'fev/26',
+          'mar/26',
+          'abr/26',
+          'mai/26',
+          'jun/26',
+        ]);
+        expect(result.data[0]).toMatchObject({ approved: 900, count: 1 });
+        expect(result.data[5]).toMatchObject({ approved: 900, count: 1 });
+      });
+
+      it('por mês: o período pela metade mostra os meses inteiros', async () => {
+        const { service } = build([
+          order('dia-2-de-novembro', '2026-11-02T13:00:00Z'),
+          order('dia-28-de-janeiro', '2027-01-28T13:00:00Z'),
+          // 31/01 às 22h de Brasília: ainda é janeiro
+          order('dia-31-de-janeiro-22h', '2027-02-01T01:00:00Z'),
+          order('de-fevereiro', '2027-02-01T13:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', {
+          startDate: '2026-11-15',
+          endDate: '2027-01-15',
+        } as any);
+        expect(result.mode).toBe('monthly');
+        expect(result.data).toEqual([
+          { day: 'nov/26', approved: 900, count: 1 },
+          { day: 'dez/26', approved: 0, count: 0 },
+          { day: 'jan/27', approved: 1800, count: 2 },
+        ]);
+      });
+
+      it('por dia: um mês inteiro sai por dia, e a venda das 22h fica no dia em que foi feita', async () => {
+        const { service } = build([
+          ...orders,
+          // 30/12 às 22h de Brasília
+          order('dia-30-22h', '2026-12-31T01:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', december as any);
+        expect(result.mode).toBe('daily');
+        expect(result.data).toEqual([
+          { day: '30/dez', approved: 900, count: 1 },
+          { day: '31/dez', approved: 900, count: 1 },
+        ]);
+      });
+
+      it('por ano: a venda das 22h do dia 31/12 fica em dezembro', async () => {
+        const { service } = build([
+          order('dia-31-22h', '2027-01-01T01:00:00Z'),
+          order('de-2027', '2027-01-05T13:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', {
+          startDate: '2025-01-01',
+          endDate: '2026-12-31',
+        } as any);
+        expect(result.mode).toBe('yearly');
+        expect(result.yearlyData.map((year) => year.year)).toEqual([
+          2025, 2026,
+        ]);
+        expect(result.yearlyData[1].data).toHaveLength(12);
+        expect(result.yearlyData[1].data[11]).toEqual({
+          month: 'Dez',
+          approved: 900,
+          count: 1,
+        });
+      });
+
+      it('tabela de vendas: a data da venda das 22h é a do dia em que foi feita', async () => {
+        const { service } = build([
+          order('de-junho-22h', '2026-07-01T01:00:00Z'),
+        ]);
+        const result: any = await service.getSalesTableData('c1', {
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          groupBy: 'none',
+        } as any);
+        expect(result.records[0].approvedDate).toBe('30/06/2026');
+      });
+    });
+
+    it('resultado por setor: só a venda que não foi cancelada', async () => {
+      const { service, prisma } = build(orders);
+      await service.getSectorResults('c1', december as any);
+      expect(
+        prisma.quotationProduct.findMany.mock.calls[0][0].where.quotation.order,
+      ).toEqual({ status: { not: 'CANCELED' } });
+    });
+  });
+});

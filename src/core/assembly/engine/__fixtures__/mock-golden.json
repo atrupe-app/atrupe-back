@@ -6,7 +6,11 @@
       "name": "Banner 440 com bastão",
       "unitKind": "AREA",
       "unitPrice": 4500,
-      "measure": { "quantity": 1, "width": 0.9, "height": 1.2 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.9,
+        "height": 1.2
+      },
       "unitAmount": 1,
       "priceTiers": [],
       "blocks": [
@@ -115,7 +119,9 @@
           "processId": "acabamento-banner",
           "name": "Acabamento de banner",
           "sector": "Produção",
-          "dependsOn": ["bj8kt2ht"],
+          "dependsOn": [
+            "bj8kt2ht"
+          ],
           "baseBlockId": "bj8kt2ht",
           "setupMinutes": 10,
           "sectorHourCost": 1649,
@@ -224,13 +230,29 @@
       "name": "Cartão de visita",
       "unitKind": "UNITY",
       "unitPrice": 30,
-      "measure": { "quantity": 1000, "width": 0.05, "height": 0.09 },
+      "measure": {
+        "quantity": 1000,
+        "width": 0.05,
+        "height": 0.09
+      },
       "unitAmount": 1,
       "priceTiers": [
-        { "from": 1, "unitPrice": 35 },
-        { "from": 101, "unitPrice": 28 },
-        { "from": 501, "unitPrice": 22 },
-        { "from": 2001, "unitPrice": 18 }
+        {
+          "from": 1,
+          "unitPrice": 35
+        },
+        {
+          "from": 101,
+          "unitPrice": 28
+        },
+        {
+          "from": 501,
+          "unitPrice": 22
+        },
+        {
+          "from": 2001,
+          "unitPrice": 18
+        }
       ],
       "blocks": [
         {
@@ -273,14 +295,20 @@
                   "name": "Couchê 300 g · A3",
                   "unit": "folha",
                   "unitCost": 150,
-                  "sheet": { "width": 0.297, "height": 0.42 }
+                  "sheet": {
+                    "width": 0.297,
+                    "height": 0.42
+                  }
                 },
                 {
                   "id": "couche300a4",
                   "name": "Couchê 300 g · A4",
                   "unit": "folha",
                   "unitCost": 90,
-                  "sheet": { "width": 0.21, "height": 0.297 }
+                  "sheet": {
+                    "width": 0.21,
+                    "height": 0.297
+                  }
                 }
               ]
             },
@@ -310,7 +338,9 @@
           "processId": "corte-guilhotina",
           "name": "Corte na guilhotina",
           "sector": "Produção",
-          "dependsOn": ["b8ts2a1n"],
+          "dependsOn": [
+            "b8ts2a1n"
+          ],
           "baseBlockId": "b8ts2a1n",
           "setupMinutes": 5,
           "sectorHourCost": 1649,
@@ -360,7 +390,11 @@
       "name": "Quadro de metalon",
       "unitKind": "UNITY",
       "unitPrice": null,
-      "measure": { "quantity": 1, "width": 2, "height": 1 },
+      "measure": {
+        "quantity": 1,
+        "width": 2,
+        "height": 1
+      },
       "unitAmount": 1,
       "priceTiers": [],
       "blocks": [
@@ -405,7 +439,11 @@
                   "unit": "m",
                   "unitCost": 1000,
                   "unitSale": 2000,
-                  "profile": { "x": 20, "y": 20, "barLength": 6000 }
+                  "profile": {
+                    "x": 20,
+                    "y": 20,
+                    "barLength": 6000
+                  }
                 },
                 {
                   "id": "metalon30",
@@ -413,7 +451,11 @@
                   "unit": "m",
                   "unitCost": 1600,
                   "unitSale": 3200,
-                  "profile": { "x": 30, "y": 30, "barLength": 6000 }
+                  "profile": {
+                    "x": 30,
+                    "y": 30,
+                    "barLength": 6000
+                  }
                 }
               ]
             },
@@ -448,7 +490,11 @@
       "name": "Placa em lona com quadro de ferro",
       "unitKind": "AREA",
       "unitPrice": 18000,
-      "measure": { "quantity": 1, "width": 2, "height": 1 },
+      "measure": {
+        "quantity": 1,
+        "width": 2,
+        "height": 1
+      },
       "unitAmount": 1,
       "priceTiers": [],
       "blocks": [
@@ -503,7 +549,9 @@
           "processId": "impressao-solvente",
           "name": "Impressão solvente",
           "sector": "Impressão",
-          "dependsOn": ["b03tn1zg"],
+          "dependsOn": [
+            "b03tn1zg"
+          ],
           "baseBlockId": "b03tn1zg",
           "setupMinutes": 10,
           "sectorHourCost": 2890,
@@ -629,7 +677,9 @@
           "processId": null,
           "name": "Pintura da estrutura",
           "sector": "Produção",
-          "dependsOn": ["bobjzerl"],
+          "dependsOn": [
+            "bobjzerl"
+          ],
           "baseBlockId": "bobjzerl",
           "setupMinutes": 10,
           "sectorHourCost": 1649,
@@ -695,7 +745,9 @@
           "processId": null,
           "name": "Acabamento lateral",
           "sector": "Produção",
-          "dependsOn": ["b04vhzp8"],
+          "dependsOn": [
+            "b04vhzp8"
+          ],
           "baseBlockId": "bobjzerl",
           "setupMinutes": 0,
           "sectorHourCost": 1649,
@@ -743,7 +795,10 @@
           "processId": "instalacao",
           "name": "Instalação",
           "sector": "Instalação",
-          "dependsOn": ["bgr83x2l", "b45etj80"],
+          "dependsOn": [
+            "bgr83x2l",
+            "b45etj80"
+          ],
           "baseBlockId": "bgr83x2l",
           "setupMinutes": 0,
           "sectorHourCost": 4200,
@@ -824,7 +879,11 @@
       "name": "Painel de ACM",
       "unitKind": "AREA",
       "unitPrice": null,
-      "measure": { "quantity": 1, "width": 3, "height": 1 },
+      "measure": {
+        "quantity": 1,
+        "width": 3,
+        "height": 1
+      },
       "unitAmount": 1,
       "priceTiers": [],
       "blocks": [
@@ -859,7 +918,9 @@
           "processId": null,
           "name": "Aplicação do ACM",
           "sector": "Produção",
-          "dependsOn": ["bhcfpb3c"],
+          "dependsOn": [
+            "bhcfpb3c"
+          ],
           "baseBlockId": "bhcfpb3c",
           "setupMinutes": 15,
           "sectorHourCost": 1649,
@@ -896,7 +957,11 @@
                   "unit": "chapa",
                   "unitCost": 59780,
                   "unitSale": 97600,
-                  "sheet": { "width": 1.22, "height": 5, "wholeSheets": false }
+                  "sheet": {
+                    "width": 1.22,
+                    "height": 5,
+                    "wholeSheets": false
+                  }
                 },
                 {
                   "id": "acm-preto",
@@ -904,7 +969,11 @@
                   "unit": "chapa",
                   "unitCost": 63440,
                   "unitSale": 103700,
-                  "sheet": { "width": 1.22, "height": 5, "wholeSheets": false }
+                  "sheet": {
+                    "width": 1.22,
+                    "height": 5,
+                    "wholeSheets": false
+                  }
                 }
               ]
             },
@@ -939,7 +1008,11 @@
       "name": "Fachada em ACM com letras",
       "unitKind": "AREA",
       "unitPrice": 65000,
-      "measure": { "quantity": 1, "width": 6, "height": 1.2 },
+      "measure": {
+        "quantity": 1,
+        "width": 6,
+        "height": 1.2
+      },
       "unitAmount": 1,
       "priceTiers": [],
       "blocks": [
@@ -995,7 +1068,9 @@
           "name": "Painel de ACM",
           "partProductId": "painel-acm",
           "sector": "Produção",
-          "dependsOn": ["bsds7u2y"],
+          "dependsOn": [
+            "bsds7u2y"
+          ],
           "baseBlockId": "bsds7u2y",
           "setupMinutes": 0,
           "sectorHourCost": 1649,
@@ -1021,7 +1096,9 @@
           "name": "Impressão solvente",
           "localName": "Adesivo das letras",
           "sector": "Impressão",
-          "dependsOn": ["bsds7u2y"],
+          "dependsOn": [
+            "bsds7u2y"
+          ],
           "baseBlockId": "bsds7u2y",
           "setupMinutes": 10,
           "sectorHourCost": 2890,
@@ -1121,7 +1198,10 @@
           "processId": null,
           "name": "Montagem da fachada",
           "sector": "Produção",
-          "dependsOn": ["b0hw7h6i", "b0met845"],
+          "dependsOn": [
+            "b0hw7h6i",
+            "b0met845"
+          ],
           "baseBlockId": "b0hw7h6i",
           "setupMinutes": 30,
           "sectorHourCost": 1649,
@@ -1167,7 +1247,9 @@
           "processId": "instalacao",
           "name": "Instalação",
           "sector": "Instalação",
-          "dependsOn": ["bzshdrcb"],
+          "dependsOn": [
+            "bzshdrcb"
+          ],
           "baseBlockId": "bzshdrcb",
           "setupMinutes": 0,
           "sectorHourCost": 4200,
@@ -1245,63 +1327,139 @@
     }
   },
   "resources": {
-    "mo-Criação": { "name": "Mão de obra · Criação" },
-    "mo-Impressão": { "name": "Mão de obra · Impressão" },
-    "mo-Produção": { "name": "Mão de obra · Produção" },
-    "mo-Instalação": { "name": "Mão de obra · Instalação" },
-    "mo-Gráfica": { "name": "Mão de obra · Gráfica" },
-    "couche300a3": { "name": "Couchê 300 g · A3" },
-    "couche300a4": { "name": "Couchê 300 g · A4" },
-    "clique": { "name": "Impressora digital · clique colorido" },
-    "solv4": { "name": "Impressora solvente · 4 passes" },
-    "solv6": { "name": "Impressora solvente · 6 passes" },
-    "lona440": { "name": "Lona 440 g" },
-    "lona380": { "name": "Lona 380 g" },
-    "adbranco": { "name": "Adesivo branco brilho" },
-    "adtransp": { "name": "Adesivo transparente" },
-    "perfurado": { "name": "Perfurado" },
-    "madeira": { "name": "Madeira de banner" },
-    "ponteira": { "name": "Ponteira" },
-    "cordao": { "name": "Cordão" },
-    "cola": { "name": "Cola de contato" },
-    "ilhos": { "name": "Ilhós nº 0" },
-    "lambrilho": { "name": "Laminação brilho" },
-    "lamfosco": { "name": "Laminação fosca" },
-    "parafuso": { "name": "Parafuso com bucha" },
-    "abracadeira": { "name": "Abraçadeira" },
-    "fitadf": { "name": "Fita dupla face" },
-    "mat:lona-440:v1": { "name": "Lona 440 · Marca X Branca" },
-    "mat:lona-440:v2": { "name": "Lona 440 · Marca X Preta" },
-    "mat:lona-440:v3": { "name": "Lona 440 · Marca Y Branca" },
-    "mat:mdf-10:v4": { "name": "MDF 10 mm · Marca Y Branco" },
-    "mat:mdf-10:v5": { "name": "MDF 10 mm · Marca Y Cru" },
-    "mat:mdf-15": { "name": "MDF 15 mm" },
-    "mat:ilhos": { "name": "Ilhós" },
-    "mat:metalon-50x30": { "name": "Metalon 50 × 30" },
-    "mat:metalon-40x40": { "name": "Metalon 40 × 40" },
-    "mat:tinta-sublimatica": { "name": "Tinta sublimática" }
+    "mo-Criação": {
+      "name": "Mão de obra · Criação"
+    },
+    "mo-Impressão": {
+      "name": "Mão de obra · Impressão"
+    },
+    "mo-Produção": {
+      "name": "Mão de obra · Produção"
+    },
+    "mo-Instalação": {
+      "name": "Mão de obra · Instalação"
+    },
+    "mo-Gráfica": {
+      "name": "Mão de obra · Gráfica"
+    },
+    "couche300a3": {
+      "name": "Couchê 300 g · A3"
+    },
+    "couche300a4": {
+      "name": "Couchê 300 g · A4"
+    },
+    "clique": {
+      "name": "Impressora digital · clique colorido"
+    },
+    "solv4": {
+      "name": "Impressora solvente · 4 passes"
+    },
+    "solv6": {
+      "name": "Impressora solvente · 6 passes"
+    },
+    "lona440": {
+      "name": "Lona 440 g"
+    },
+    "lona380": {
+      "name": "Lona 380 g"
+    },
+    "adbranco": {
+      "name": "Adesivo branco brilho"
+    },
+    "adtransp": {
+      "name": "Adesivo transparente"
+    },
+    "perfurado": {
+      "name": "Perfurado"
+    },
+    "madeira": {
+      "name": "Madeira de banner"
+    },
+    "ponteira": {
+      "name": "Ponteira"
+    },
+    "cordao": {
+      "name": "Cordão"
+    },
+    "cola": {
+      "name": "Cola de contato"
+    },
+    "ilhos": {
+      "name": "Ilhós nº 0"
+    },
+    "lambrilho": {
+      "name": "Laminação brilho"
+    },
+    "lamfosco": {
+      "name": "Laminação fosca"
+    },
+    "parafuso": {
+      "name": "Parafuso com bucha"
+    },
+    "abracadeira": {
+      "name": "Abraçadeira"
+    },
+    "fitadf": {
+      "name": "Fita dupla face"
+    },
+    "mat:lona-440:v1": {
+      "name": "Lona 440 · Marca X Branca"
+    },
+    "mat:lona-440:v2": {
+      "name": "Lona 440 · Marca X Preta"
+    },
+    "mat:lona-440:v3": {
+      "name": "Lona 440 · Marca Y Branca"
+    },
+    "mat:mdf-10:v4": {
+      "name": "MDF 10 mm · Marca Y Branco"
+    },
+    "mat:mdf-10:v5": {
+      "name": "MDF 10 mm · Marca Y Cru"
+    },
+    "mat:mdf-15": {
+      "name": "MDF 15 mm"
+    },
+    "mat:ilhos": {
+      "name": "Ilhós"
+    },
+    "mat:metalon-50x30": {
+      "name": "Metalon 50 × 30"
+    },
+    "mat:metalon-40x40": {
+      "name": "Metalon 40 × 40"
+    },
+    "mat:tinta-sublimatica": {
+      "name": "Tinta sublimática"
+    }
   },
   "cases": [
     {
       "productId": "banner",
-      "measure": { "quantity": 1, "width": 0.9, "height": 1.2 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.9,
+        "height": 1.2
+      },
       "expected": {
         "area": 1.08,
-        "cost": 3548,
-        "suggestedPrice": 8077,
+        "cost": 2791,
+        "suggestedPrice": 5744,
         "saleAmount": 1.08,
         "priceForMeasure": 4860,
-        "suggestedUnitPrice": 7479,
-        "margin": 27,
+        "suggestedUnitPrice": 5319,
+        "margin": 42.6,
         "blocks": [
           {
             "id": "bj8kt2ht",
             "name": "Impressão solvente",
-            "measure": { "quantity": 1, "width": 0.9, "height": 1.2 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 2414,
-            "sale": 5097,
+            "measure": {
+              "quantity": 1,
+              "width": 0.9,
+              "height": 1.2
+            },
+            "cost": 1932,
+            "sale": 3764,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1331,11 +1489,13 @@
           {
             "id": "bynfx2mz",
             "name": "Acabamento de banner",
-            "measure": { "quantity": 1, "width": 0.9, "height": 1.2 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 1134,
-            "sale": 2980,
+            "measure": {
+              "quantity": 1,
+              "width": 0.9,
+              "height": 1.2
+            },
+            "cost": 859,
+            "sale": 1980,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1385,15 +1545,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -1416,9 +1567,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 20,
-            "cost": 550,
-            "sale": 2000,
+            "quantity": 10,
+            "cost": 275,
+            "sale": 1000,
             "people": 1
           },
           {
@@ -1455,24 +1606,30 @@
     },
     {
       "productId": "banner",
-      "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
+      "measure": {
+        "quantity": 3,
+        "width": 2.5,
+        "height": 1.2
+      },
       "expected": {
         "area": 3,
-        "cost": 22123,
-        "suggestedPrice": 44162,
+        "cost": 21366,
+        "suggestedPrice": 41829,
         "saleAmount": 9,
         "priceForMeasure": 40500,
-        "suggestedUnitPrice": 4907,
-        "margin": 45.4,
+        "suggestedUnitPrice": 4648,
+        "margin": 47.2,
         "blocks": [
           {
             "id": "bj8kt2ht",
             "name": "Impressão solvente",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 16583,
-            "sale": 32703,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 16101,
+            "sale": 31370,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1502,11 +1659,13 @@
           {
             "id": "bynfx2mz",
             "name": "Acabamento de banner",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 5540,
-            "sale": 11459,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 5265,
+            "sale": 10459,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1556,15 +1715,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -1587,9 +1737,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 40,
-            "cost": 1100,
-            "sale": 4000,
+            "quantity": 30,
+            "cost": 825,
+            "sale": 3000,
             "people": 1
           },
           {
@@ -1626,24 +1776,30 @@
     },
     {
       "productId": "banner",
-      "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
+      "measure": {
+        "quantity": 500,
+        "width": 0.09,
+        "height": 0.05
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 207399,
-        "suggestedPrice": 619711,
+        "cost": 206642,
+        "suggestedPrice": 617378,
         "saleAmount": 2.25,
         "priceForMeasure": 10125,
-        "suggestedUnitPrice": 275427,
-        "margin": -1948.4,
+        "suggestedUnitPrice": 274390,
+        "margin": -1940.9,
         "blocks": [
           {
             "id": "bj8kt2ht",
             "name": "Impressão solvente",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 4507,
-            "sale": 9175,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 4025,
+            "sale": 7842,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1673,11 +1829,13 @@
           {
             "id": "bynfx2mz",
             "name": "Acabamento de banner",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 202892,
-            "sale": 610536,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 202617,
+            "sale": 609536,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1727,15 +1885,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -1758,9 +1907,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 5010,
-            "cost": 137692,
-            "sale": 501000,
+            "quantity": 5000,
+            "cost": 137417,
+            "sale": 500000,
             "people": 1
           },
           {
@@ -1797,24 +1946,30 @@
     },
     {
       "productId": "banner",
-      "measure": { "quantity": 1, "width": 0.3, "height": 4 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.3,
+        "height": 4
+      },
       "expected": {
         "area": 1.2,
-        "cost": 3495,
-        "suggestedPrice": 8046,
+        "cost": 2738,
+        "suggestedPrice": 5713,
         "saleAmount": 1.2,
         "priceForMeasure": 5400,
-        "suggestedUnitPrice": 6705,
-        "margin": 35.3,
+        "suggestedUnitPrice": 4761,
+        "margin": 49.3,
         "blocks": [
           {
             "id": "bj8kt2ht",
             "name": "Impressão solvente",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 2629,
-            "sale": 5516,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 2147,
+            "sale": 4183,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1844,11 +1999,13 @@
           {
             "id": "bynfx2mz",
             "name": "Acabamento de banner",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 866,
-            "sale": 2530,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 591,
+            "sale": 1530,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -1898,15 +2055,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -1929,9 +2077,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 20,
-            "cost": 550,
-            "sale": 2000,
+            "quantity": 10,
+            "cost": 275,
+            "sale": 1000,
             "people": 1
           },
           {
@@ -1968,24 +2116,30 @@
     },
     {
       "productId": "cartao",
-      "measure": { "quantity": 1000, "width": 0.05, "height": 0.09 },
+      "measure": {
+        "quantity": 1000,
+        "width": 0.05,
+        "height": 0.09
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 9786,
-        "suggestedPrice": 17985,
+        "cost": 9232,
+        "suggestedPrice": 16318,
         "saleAmount": 1000,
         "priceForMeasure": 22000,
-        "suggestedUnitPrice": 18,
-        "margin": 55.5,
+        "suggestedUnitPrice": 16,
+        "margin": 58,
         "blocks": [
           {
             "id": "b8ts2a1n",
             "name": "Impressão digital",
-            "measure": { "quantity": 1000, "width": 0.05, "height": 0.09 },
-            "setupCost": 417,
-            "setupSale": 1167,
-            "cost": 9237,
-            "sale": 15985,
+            "measure": {
+              "quantity": 1000,
+              "width": 0.05,
+              "height": 0.09
+            },
+            "cost": 8820,
+            "sale": 14818,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2035,11 +2189,13 @@
           {
             "id": "bna7y55m",
             "name": "Corte na guilhotina",
-            "measure": { "quantity": 1000, "width": 0.05, "height": 0.09 },
-            "setupCost": 137,
-            "setupSale": 500,
-            "cost": 549,
-            "sale": 2000,
+            "measure": {
+              "quantity": 1000,
+              "width": 0.05,
+              "height": 0.09
+            },
+            "cost": 412,
+            "sale": 1500,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2058,15 +2214,6 @@
           }
         ],
         "resourceSummary": [
-          {
-            "id": "mo-Gráfica",
-            "name": "Mão de obra · Gráfica",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 417,
-            "sale": 1167
-          },
           {
             "id": "couche300a3",
             "name": "Couchê 300 g · A3",
@@ -2090,9 +2237,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 20,
-            "cost": 549,
-            "sale": 2000,
+            "quantity": 15,
+            "cost": 412,
+            "sale": 1500,
             "people": 1
           }
         ],
@@ -2102,24 +2249,30 @@
     },
     {
       "productId": "cartao",
-      "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
+      "measure": {
+        "quantity": 3,
+        "width": 2.5,
+        "height": 1.2
+      },
       "expected": {
         "area": 3,
-        "cost": 966,
-        "suggestedPrice": 3167,
+        "cost": 412,
+        "suggestedPrice": 1500,
         "saleAmount": 3,
         "priceForMeasure": 105,
-        "suggestedUnitPrice": 1056,
-        "margin": -820,
+        "suggestedUnitPrice": 500,
+        "margin": -292.4,
         "blocks": [
           {
             "id": "b8ts2a1n",
             "name": "Impressão digital",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 417,
-            "setupSale": 1167,
-            "cost": 417,
-            "sale": 1167,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 0,
+            "sale": 0,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2169,11 +2322,13 @@
           {
             "id": "bna7y55m",
             "name": "Corte na guilhotina",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 137,
-            "setupSale": 500,
-            "cost": 549,
-            "sale": 2000,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 412,
+            "sale": 1500,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2192,15 +2347,6 @@
           }
         ],
         "resourceSummary": [
-          {
-            "id": "mo-Gráfica",
-            "name": "Mão de obra · Gráfica",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 417,
-            "sale": 1167
-          },
           {
             "id": "couche300a3",
             "name": "Couchê 300 g · A3",
@@ -2224,9 +2370,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 20,
-            "cost": 549,
-            "sale": 2000,
+            "quantity": 15,
+            "cost": 412,
+            "sale": 1500,
             "people": 1
           }
         ],
@@ -2236,24 +2382,30 @@
     },
     {
       "productId": "cartao",
-      "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
+      "measure": {
+        "quantity": 500,
+        "width": 0.09,
+        "height": 0.05
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 5376,
-        "suggestedPrice": 10576,
+        "cost": 4822,
+        "suggestedPrice": 8909,
         "saleAmount": 500,
         "priceForMeasure": 14000,
-        "suggestedUnitPrice": 21,
-        "margin": 61.6,
+        "suggestedUnitPrice": 18,
+        "margin": 65.6,
         "blocks": [
           {
             "id": "b8ts2a1n",
             "name": "Impressão digital",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 417,
-            "setupSale": 1167,
-            "cost": 4827,
-            "sale": 8576,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 4410,
+            "sale": 7409,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2303,11 +2455,13 @@
           {
             "id": "bna7y55m",
             "name": "Corte na guilhotina",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 137,
-            "setupSale": 500,
-            "cost": 549,
-            "sale": 2000,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 412,
+            "sale": 1500,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2326,15 +2480,6 @@
           }
         ],
         "resourceSummary": [
-          {
-            "id": "mo-Gráfica",
-            "name": "Mão de obra · Gráfica",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 417,
-            "sale": 1167
-          },
           {
             "id": "couche300a3",
             "name": "Couchê 300 g · A3",
@@ -2358,9 +2503,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 20,
-            "cost": 549,
-            "sale": 2000,
+            "quantity": 15,
+            "cost": 412,
+            "sale": 1500,
             "people": 1
           }
         ],
@@ -2370,24 +2515,30 @@
     },
     {
       "productId": "cartao",
-      "measure": { "quantity": 1, "width": 0.3, "height": 4 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.3,
+        "height": 4
+      },
       "expected": {
         "area": 1.2,
-        "cost": 966,
-        "suggestedPrice": 3167,
+        "cost": 412,
+        "suggestedPrice": 1500,
         "saleAmount": 1,
         "priceForMeasure": 35,
-        "suggestedUnitPrice": 3167,
-        "margin": -2660,
+        "suggestedUnitPrice": 1500,
+        "margin": -1077.1,
         "blocks": [
           {
             "id": "b8ts2a1n",
             "name": "Impressão digital",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 417,
-            "setupSale": 1167,
-            "cost": 417,
-            "sale": 1167,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 0,
+            "sale": 0,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2437,11 +2588,13 @@
           {
             "id": "bna7y55m",
             "name": "Corte na guilhotina",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 137,
-            "setupSale": 500,
-            "cost": 549,
-            "sale": 2000,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 412,
+            "sale": 1500,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2460,15 +2613,6 @@
           }
         ],
         "resourceSummary": [
-          {
-            "id": "mo-Gráfica",
-            "name": "Mão de obra · Gráfica",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 417,
-            "sale": 1167
-          },
           {
             "id": "couche300a3",
             "name": "Couchê 300 g · A3",
@@ -2492,9 +2636,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 20,
-            "cost": 549,
-            "sale": 2000,
+            "quantity": 15,
+            "cost": 412,
+            "sale": 1500,
             "people": 1
           }
         ],
@@ -2504,24 +2648,30 @@
     },
     {
       "productId": "quadro-metalon",
-      "measure": { "quantity": 1, "width": 2, "height": 1 },
+      "measure": {
+        "quantity": 1,
+        "width": 2,
+        "height": 1
+      },
       "expected": {
         "area": 2,
-        "cost": 9624,
-        "suggestedPrice": 24200,
+        "cost": 9074,
+        "suggestedPrice": 22200,
         "saleAmount": 1,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 24200,
+        "suggestedUnitPrice": 22200,
         "margin": null,
         "blocks": [
           {
             "id": "b4fo8gez",
             "name": "Estrutura soldada",
-            "measure": { "quantity": 1, "width": 2, "height": 1 },
-            "setupCost": 550,
-            "setupSale": 2000,
-            "cost": 9624,
-            "sale": 24200,
+            "measure": {
+              "quantity": 1,
+              "width": 2,
+              "height": 1
+            },
+            "cost": 9074,
+            "sale": 22200,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2551,16 +2701,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 110,
-            "cost": 3024,
-            "sale": 11000,
-            "people": 1
-          },
-          {
             "id": "metalon20",
             "name": "Metalon 20 × 20",
             "kind": "MATERIAL",
@@ -2568,6 +2708,16 @@
             "quantity": 6.6,
             "cost": 6600,
             "sale": 13200
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 90,
+            "cost": 2474,
+            "sale": 9000,
+            "people": 1
           }
         ],
         "fields": [],
@@ -2576,24 +2726,30 @@
     },
     {
       "productId": "quadro-metalon",
-      "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
+      "measure": {
+        "quantity": 3,
+        "width": 2.5,
+        "height": 1.2
+      },
       "expected": {
         "area": 3,
-        "cost": 34122,
-        "suggestedPrice": 84140,
+        "cost": 33572,
+        "suggestedPrice": 82140,
         "saleAmount": 3,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 28047,
+        "suggestedUnitPrice": 27380,
         "margin": null,
         "blocks": [
           {
             "id": "b4fo8gez",
             "name": "Estrutura soldada",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 550,
-            "setupSale": 2000,
-            "cost": 34122,
-            "sale": 84140,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 33572,
+            "sale": 82140,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2623,16 +2779,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 353,
-            "cost": 9702,
-            "sale": 35300,
-            "people": 1
-          },
-          {
             "id": "metalon20",
             "name": "Metalon 20 × 20",
             "kind": "MATERIAL",
@@ -2640,6 +2786,16 @@
             "quantity": 24.42,
             "cost": 24420,
             "sale": 48840
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 333,
+            "cost": 9152,
+            "sale": 33300,
+            "people": 1
           }
         ],
         "fields": [],
@@ -2648,24 +2804,30 @@
     },
     {
       "productId": "quadro-metalon",
-      "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
+      "measure": {
+        "quantity": 500,
+        "width": 0.09,
+        "height": 0.05
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 212265,
-        "suggestedPrice": 520000,
+        "cost": 211715,
+        "suggestedPrice": 518000,
         "saleAmount": 500,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 1040,
+        "suggestedUnitPrice": 1036,
         "margin": null,
         "blocks": [
           {
             "id": "b4fo8gez",
             "name": "Estrutura soldada",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 550,
-            "setupSale": 2000,
-            "cost": 212265,
-            "sale": 520000,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 211715,
+            "sale": 518000,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2695,16 +2857,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 2120,
-            "cost": 58265,
-            "sale": 212000,
-            "people": 1
-          },
-          {
             "id": "metalon20",
             "name": "Metalon 20 × 20",
             "kind": "MATERIAL",
@@ -2712,6 +2864,16 @@
             "quantity": 154,
             "cost": 154000,
             "sale": 308000
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 2100,
+            "cost": 57715,
+            "sale": 210000,
+            "people": 1
           }
         ],
         "fields": [],
@@ -2720,24 +2882,30 @@
     },
     {
       "productId": "quadro-metalon",
-      "measure": { "quantity": 1, "width": 0.3, "height": 4 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.3,
+        "height": 4
+      },
       "expected": {
         "area": 1.2,
-        "cost": 13555,
-        "suggestedPrice": 33820,
+        "cost": 13005,
+        "suggestedPrice": 31820,
         "saleAmount": 1,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 33820,
+        "suggestedUnitPrice": 31820,
         "margin": null,
         "blocks": [
           {
             "id": "b4fo8gez",
             "name": "Estrutura soldada",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 550,
-            "setupSale": 2000,
-            "cost": 13555,
-            "sale": 33820,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 13005,
+            "sale": 31820,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2767,16 +2935,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 149,
-            "cost": 4095,
-            "sale": 14900,
-            "people": 1
-          },
-          {
             "id": "metalon20",
             "name": "Metalon 20 × 20",
             "kind": "MATERIAL",
@@ -2784,6 +2942,16 @@
             "quantity": 9.46,
             "cost": 9460,
             "sale": 18920
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 129,
+            "cost": 3545,
+            "sale": 12900,
+            "people": 1
           }
         ],
         "fields": [],
@@ -2792,22 +2960,28 @@
     },
     {
       "productId": "placa-quadro",
-      "measure": { "quantity": 1, "width": 2, "height": 1 },
+      "measure": {
+        "quantity": 1,
+        "width": 2,
+        "height": 1
+      },
       "expected": {
         "area": 2,
-        "cost": 22875,
-        "suggestedPrice": 58719,
+        "cost": 21568,
+        "suggestedPrice": 54386,
         "saleAmount": 2,
         "priceForMeasure": 36000,
-        "suggestedUnitPrice": 29360,
-        "margin": 36.5,
+        "suggestedUnitPrice": 27193,
+        "margin": 40.1,
         "blocks": [
           {
             "id": "b03tn1zg",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -2829,11 +3003,13 @@
           {
             "id": "bobjzerl",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 1, "width": 2, "height": 1 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 9624,
-            "sale": 24200,
+            "measure": {
+              "quantity": 1,
+              "width": 2,
+              "height": 1
+            },
+            "cost": 9074,
+            "sale": 22200,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -2867,11 +3043,13 @@
           {
             "id": "bgr83x2l",
             "name": "Impressão solvente",
-            "measure": { "quantity": 1, "width": 2, "height": 1 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 4060,
-            "sale": 8304,
+            "measure": {
+              "quantity": 1,
+              "width": 2,
+              "height": 1
+            },
+            "cost": 3578,
+            "sale": 6971,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2901,11 +3079,13 @@
           {
             "id": "b04vhzp8",
             "name": "Pintura da estrutura",
-            "measure": { "quantity": 1, "width": 2, "height": 1 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 1991,
-            "sale": 5215,
+            "measure": {
+              "quantity": 1,
+              "width": 2,
+              "height": 1
+            },
+            "cost": 1716,
+            "sale": 4215,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -2935,9 +3115,11 @@
           {
             "id": "b45etj80",
             "name": "Acabamento lateral",
-            "measure": { "quantity": 1, "width": 2, "height": 1 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 2,
+              "height": 1
+            },
             "cost": 0,
             "sale": 0,
             "part": null,
@@ -2959,9 +3141,11 @@
           {
             "id": "bbjxre47",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -3003,15 +3187,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -3030,16 +3205,6 @@
             "sale": 6000
           },
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 144,
-            "cost": 3959,
-            "sale": 14400,
-            "people": 1
-          },
-          {
             "id": "tinta-esmalte",
             "name": "Esmalte sintético preto",
             "kind": "MATERIAL",
@@ -3047,6 +3212,16 @@
             "quantity": 0.33,
             "cost": 1056,
             "sale": 1815
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 114,
+            "cost": 3134,
+            "sale": 11400,
+            "people": 1
           },
           {
             "id": "mo-Instalação",
@@ -3074,22 +3249,28 @@
     },
     {
       "productId": "placa-quadro",
-      "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
+      "measure": {
+        "quantity": 3,
+        "width": 2.5,
+        "height": 1.2
+      },
       "expected": {
         "area": 3,
-        "cost": 64528,
-        "suggestedPrice": 154439,
+        "cost": 63221,
+        "suggestedPrice": 150106,
         "saleAmount": 9,
         "priceForMeasure": 162000,
-        "suggestedUnitPrice": 17160,
-        "margin": 60.2,
+        "suggestedUnitPrice": 16678,
+        "margin": 61,
         "blocks": [
           {
             "id": "b03tn1zg",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -3111,11 +3292,13 @@
           {
             "id": "bobjzerl",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 34122,
-            "sale": 84140,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 33572,
+            "sale": 82140,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -3149,11 +3332,13 @@
           {
             "id": "bgr83x2l",
             "name": "Impressão solvente",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 16583,
-            "sale": 32703,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 16101,
+            "sale": 31370,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -3183,11 +3368,13 @@
           {
             "id": "b04vhzp8",
             "name": "Pintura da estrutura",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 6623,
-            "sale": 16596,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 6348,
+            "sale": 15596,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -3217,9 +3404,11 @@
           {
             "id": "b45etj80",
             "name": "Acabamento lateral",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
             "cost": 0,
             "sale": 0,
             "part": null,
@@ -3241,9 +3430,11 @@
           {
             "id": "bbjxre47",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -3285,15 +3476,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -3312,16 +3494,6 @@
             "sale": 27000
           },
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 451.8,
-            "cost": 12418,
-            "sale": 45180,
-            "people": 1
-          },
-          {
             "id": "tinta-esmalte",
             "name": "Esmalte sintético preto",
             "kind": "MATERIAL",
@@ -3329,6 +3501,16 @@
             "quantity": 1.221,
             "cost": 3907,
             "sale": 6716
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 421.8,
+            "cost": 11593,
+            "sale": 42180,
+            "people": 1
           },
           {
             "id": "mo-Instalação",
@@ -3356,22 +3538,28 @@
     },
     {
       "productId": "placa-quadro",
-      "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
+      "measure": {
+        "quantity": 500,
+        "width": 0.09,
+        "height": 0.05
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 264278,
-        "suggestedPrice": 649525,
+        "cost": 262971,
+        "suggestedPrice": 645192,
         "saleAmount": 2.25,
         "priceForMeasure": 40500,
-        "suggestedUnitPrice": 288678,
-        "margin": -552.5,
+        "suggestedUnitPrice": 286752,
+        "margin": -549.3,
         "blocks": [
           {
             "id": "b03tn1zg",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -3393,11 +3581,13 @@
           {
             "id": "bobjzerl",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 212265,
-            "sale": 520000,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 211715,
+            "sale": 518000,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -3431,11 +3621,13 @@
           {
             "id": "bgr83x2l",
             "name": "Impressão solvente",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 4507,
-            "sale": 9175,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 4025,
+            "sale": 7842,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -3465,11 +3657,13 @@
           {
             "id": "b04vhzp8",
             "name": "Pintura da estrutura",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 40306,
-            "sale": 99350,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 40031,
+            "sale": 98350,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -3499,9 +3693,11 @@
           {
             "id": "b45etj80",
             "name": "Acabamento lateral",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
             "cost": 0,
             "sale": 0,
             "part": null,
@@ -3523,9 +3719,11 @@
           {
             "id": "bbjxre47",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -3567,15 +3765,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -3594,16 +3783,6 @@
             "sale": 6750
           },
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 2690,
-            "cost": 73931,
-            "sale": 269000,
-            "people": 1
-          },
-          {
             "id": "tinta-esmalte",
             "name": "Esmalte sintético preto",
             "kind": "MATERIAL",
@@ -3611,6 +3790,16 @@
             "quantity": 7.7,
             "cost": 24640,
             "sale": 42350
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 2660,
+            "cost": 73106,
+            "sale": 266000,
+            "people": 1
           },
           {
             "id": "mo-Instalação",
@@ -3638,22 +3827,28 @@
     },
     {
       "productId": "placa-quadro",
-      "measure": { "quantity": 1, "width": 0.3, "height": 4 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.3,
+        "height": 4
+      },
       "expected": {
         "area": 1.2,
-        "cost": 26118,
-        "suggestedPrice": 67378,
+        "cost": 24811,
+        "suggestedPrice": 63045,
         "saleAmount": 1.2,
         "priceForMeasure": 21600,
-        "suggestedUnitPrice": 56148,
-        "margin": -20.9,
+        "suggestedUnitPrice": 52538,
+        "margin": -14.9,
         "blocks": [
           {
             "id": "b03tn1zg",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -3675,11 +3870,13 @@
           {
             "id": "bobjzerl",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 13555,
-            "sale": 33820,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 13005,
+            "sale": 31820,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -3713,11 +3910,13 @@
           {
             "id": "bgr83x2l",
             "name": "Impressão solvente",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 2629,
-            "sale": 5516,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 2147,
+            "sale": 4183,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -3747,11 +3946,13 @@
           {
             "id": "b04vhzp8",
             "name": "Pintura da estrutura",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 275,
-            "setupSale": 1000,
-            "cost": 2734,
-            "sale": 7042,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 2459,
+            "sale": 6042,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -3781,9 +3982,11 @@
           {
             "id": "b45etj80",
             "name": "Acabamento lateral",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
             "cost": 0,
             "sale": 0,
             "part": null,
@@ -3805,9 +4008,11 @@
           {
             "id": "bbjxre47",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -3849,15 +4054,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -3876,16 +4072,6 @@
             "sale": 3600
           },
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 193.4,
-            "cost": 5315,
-            "sale": 19340,
-            "people": 1
-          },
-          {
             "id": "tinta-esmalte",
             "name": "Esmalte sintético preto",
             "kind": "MATERIAL",
@@ -3893,6 +4079,16 @@
             "quantity": 0.473,
             "cost": 1514,
             "sale": 2602
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 163.4,
+            "cost": 4490,
+            "sale": 16340,
+            "people": 1
           },
           {
             "id": "mo-Instalação",
@@ -3920,24 +4116,30 @@
     },
     {
       "productId": "painel-acm",
-      "measure": { "quantity": 1, "width": 3, "height": 1 },
+      "measure": {
+        "quantity": 1,
+        "width": 3,
+        "height": 1
+      },
       "expected": {
         "area": 3,
-        "cost": 75314,
-        "suggestedPrice": 139700,
+        "cost": 74352,
+        "suggestedPrice": 136200,
         "saleAmount": 3,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 46567,
+        "suggestedUnitPrice": 45400,
         "margin": null,
         "blocks": [
           {
             "id": "bhcfpb3c",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 1, "width": 3, "height": 1 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 12648,
-            "sale": 31600,
+            "measure": {
+              "quantity": 1,
+              "width": 3,
+              "height": 1
+            },
+            "cost": 12098,
+            "sale": 29600,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -3971,11 +4173,13 @@
           {
             "id": "bhdip6gp",
             "name": "Aplicação do ACM",
-            "measure": { "quantity": 1, "width": 3, "height": 1 },
-            "setupCost": 412,
-            "setupSale": 1500,
-            "cost": 62666,
-            "sale": 108100,
+            "measure": {
+              "quantity": 1,
+              "width": 3,
+              "height": 1
+            },
+            "cost": 62254,
+            "sale": 106600,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4015,16 +4219,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 245,
-            "cost": 6734,
-            "sale": 24500,
-            "people": 1
-          },
-          {
             "id": "acm-branco",
             "name": "ACM 3 mm branco · 1,22 × 5 m",
             "kind": "MATERIAL",
@@ -4032,6 +4226,16 @@
             "quantity": 1,
             "cost": 59780,
             "sale": 97600
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 210,
+            "cost": 5772,
+            "sale": 21000,
+            "people": 1
           },
           {
             "id": "metalon20",
@@ -4049,24 +4253,30 @@
     },
     {
       "productId": "painel-acm",
-      "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
+      "measure": {
+        "quantity": 3,
+        "width": 2.5,
+        "height": 1.2
+      },
       "expected": {
         "area": 3,
-        "cost": 131625,
-        "suggestedPrice": 259040,
+        "cost": 130663,
+        "suggestedPrice": 255540,
         "saleAmount": 9,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 28782,
+        "suggestedUnitPrice": 28393,
         "margin": null,
         "blocks": [
           {
             "id": "bhcfpb3c",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 34122,
-            "sale": 84140,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 33572,
+            "sale": 82140,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -4100,11 +4310,13 @@
           {
             "id": "bhdip6gp",
             "name": "Aplicação do ACM",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 412,
-            "setupSale": 1500,
-            "cost": 97503,
-            "sale": 174900,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 97091,
+            "sale": 173400,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4144,16 +4356,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 638,
-            "cost": 17535,
-            "sale": 63800,
-            "people": 1
-          },
-          {
             "id": "acm-branco",
             "name": "ACM 3 mm branco · 1,22 × 5 m",
             "kind": "MATERIAL",
@@ -4161,6 +4363,16 @@
             "quantity": 1.5,
             "cost": 89670,
             "sale": 146400
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 603,
+            "cost": 16573,
+            "sale": 60300,
+            "people": 1
           },
           {
             "id": "metalon20",
@@ -4178,24 +4390,30 @@
     },
     {
       "productId": "painel-acm",
-      "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
+      "measure": {
+        "quantity": 500,
+        "width": 0.09,
+        "height": 0.05
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 237189,
-        "suggestedPrice": 565240,
+        "cost": 236227,
+        "suggestedPrice": 561740,
         "saleAmount": 2.25,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 251218,
+        "suggestedUnitPrice": 249662,
         "margin": null,
         "blocks": [
           {
             "id": "bhcfpb3c",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 212265,
-            "sale": 520000,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 211715,
+            "sale": 518000,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -4229,11 +4447,13 @@
           {
             "id": "bhdip6gp",
             "name": "Aplicação do ACM",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 412,
-            "setupSale": 1500,
-            "cost": 24924,
-            "sale": 45240,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 24512,
+            "sale": 43740,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4273,16 +4493,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 2202.5,
-            "cost": 60532,
-            "sale": 220250,
-            "people": 1
-          },
-          {
             "id": "acm-branco",
             "name": "ACM 3 mm branco · 1,22 × 5 m",
             "kind": "MATERIAL",
@@ -4290,6 +4500,16 @@
             "quantity": 0.379,
             "cost": 22657,
             "sale": 36990
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 2167.5,
+            "cost": 59570,
+            "sale": 216750,
+            "people": 1
           },
           {
             "id": "metalon20",
@@ -4307,24 +4527,30 @@
     },
     {
       "productId": "painel-acm",
-      "measure": { "quantity": 1, "width": 0.3, "height": 4 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.3,
+        "height": 4
+      },
       "expected": {
         "area": 1.2,
-        "cost": 29901,
-        "suggestedPrice": 63320,
+        "cost": 28939,
+        "suggestedPrice": 59820,
         "saleAmount": 1.2,
         "priceForMeasure": null,
-        "suggestedUnitPrice": 52767,
+        "suggestedUnitPrice": 49850,
         "margin": null,
         "blocks": [
           {
             "id": "bhcfpb3c",
             "name": "Quadro de metalon",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 13555,
-            "sale": 33820,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 13005,
+            "sale": 31820,
             "part": {
               "productId": "quadro-metalon",
               "name": "Quadro de metalon",
@@ -4358,11 +4584,13 @@
           {
             "id": "bhdip6gp",
             "name": "Aplicação do ACM",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 412,
-            "setupSale": 1500,
-            "cost": 16346,
-            "sale": 29500,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 15934,
+            "sale": 28000,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4402,16 +4630,6 @@
         ],
         "resourceSummary": [
           {
-            "id": "mo-Produção",
-            "name": "Mão de obra · Produção",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 200,
-            "cost": 5496,
-            "sale": 20000,
-            "people": 1
-          },
-          {
             "id": "acm-branco",
             "name": "ACM 3 mm branco · 1,22 × 5 m",
             "kind": "MATERIAL",
@@ -4419,6 +4637,16 @@
             "quantity": 0.25,
             "cost": 14945,
             "sale": 24400
+          },
+          {
+            "id": "mo-Produção",
+            "name": "Mão de obra · Produção",
+            "kind": "LABOR",
+            "unit": "min",
+            "quantity": 165,
+            "cost": 4534,
+            "sale": 16500,
+            "people": 1
           },
           {
             "id": "metalon20",
@@ -4436,22 +4664,28 @@
     },
     {
       "productId": "fachada-acm",
-      "measure": { "quantity": 1, "width": 6, "height": 1.2 },
+      "measure": {
+        "quantity": 1,
+        "width": 6,
+        "height": 1.2
+      },
       "expected": {
         "area": 7.2,
-        "cost": 57977,
-        "suggestedPrice": 157609,
+        "cost": 55708,
+        "suggestedPrice": 149776,
         "saleAmount": 7.2,
         "priceForMeasure": 468000,
-        "suggestedUnitPrice": 21890,
-        "margin": 87.6,
+        "suggestedUnitPrice": 20802,
+        "margin": 88.1,
         "blocks": [
           {
             "id": "bsds7u2y",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -4473,11 +4707,13 @@
           {
             "id": "b0hw7h6i",
             "name": "Painel de ACM",
-            "measure": { "quantity": 1, "width": 6, "height": 1.2 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 28674,
-            "sale": 78380,
+            "measure": {
+              "quantity": 1,
+              "width": 6,
+              "height": 1.2
+            },
+            "cost": 27712,
+            "sale": 74880,
             "part": {
               "productId": "painel-acm",
               "name": "Painel de ACM",
@@ -4541,11 +4777,13 @@
           {
             "id": "b0met845",
             "name": "Adesivo das letras",
-            "measure": { "quantity": 1, "width": 6, "height": 1.2 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 13363,
-            "sale": 26429,
+            "measure": {
+              "quantity": 1,
+              "width": 6,
+              "height": 1.2
+            },
+            "cost": 12881,
+            "sale": 25096,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4575,11 +4813,13 @@
           {
             "id": "bzshdrcb",
             "name": "Montagem da fachada",
-            "measure": { "quantity": 1, "width": 6, "height": 1.2 },
-            "setupCost": 825,
-            "setupSale": 3000,
-            "cost": 8740,
-            "sale": 31800,
+            "measure": {
+              "quantity": 1,
+              "width": 6,
+              "height": 1.2
+            },
+            "cost": 7915,
+            "sale": 28800,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4599,9 +4839,11 @@
           {
             "id": "blk4ngz8",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -4643,15 +4885,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -4674,9 +4907,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 785,
-            "cost": 21574,
-            "sale": 78500,
+            "quantity": 720,
+            "cost": 19787,
+            "sale": 72000,
             "people": 1
           },
           {
@@ -4714,22 +4947,28 @@
     },
     {
       "productId": "fachada-acm",
-      "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
+      "measure": {
+        "quantity": 3,
+        "width": 2.5,
+        "height": 1.2
+      },
       "expected": {
         "area": 3,
-        "cost": 166127,
-        "suggestedPrice": 351743,
+        "cost": 163858,
+        "suggestedPrice": 343910,
         "saleAmount": 9,
         "priceForMeasure": 585000,
-        "suggestedUnitPrice": 39083,
-        "margin": 71.6,
+        "suggestedUnitPrice": 38212,
+        "margin": 72,
         "blocks": [
           {
             "id": "bsds7u2y",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -4751,11 +4990,13 @@
           {
             "id": "b0hw7h6i",
             "name": "Painel de ACM",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 131625,
-            "sale": 259040,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 130663,
+            "sale": 255540,
             "part": {
               "productId": "painel-acm",
               "name": "Painel de ACM",
@@ -4819,11 +5060,13 @@
           {
             "id": "b0met845",
             "name": "Adesivo das letras",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 16583,
-            "sale": 32703,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 16101,
+            "sale": 31370,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4853,11 +5096,13 @@
           {
             "id": "bzshdrcb",
             "name": "Montagem da fachada",
-            "measure": { "quantity": 3, "width": 2.5, "height": 1.2 },
-            "setupCost": 825,
-            "setupSale": 3000,
-            "cost": 10719,
-            "sale": 39000,
+            "measure": {
+              "quantity": 3,
+              "width": 2.5,
+              "height": 1.2
+            },
+            "cost": 9894,
+            "sale": 36000,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -4877,9 +5122,11 @@
           {
             "id": "blk4ngz8",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -4921,15 +5168,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -4952,9 +5190,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 1028,
-            "cost": 28254,
-            "sale": 102800,
+            "quantity": 963,
+            "cost": 26467,
+            "sale": 96300,
             "people": 1
           },
           {
@@ -4992,22 +5230,28 @@
     },
     {
       "productId": "fachada-acm",
-      "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
+      "measure": {
+        "quantity": 500,
+        "width": 0.09,
+        "height": 0.05
+      },
       "expected": {
         "area": 0.0045,
-        "cost": 252195,
-        "suggestedPrice": 607415,
+        "cost": 249926,
+        "suggestedPrice": 599582,
         "saleAmount": 2.25,
         "priceForMeasure": 146250,
-        "suggestedUnitPrice": 269962,
-        "margin": -72.4,
+        "suggestedUnitPrice": 266481,
+        "margin": -70.9,
         "blocks": [
           {
             "id": "bsds7u2y",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -5029,11 +5273,13 @@
           {
             "id": "b0hw7h6i",
             "name": "Painel de ACM",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 237189,
-            "sale": 565240,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 236227,
+            "sale": 561740,
             "part": {
               "productId": "painel-acm",
               "name": "Painel de ACM",
@@ -5097,11 +5343,13 @@
           {
             "id": "b0met845",
             "name": "Adesivo das letras",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 4507,
-            "sale": 9175,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 4025,
+            "sale": 7842,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -5131,11 +5379,13 @@
           {
             "id": "bzshdrcb",
             "name": "Montagem da fachada",
-            "measure": { "quantity": 500, "width": 0.09, "height": 0.05 },
-            "setupCost": 825,
-            "setupSale": 3000,
-            "cost": 3299,
-            "sale": 12000,
+            "measure": {
+              "quantity": 500,
+              "width": 0.09,
+              "height": 0.05
+            },
+            "cost": 2474,
+            "sale": 9000,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -5155,9 +5405,11 @@
           {
             "id": "blk4ngz8",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -5199,15 +5451,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -5230,9 +5473,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 2322.5,
-            "cost": 63831,
-            "sale": 232250,
+            "quantity": 2257.5,
+            "cost": 62044,
+            "sale": 225750,
             "people": 1
           },
           {
@@ -5270,22 +5513,28 @@
     },
     {
       "productId": "fachada-acm",
-      "measure": { "quantity": 1, "width": 0.3, "height": 4 },
+      "measure": {
+        "quantity": 1,
+        "width": 0.3,
+        "height": 4
+      },
       "expected": {
         "area": 1.2,
-        "cost": 41874,
-        "suggestedPrice": 97636,
+        "cost": 39605,
+        "suggestedPrice": 89803,
         "saleAmount": 1.2,
         "priceForMeasure": 78000,
-        "suggestedUnitPrice": 81363,
-        "margin": 46.3,
+        "suggestedUnitPrice": 74836,
+        "margin": 49.2,
         "blocks": [
           {
             "id": "bsds7u2y",
             "name": "Criação da arte",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 3000,
             "sale": 9000,
             "part": null,
@@ -5307,11 +5556,13 @@
           {
             "id": "b0hw7h6i",
             "name": "Painel de ACM",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 0,
-            "setupSale": 0,
-            "cost": 29901,
-            "sale": 63320,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 28939,
+            "sale": 59820,
             "part": {
               "productId": "painel-acm",
               "name": "Painel de ACM",
@@ -5375,11 +5626,13 @@
           {
             "id": "b0met845",
             "name": "Adesivo das letras",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 482,
-            "setupSale": 1333,
-            "cost": 2629,
-            "sale": 5516,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 2147,
+            "sale": 4183,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -5409,11 +5662,13 @@
           {
             "id": "bzshdrcb",
             "name": "Montagem da fachada",
-            "measure": { "quantity": 1, "width": 0.3, "height": 4 },
-            "setupCost": 825,
-            "setupSale": 3000,
-            "cost": 2144,
-            "sale": 7800,
+            "measure": {
+              "quantity": 1,
+              "width": 0.3,
+              "height": 4
+            },
+            "cost": 1319,
+            "sale": 4800,
             "part": null,
             "partSetupMinutes": 0,
             "lines": [
@@ -5433,9 +5688,11 @@
           {
             "id": "blk4ngz8",
             "name": "Instalação",
-            "measure": { "quantity": 1, "width": 0, "height": 0 },
-            "setupCost": 0,
-            "setupSale": 0,
+            "measure": {
+              "quantity": 1,
+              "width": 0,
+              "height": 0
+            },
             "cost": 4200,
             "sale": 12000,
             "part": null,
@@ -5477,15 +5734,6 @@
             "people": 1
           },
           {
-            "id": "mo-Impressão",
-            "name": "Mão de obra · Impressão",
-            "kind": "LABOR",
-            "unit": "min",
-            "quantity": 10,
-            "cost": 482,
-            "sale": 1333
-          },
-          {
             "id": "solv4",
             "name": "Impressora solvente · 4 passes",
             "kind": "MACHINE",
@@ -5508,9 +5756,9 @@
             "name": "Mão de obra · Produção",
             "kind": "LABOR",
             "unit": "min",
-            "quantity": 278,
-            "cost": 7640,
-            "sale": 27800,
+            "quantity": 213,
+            "cost": 5853,
+            "sale": 21300,
             "people": 1
           },
           {

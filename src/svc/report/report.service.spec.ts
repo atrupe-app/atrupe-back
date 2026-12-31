@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { chargeShares, ReportService } from './report.service';
+import {
+  DayRange,
+  inCalendarDays,
+} from '../../core/financial/utils/calendar-day';
 import { PrismaService } from 'nestjs-prisma';
 import { QuotationService } from '../../core/sale/quotation/quotation.service';
 import { OrderService } from '../../core/sale/order/order.service';
@@ -74,10 +78,7 @@ describe('ReportService', () => {
     }) =>
       (
         service as unknown as {
-          getFinancialDateRange: (f: unknown) => {
-            startDate: Date;
-            endDate: Date;
-          };
+          getFinancialDateRange: (f: unknown) => DayRange;
         }
       ).getFinancialDateRange(filters);
 
@@ -101,41 +102,68 @@ describe('ReportService', () => {
       expect(aprovadaEm31 >= startDate && aprovadaEm31 <= endDate).toBe(true);
     });
 
-    // O relatório financeiro filtra `dueDate`/`paidDate`, que são datas de
-    // calendário gravadas à meia-noite UTC — e não instantes como o
-    // `approvedAt` das vendas. Por isso a janela aqui fecha em UTC.
-    it('fecha a janela do relatório financeiro em UTC', () => {
-      const { startDate, endDate } = getFinancialDateRange({
-        startDate: '2026-08-01',
-        endDate: '2026-08-31',
-      });
-
-      expect(startDate.toISOString()).toBe('2026-08-01T00:00:00.000Z');
-      expect(endDate.toISOString()).toBe('2026-08-31T23:59:59.999Z');
+    // O relatório financeiro filtra `dueDate`/`paidDate` por dia de
+    // calendário (calendar-day.ts): a data sem hora vale pelo próprio dia, e
+    // a data com hora vale pelo dia de Brasília.
+    it('o período do relatório financeiro é guardado em dias', () => {
+      expect(
+        getFinancialDateRange({
+          startDate: '2026-08-01',
+          endDate: '2026-08-31',
+        }),
+      ).toEqual({ start: '2026-08-01', end: '2026-08-31' });
     });
 
     it('inclui a parcela do dia 1º e deixa de fora a do mês seguinte', () => {
-      const { startDate, endDate } = getFinancialDateRange({
+      const days = getFinancialDateRange({
         startDate: '2026-08-01',
         endDate: '2026-08-31',
       });
-      const venceNoDia1 = new Date('2026-08-01T00:00:00.000Z');
-      const venceNoDia1DeSetembro = new Date('2026-09-01T00:00:00.000Z');
 
-      expect(venceNoDia1 >= startDate && venceNoDia1 <= endDate).toBe(true);
-      expect(
-        venceNoDia1DeSetembro >= startDate && venceNoDia1DeSetembro <= endDate,
-      ).toBe(false);
+      expect(inCalendarDays(new Date('2026-08-01T00:00:00.000Z'), days)).toBe(
+        true,
+      );
+      expect(inCalendarDays(new Date('2026-09-01T00:00:00.000Z'), days)).toBe(
+        false,
+      );
     });
 
-    it('normaliza para o dia inteiro quando vem data com hora', () => {
-      const { startDate, endDate } = getFinancialDateRange({
-        startDate: '2026-08-01T03:00:00.000Z',
-        endDate: '2026-08-31T03:00:00.000Z',
+    it('a baixa das 21h30 fica no dia em que foi feita', () => {
+      const days = getFinancialDateRange({
+        startDate: '2026-08-01',
+        endDate: '2026-08-31',
       });
 
-      expect(startDate.toISOString()).toBe('2026-08-01T00:00:00.000Z');
-      expect(endDate.toISOString()).toBe('2026-08-31T23:59:59.999Z');
+      // 21h30 do dia 31/08 em Brasília
+      expect(inCalendarDays(new Date('2026-09-01T00:30:00.000Z'), days)).toBe(
+        true,
+      );
+      // 21h30 do dia 31/07 em Brasília
+      expect(inCalendarDays(new Date('2026-08-01T00:30:00.000Z'), days)).toBe(
+        false,
+      );
+    });
+
+    it('normaliza para o dia quando vem data com hora', () => {
+      expect(
+        getFinancialDateRange({
+          startDate: '2026-08-01T03:00:00.000Z',
+          endDate: '2026-08-31T03:00:00.000Z',
+        }),
+      ).toEqual({ start: '2026-08-01', end: '2026-08-31' });
+    });
+
+    it('sem período, o relatório financeiro usa o mês corrente de Brasília', () => {
+      // 21h30 do dia 31/08 em Brasília: no relógio do servidor já é setembro
+      jest.useFakeTimers().setSystemTime(new Date('2026-09-01T00:30:00.000Z'));
+      try {
+        expect(getFinancialDateRange({})).toEqual({
+          start: '2026-08-01',
+          end: '2026-08-31',
+        });
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

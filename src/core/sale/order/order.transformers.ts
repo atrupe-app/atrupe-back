@@ -1,3 +1,4 @@
+import { chosenMaterialsOf } from '../quotation/quotation-pdf.transformers';
 import { parseSpot } from '../../rental/rental-product';
 import { itemProductName, itemValuesOf } from '../quotation/item-origin';
 import { SheetCountPaper } from '../../material/sheet-count';
@@ -102,6 +103,10 @@ type QuotationProductRaw = {
   materialVariation?: { brand: string; color: string } | null;
   // A variação e o papel dela (Papéis no LITE)
   variation?: { name: string; paper: SheetCountPaper | null } | null;
+  // As escolhas da composição, o retrato dela e as linhas do item
+  composition?: unknown;
+  snapshot?: { data: unknown } | null;
+  lines?: { id: string; name: string; sector: string; tags: unknown }[];
   description: string | null;
   allowEditDescription: boolean;
   allowEditValues: boolean;
@@ -299,6 +304,14 @@ export function transformOrderDeliveryInfo(
   };
 }
 
+/** O resumo das escolhas; no item montado na hora, os materiais escolhidos. */
+const choicesOf = (qp: QuotationProductRaw): string[] => {
+  const summary = (qp.composition as { summary?: unknown } | null)?.summary;
+  return Array.isArray(summary) && summary.length
+    ? (summary as string[])
+    : chosenMaterialsOf(qp.snapshot);
+};
+
 export function transformOrderItem(qp: QuotationProductRaw) {
   // O item sem produto (material, montado na hora) tem o valor nele mesmo
   const { unitValue, totalValue } = itemValuesOf(qp);
@@ -330,6 +343,15 @@ export function transformOrderItem(qp: QuotationProductRaw) {
     // uma contagem por parte impressa; sheetCount é a primeira
     sheetCount: itemPrintCounts(qp)[0] ?? null,
     sheetCounts: itemPrintCounts(qp),
+    // O que o vendedor escolheu e o que acrescentou no item: a tela da O.S.
+    // não mostrava, e o pedido ficava sem a cor e sem o processo (31/12/2026)
+    choices: choicesOf(qp),
+    lines: (qp.lines ?? []).map(({ id, name, sector, tags }) => ({
+      id,
+      name,
+      sector,
+      tags: Array.isArray(tags) ? (tags as string[]) : [],
+    })),
     // A locação na O.S. (área 14): o período, para o contrato e o Renovar
     rental:
       qp.product?.structure === 'RENTAL'

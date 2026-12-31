@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { AssemblyResource } from './assembly-resource.service';
 import {
   EQUIPMENT_SECTOR_LABOR,
+  WHOLE_MATERIAL_ONLY_SINGLE,
   LineRow,
   findByName,
   integerCheck,
@@ -441,6 +442,61 @@ describe('linhas da composição: campos e motor', () => {
       minimum: 2,
     });
     expect(engine.options[0]).not.toHaveProperty('perUnit');
+  });
+
+  // O material inteiro, com as variações (31/12/2026)
+  describe('o material com marca e cor', () => {
+    const variation = (id: string, brand: string, color: string) =>
+      resource(`material:acm:${id}`, 'm²', { brand, color });
+    const variations = [
+      variation('v-1', '3M', 'Branco'),
+      variation('v-2', '3M', 'Preto'),
+    ];
+    const whole = new Map(
+      [resource('material:acm', 'm²', { variations }), ...variations].map(
+        (item) => [item.resourceId, item],
+      ),
+    );
+    const lineOf = (resourceId: string, mode: 'SINGLE' | 'CHOOSE' = 'SINGLE') =>
+      toEngineLine(
+        row({ mode, options: [{ ...row().options[0], resourceId }] }),
+        whole,
+      );
+
+    it('no recurso único vira a escolha das variações na venda', () => {
+      expect(lineOf('material:acm')).toMatchObject({
+        mode: 'CHOOSE',
+        selectedId: 'o-1:v-1',
+        variationsOf: whole.get('material:acm')!.name,
+        options: [
+          { id: 'o-1:v-1', resourceId: 'material:acm:v-1', color: 'Branco' },
+          { id: 'o-1:v-2', resourceId: 'material:acm:v-2', color: 'Preto' },
+        ],
+      });
+    });
+
+    it('a variação fixada na composição continua fixa', () => {
+      const fixed = lineOf('material:acm:v-2');
+      expect(fixed).toMatchObject({ mode: 'SINGLE' });
+      expect(fixed.options).toHaveLength(1);
+      expect(fixed.variationsOf).toBeUndefined();
+    });
+
+    it('na escolha e na lista, o material inteiro é recusado', () => {
+      expect(
+        message(() =>
+          newLineData(
+            {
+              name: 'Chapa',
+              kind: 'MATERIAL',
+              mode: 'CHOOSE',
+              resourceIds: ['material:acm'],
+            } as CreateLineDto,
+            context({ resources: whole }),
+          ),
+        ),
+      ).toBe(WHOLE_MATERIAL_ONLY_SINGLE);
+    });
   });
 });
 

@@ -2128,12 +2128,6 @@ export class ProductAssemblyService {
       },
       variation,
       0,
-      (block) => {
-        const sector = builder.labor.get(block.id);
-        return sector
-          ? { id: `labor:${sector.id}`, name: `Mão de obra · ${sector.name}` }
-          : { id: `labor:${block.id}`, name: 'Mão de obra' };
-      },
     );
   }
 
@@ -2211,8 +2205,6 @@ export class ProductAssemblyService {
         processInactive: block.processInactive,
         partInactive: block.partInactive,
         measure: measureMm(block.measure),
-        setupCost: block.setupCost,
-        setupSale: block.setupSale,
         cost: block.cost,
         sale: block.sale,
         part: block.part,
