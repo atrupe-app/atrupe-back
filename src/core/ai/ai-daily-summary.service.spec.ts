@@ -226,20 +226,75 @@ describe('AiDailySummaryService', () => {
         resource !== 'register:client',
     );
 
-    const result = await service.summary(user, new Set(['ai_assistant']), now);
+    const result = await service.summary(
+      user,
+      new Set(['ai_assistant', 'sectors_configuration']),
+      now,
+    );
 
     // Sem produto, o primeiro orçamento ainda não aparece
     expect(result.items.map((item) => item.key)).toEqual(['setup_products']);
     expect(result.items[0]).toEqual(
       expect.objectContaining({
         tone: 'info',
-        href: '/configuracoes/produtos',
+        // A conta nasce sem produtos: eles entram ao ativar um setor
+        href: '/configuracoes/empresa-e-sistema/setores',
       }),
     );
     expect(result.attention).toBe(0);
     expect(prisma.client.count).not.toHaveBeenCalled();
     expect(prisma.product.count).toHaveBeenCalledWith({
       where: { companyId: 'company-1' },
+    });
+  });
+
+  it.each([
+    ['sem a permissão de Setores', ['sectors_configuration'], false],
+    ['sem Setores no plano', [], true],
+  ])('conta sem produto, %s: só a frase', async (_case, features, edit) => {
+    const { service, abacService } = makeService({ products: 0 });
+    abacService.hasPermission.mockImplementation(
+      async (_user: unknown, action: string, resource: string) =>
+        resource === 'company_settings:sectors'
+          ? edit && action === 'edit'
+          : true,
+    );
+
+    const result = await service.summary(user, new Set(features), now);
+
+    expect(result.items.map((item) => item.key)).toEqual(['setup_products']);
+    expect(result.items[0].detail).toContain('Peça ao administrador');
+    expect(result.items[0]).not.toHaveProperty('href');
+    expect(result.items[0]).not.toHaveProperty('ask');
+  });
+
+  it('quem ativa setores vê o passo mesmo sem criar produto', async () => {
+    const { service, abacService } = makeService({ products: 0 });
+    abacService.hasPermission.mockImplementation(
+      async (_user: unknown, _action: string, resource: string) =>
+        resource === 'company_settings:sectors',
+    );
+
+    const result = await service.summary(
+      user,
+      new Set(['sectors_configuration']),
+      now,
+    );
+
+    expect(result.items.map((item) => item.key)).toEqual(['setup_products']);
+    expect(result.items[0].href).toBe(
+      '/configuracoes/empresa-e-sistema/setores',
+    );
+  });
+
+  it('o cliente de exemplo da conta nova não conta como cadastro', async () => {
+    const { service, prisma } = makeService({ clients: 0 });
+
+    const result = await service.summary(user, new Set(['ai_assistant']), now);
+
+    expect(result.items.map((item) => item.key)).toEqual(['setup_clients']);
+    expect(prisma.client.count).toHaveBeenCalledWith({
+      where: { companyId: 'company-1', NOT: { name: 'Cliente Exemplo' } },
     });
   });
 
