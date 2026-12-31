@@ -111,7 +111,10 @@ export function toMaterialResponse(material: MaterialRow, view: MaterialView) {
     directSale: material.directSale,
     productionMaterial: material.productionMaterial,
     priceRule: material.priceRule,
-    ...(view.values ? moneyOf(material) : {}),
+    ...(view.values
+      ? // A margem do preço variável, para o cadastro abrir com ela (31/12/2026)
+        { ...moneyOf(material), desiredMargin: material.desiredMargin }
+      : {}),
     variations: material.variations.map((variation) =>
       toVariationResponse(variation, view),
     ),

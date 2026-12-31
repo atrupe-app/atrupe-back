@@ -68,6 +68,7 @@ describe('resposta do material', () => {
       directSale: false,
       productionMaterial: true,
       priceRule: 'FIXED',
+      desiredMargin: null,
       cost: 1850,
       price: null,
       margin: null,
