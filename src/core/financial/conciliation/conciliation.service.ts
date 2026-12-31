@@ -18,6 +18,12 @@ import { differenceKindOf, differenceSuggestionOf } from './difference-kind';
 import { attachPaidTitle } from '../cash-control/paid-title';
 import { ModuleRef } from '@nestjs/core';
 import { releaseHeldSales } from 'src/core/sale/quotation/payment-hold';
+import {
+  recordSplit,
+  splitInstallment,
+  undoSplit,
+  type SplitResult,
+} from '../utils/installment-split';
 import { OfxError, businessDaysBetween, parseOfx } from './ofx';
 import { PdfPasswordError, readPdf } from './card-invoice/pdf-text';
 import {
@@ -82,6 +88,12 @@ const addDays = (day: string, days: number) => {
 /** O dia (AAAA-MM-DD) da coluna DATE do extrato. */
 const lineDay = (date: Date) => date.toISOString().slice(0, 10);
 
+/** O nome da linha que baixou mais de uma conta diz quantas foram a mais. */
+const withExtras = (name: string | null, extras: number) =>
+  name && extras > 0
+    ? `${name} · mais ${extras} ${extras === 1 ? 'conta' : 'contas'}`
+    : name;
+
 /** O valor esperado de uma parcela, em centavos: o dela mais o acréscimo. */
 const expectedCents = (installment: {
   amount: number;
@@ -93,6 +105,11 @@ const INSTALLMENT_TO_SETTLE = {
   additionalFee: true,
   status: true,
   paymentConditionId: true,
+} as const;
+
+/** O que a baixa exige do título, conferido antes de baixar a primeira conta. */
+const TITLE_TO_SETTLE = {
+  select: { natureId: true, subCategoryId: true, description: true },
 } as const;
 
 /** O que o sistema tem e o extrato pode casar: lançamento ou parcela prevista. */
@@ -167,6 +184,7 @@ export class ConciliationService {
         transactionId: true,
         receivableInstallmentId: true,
         payableInstallmentId: true,
+        extraTransactionIds: true,
       },
     });
     return new Set(
@@ -175,6 +193,8 @@ export class ConciliationService {
           row.transactionId,
           row.receivableInstallmentId,
           row.payableInstallmentId,
+          // "Pagar mais de uma conta": os lançamentos das outras contas
+          ...(row.extraTransactionIds ?? []),
         ].filter((id): id is string => !!id),
       ),
     );
@@ -798,13 +818,19 @@ export class ConciliationService {
           },
           orderBy: [{ date: 'asc' }, { importedAt: 'asc' }],
         });
+    // Com "Pagar mais de uma conta", os lançamentos das outras contas também
     const transactionIds = lines
-      .map((line) => line.transactionId)
+      .flatMap((line) => [line.transactionId, ...line.extraTransactionIds])
       .filter((id): id is string => !!id);
     const linkedRows = transactionIds.length
       ? await this.prisma.transaction.findMany({
           where: { id: { in: transactionIds } },
-          select: { id: true, description: true, subCategoryId: true },
+          select: {
+            id: true,
+            description: true,
+            subCategoryId: true,
+            amount: true,
+          },
         })
       : [];
     const names = new Map(linkedRows.map((row) => [row.id, row.description]));
@@ -815,11 +841,24 @@ export class ConciliationService {
     );
     const spent = new Map<string, number>();
     if (account.kind === 'CREDIT') {
+      const amountOf = new Map(
+        linkedRows.map((row) => [row.id, Math.abs(row.amount)]),
+      );
       for (const line of lines) {
         if (line.amount >= 0 || !line.transactionId) continue;
         if (line.status !== 'MATCHED' && line.status !== 'CREATED') continue;
+        // A compra que pagou mais de uma conta: cada conta soma na categoria
+        // dela, e o resto da linha fica com a primeira
+        let rest = -line.amount;
+        for (const extraId of line.extraTransactionIds) {
+          const value = Math.min(amountOf.get(extraId) ?? 0, rest);
+          if (!value) continue;
+          const extraKey = categoryOf.get(extraId) ?? '';
+          spent.set(extraKey, (spent.get(extraKey) ?? 0) + value);
+          rest -= value;
+        }
         const key = categoryOf.get(line.transactionId) ?? '';
-        spent.set(key, (spent.get(key) ?? 0) - line.amount);
+        spent.set(key, (spent.get(key) ?? 0) + rest);
       }
     }
     const spentNames = spent.size
@@ -987,7 +1026,10 @@ export class ConciliationService {
         receivableInstallmentId: line.receivableInstallmentId,
         payableInstallmentId: line.payableInstallmentId,
         matchedWith: line.transactionId
-          ? (names.get(line.transactionId) ?? null)
+          ? withExtras(
+              names.get(line.transactionId) ?? null,
+              line.extraTransactionIds?.length ?? 0,
+            )
           : (installmentNames.get(
               line.receivableInstallmentId ?? line.payableInstallmentId ?? '',
             ) ?? null),
@@ -1021,9 +1063,13 @@ export class ConciliationService {
     if (!invoice) return;
     const lines = await this.prisma.bankStatementLine.findMany({
       where: { bankAccountId, importId, transactionId: { not: null } },
-      select: { transactionId: true },
+      select: { transactionId: true, extraTransactionIds: true },
     });
-    const ids = lines.map((row) => row.transactionId as string);
+    // "Pagar mais de uma conta": as outras contas da linha vão junto
+    const ids = lines.flatMap((row) => [
+      row.transactionId as string,
+      ...(row.extraTransactionIds ?? []),
+    ]);
     if (!ids.length) return;
     const where = {
       bankAccountId,
@@ -1547,6 +1593,7 @@ export class ConciliationService {
         transactionId: null,
         receivableInstallmentId: null,
         payableInstallmentId: null,
+        extraTransactionIds: [],
         matchedAt: null,
         matchedByName: null,
         matchReason: null,
@@ -2022,7 +2069,19 @@ export class ConciliationService {
         differenceSuggestion:
           value === row.amount ? null : value > row.amount ? more : less,
       }));
-    return { kind, lineAmount: value, items };
+    // As duas sugestões (a mais e a menos) também vão soltas: com mais de
+    // uma conta marcada, a diferença é a da soma, e a tela escolhe a certa
+    return {
+      kind,
+      lineAmount: value,
+      items,
+      suggestions: { more, less },
+      // O nome da diferença em cada sentido, mesmo sem categoria na empresa
+      labels: {
+        more: differenceKindOf(kind, 1)?.label ?? null,
+        less: differenceKindOf(kind, -1)?.label ?? null,
+      },
+    };
   }
 
   /**
@@ -2031,6 +2090,15 @@ export class ConciliationService {
    * que vale é o do extrato; a diferença para o valor da conta vira a
    * "Diferença no pagamento" (juros, multa, desconto), com a natureza e a
    * categoria escolhidas, e não muda o valor da conta.
+   *
+   * Dois destinos a mais (Maicol, 31/12/2026), para quem quer o valor no
+   * lugar certo; o caminho de cima continua sendo o padrão:
+   * - "Pagar mais de uma conta": o mesmo lançamento do extrato baixa várias
+   *   contas (o PIX de R$ 300 que paga duas contas de R$ 150). A diferença
+   *   que sobrar vai com a última;
+   * - "Ficou devendo": o extrato é menor que as contas (R$ 80 de uma conta
+   *   de R$ 100). A última conta é baixada pelo que foi pago e o resto
+   *   continua em aberto, numa parcela nova do mesmo título.
    */
   async settle(
     companyId: string,
@@ -2048,24 +2116,85 @@ export class ConciliationService {
           : 'O crédito do extrato baixa uma conta a receber',
       );
     }
-    const installment =
-      dto.kind === 'payable'
-        ? await this.prisma.payableInstallment.findFirst({
-            where: { id: dto.installmentId, payable: { companyId } },
-            select: INSTALLMENT_TO_SETTLE,
-          })
-        : await this.prisma.receivableInstallment.findFirst({
-            where: { id: dto.installmentId, receivable: { companyId } },
-            select: INSTALLMENT_TO_SETTLE,
-          });
-    if (!installment) throw new NotFoundException('Conta não encontrada');
-    if (installment.status !== 'PENDING' && installment.status !== 'OVERDUE') {
-      bad('Esta conta já foi baixada ou cancelada');
+    // A primeira conta e as outras, sem repetir
+    const ids = [
+      ...new Set([dto.installmentId, ...(dto.extraInstallmentIds ?? [])]),
+    ];
+    const accounts: {
+      id: string;
+      value: number;
+      paymentConditionId: string | null;
+    }[] = [];
+    for (const installmentId of ids) {
+      const installment =
+        dto.kind === 'payable'
+          ? await this.prisma.payableInstallment
+              .findFirst({
+                where: { id: installmentId, payable: { companyId } },
+                select: { ...INSTALLMENT_TO_SETTLE, payable: TITLE_TO_SETTLE },
+              })
+              .then((row) => row && { ...row, title: row.payable })
+          : await this.prisma.receivableInstallment
+              .findFirst({
+                where: { id: installmentId, receivable: { companyId } },
+                select: {
+                  ...INSTALLMENT_TO_SETTLE,
+                  receivable: TITLE_TO_SETTLE,
+                },
+              })
+              .then((row) => row && { ...row, title: row.receivable });
+      if (!installment) throw new NotFoundException('Conta não encontrada');
+      if (
+        installment.status !== 'PENDING' &&
+        installment.status !== 'OVERDUE'
+      ) {
+        bad('Esta conta já foi baixada ou cancelada');
+      }
+      // A baixa recusa o título sem natureza e categoria. Conferido aqui,
+      // antes de qualquer baixa: com várias contas, a recusa no meio do
+      // caminho deixava as primeiras baixadas e desfeitas em seguida
+      if (!installment.title?.natureId || !installment.title?.subCategoryId) {
+        bad(
+          `A conta "${installment.title?.description || 'sem descrição'}" está sem natureza e categoria: complete o título antes de baixar`,
+        );
+      }
+      accounts.push({
+        id: installmentId,
+        // O valor da conta é o da parcela com o acréscimo: sem ele, a conta
+        // com juros combinados virava "diferença" mesmo quando o extrato batia
+        value: expectedCents(installment),
+        paymentConditionId: installment.paymentConditionId,
+      });
     }
-    // O valor da conta é o da parcela com o acréscimo: sem ele, a conta com
-    // juros combinados virava "diferença" mesmo quando o extrato batia
-    const value = expectedCents(installment);
-    const difference = Math.abs(line.amount) - value;
+    const last = accounts[accounts.length - 1];
+    const total = accounts.reduce((sum, account) => sum + account.value, 0);
+    const lineValue = Math.abs(line.amount);
+    // "Ficou devendo": o que o extrato não cobriu fica em aberto na última
+    const owed = dto.owing ? total - lineValue : 0;
+    if (dto.owing) {
+      if (owed <= 0) {
+        bad('O extrato cobre as contas escolhidas: não ficou valor devendo');
+      }
+      if (owed >= last.value) {
+        bad('O valor do extrato não chega à última conta marcada: desmarque-a');
+      }
+      // A folha tem a regra dela (o salário pago fecha a folha)
+      if (dto.kind === 'payable') {
+        const payroll = await this.prisma.payable.findFirst({
+          where: {
+            employeeId: { not: null },
+            installments: { some: { id: last.id } },
+          },
+          select: { id: true },
+        });
+        if (payroll) {
+          bad(
+            'A conta da folha de pagamento não aceita pagamento parcial pela conciliação',
+          );
+        }
+      }
+    }
+    const difference = dto.owing ? 0 : lineValue - total;
     // A diferença identificada sozinha (31/12/2026): sem natureza e
     // categoria informadas, vale a categoria padrão da empresa para juros
     // ou desconto. Só pede à pessoa quando a empresa não tem essa categoria
@@ -2083,6 +2212,25 @@ export class ConciliationService {
         differenceNatureId = suggestion!.natureId;
         differenceCategoryId = suggestion!.categoryId;
       }
+      // Conferidas aqui, antes de qualquer baixa: a baixa só as confere na
+      // conta que leva a diferença, que é a última
+      const category = await this.prisma.subCategory.findFirst({
+        where: {
+          id: differenceCategoryId,
+          natureId: differenceNatureId,
+          isActive: true,
+          nature: { companyId, isActive: true },
+        },
+        select: { nature: { select: { level1: true } } },
+      });
+      if (!category) {
+        bad('A natureza ou a categoria da diferença não foi encontrada');
+      }
+      if (differenceKind && category!.nature.level1 !== differenceKind.level1) {
+        bad(
+          `Esta diferença é ${differenceKind.level1 === '01' ? 'receita' : 'despesa'}: escolha uma natureza desse tipo`,
+        );
+      }
       await this.moduleRef
         .get(PlanControlService, { strict: false })
         .enforceFeature(companyId, 'payment_difference');
@@ -2090,69 +2238,221 @@ export class ConciliationService {
     // A forma da baixa: a da conta, se o banco do extrato a aceita; senão a
     // padrão do banco. Só a que baixa na hora: o extrato é dinheiro que já
     // passou pela conta
-    const config = await this.cashConfig(
-      line.bankAccountId,
-      dto.kind,
-      installment.paymentConditionId,
-    );
-    if (!config) {
-      bad(
-        `Esta conta não tem forma de pagamento que ${dto.kind === 'payable' ? 'pague' : 'receba'} na hora: configure em Bancos e contas`,
+    const forms: string[] = [];
+    for (const account of accounts) {
+      const config = await this.cashConfig(
+        line.bankAccountId,
+        dto.kind,
+        account.paymentConditionId,
       );
+      if (!config) {
+        bad(
+          `Esta conta não tem forma de pagamento que ${dto.kind === 'payable' ? 'pague' : 'receba'} na hora: configure em Bancos e contas`,
+        );
+      }
+      forms.push(config!.paymentConditionId);
     }
     const day = lineDay(line.date);
-    const payment = {
-      amount: value,
-      // O meio do dia do extrato, como nas outras baixas da conciliação: a
-      // data sem hora caía na véspera no horário do Brasil, e o caixa e o
-      // lançamento da diferença iam para o dia anterior
-      paidDate: `${day}T12:00:00.000Z`,
-      paymentConditionId: config!.paymentConditionId,
-      bankAccountId: line.bankAccountId,
-      ...(difference !== 0
-        ? { difference, differenceNatureId, differenceCategoryId }
-        : {}),
-    };
-    if (dto.kind === 'payable') {
-      await this.moduleRef
-        .get(PayableService, { strict: false })
-        .payInstallment(dto.installmentId, payment, actor.id, actor.name);
-    } else {
-      await this.moduleRef
-        .get(ReceivableService, { strict: false })
-        .payInstallment(dto.installmentId, payment, actor.id, actor.name);
+    // O meio do dia do extrato, como nas outras baixas da conciliação: a
+    // data sem hora caía na véspera no horário do Brasil, e o caixa e o
+    // lançamento da diferença iam para o dia anterior
+    const paidDate = `${day}T12:00:00.000Z`;
+    const done: string[] = [];
+    let split: SplitResult | null = null;
+    // A conta que está sendo baixada agora
+    let current: string | null = null;
+    try {
+      for (const [index, account] of accounts.entries()) {
+        current = account.id;
+        const isLast = account === last;
+        const amount = isLast ? account.value - owed : account.value;
+        if (isLast && owed > 0) {
+          split = await this.prisma.$transaction((tx) =>
+            splitInstallment(tx, dto.kind, account.id, amount),
+          );
+        }
+        const payment = {
+          amount,
+          paidDate,
+          paymentConditionId: forms[index],
+          bankAccountId: line.bankAccountId,
+          ...(isLast && difference !== 0
+            ? { difference, differenceNatureId, differenceCategoryId }
+            : {}),
+        };
+        if (dto.kind === 'payable') {
+          await this.moduleRef
+            .get(PayableService, { strict: false })
+            .payInstallment(account.id, payment, actor.id, actor.name);
+        } else {
+          await this.moduleRef
+            .get(ReceivableService, { strict: false })
+            .payInstallment(account.id, payment, actor.id, actor.name);
+        }
+        // A linha só casa com conta que ficou paga de fato
+        if (!(await this.isSettled(dto.kind, account.id))) {
+          bad(
+            'A baixa da conta não foi concluída. Confira se o caixa desta conta bancária está aberto',
+          );
+        }
+        done.push(account.id);
+        current = null;
+      }
+    } catch (error) {
+      // A conta que parou no meio pode ter ficado paga (a baixa grava a
+      // parcela e só depois compensa): ela também volta
+      if (current && (await this.isSettled(dto.kind, current))) {
+        done.push(current);
+      }
+      // A linha não fica pela metade: o que já foi baixado volta a ficar em
+      // aberto, e a conta dividida volta ao valor inteiro
+      const stuck = await this.undoSettle(
+        dto.kind,
+        done,
+        last.id,
+        split,
+        actor,
+      );
+      if (stuck > 0) {
+        // Alguma conta não voltou (a venda da frente de caixa, por exemplo):
+        // a pessoa precisa saber, para não receber duas vezes
+        const why =
+          error instanceof Error && error.message
+            ? error.message.replace(/\.$/, '')
+            : 'A baixa não terminou';
+        throw new BadRequestException(
+          `${why}. Atenção: ${stuck === 1 ? 'uma conta já baixada não voltou' : `${stuck} contas já baixadas não voltaram`} a ficar em aberto. Confira em ${dto.kind === 'payable' ? 'A pagar' : 'A receber'}`,
+        );
+      }
+      throw error;
     }
-    const paid =
-      dto.kind === 'payable'
-        ? await this.prisma.payableInstallment.findUnique({
-            where: { id: dto.installmentId },
-            select: { transactionId: true },
-          })
-        : await this.prisma.receivableInstallment.findUnique({
-            where: { id: dto.installmentId },
-            select: { transactionId: true },
-          });
+    if (split) {
+      const made = split;
+      await this.prisma
+        .$transaction((tx) => recordSplit(tx, dto.kind, made, actor))
+        .catch(() => null);
+    }
+    const transactionIds: string[] = [];
+    for (const account of accounts) {
+      const paid =
+        dto.kind === 'payable'
+          ? await this.prisma.payableInstallment.findUnique({
+              where: { id: account.id },
+              select: { transactionId: true },
+            })
+          : await this.prisma.receivableInstallment.findUnique({
+              where: { id: account.id },
+              select: { transactionId: true },
+            });
+      if (paid?.transactionId) transactionIds.push(paid.transactionId);
+    }
+    const [first, ...extras] = transactionIds;
     await this.prisma.bankStatementLine.update({
       where: { id: line.id },
       data: {
         status: 'MATCHED',
-        transactionId: paid?.transactionId ?? null,
+        transactionId: first ?? null,
         ...(dto.kind === 'payable'
           ? { payableInstallmentId: dto.installmentId }
           : { receivableInstallmentId: dto.installmentId }),
+        ...(extras.length ? { extraTransactionIds: extras } : {}),
         matchedAt: new Date(),
         matchedByName: actor.name,
       },
     });
     if (dto.kind === 'receivable') {
-      await releaseHeldSales(this.moduleRef, this.prisma, [dto.installmentId]);
+      await releaseHeldSales(this.moduleRef, this.prisma, ids);
     }
     await this.placeOnInvoice(line.bankAccountId, line.importId);
     return {
       ...(await this.lineView(id)),
       difference,
       differenceLabel: differenceKind?.label ?? null,
+      // Quantas contas a linha baixou e quanto ficou devendo, em centavos
+      settled: accounts.length,
+      owed,
     };
+  }
+
+  /** A parcela ficou paga? A conciliação só usa a forma que baixa na hora. */
+  private async isSettled(kind: 'payable' | 'receivable', id: string) {
+    const row =
+      kind === 'payable'
+        ? await this.prisma.payableInstallment.findUnique({
+            where: { id },
+            select: { status: true },
+          })
+        : await this.prisma.receivableInstallment.findUnique({
+            where: { id },
+            select: { status: true },
+          });
+    return row?.status === 'PAID';
+  }
+
+  /**
+   * A baixa de várias contas parou no meio: desfaz as que já tinham sido
+   * baixadas, da última para a primeira, e a divisão do "Ficou devendo" que
+   * não chegou a ser paga. O erro que parou a baixa é o que a pessoa vê.
+   * Devolve quantas contas não voltaram a ficar em aberto.
+   */
+  private async undoSettle(
+    kind: 'payable' | 'receivable',
+    done: string[],
+    lastId: string,
+    split: SplitResult | null,
+    actor: CashActor,
+  ): Promise<number> {
+    const reason = 'A baixa pela conciliação não terminou';
+    let stuck = 0;
+    for (const installmentId of [...done].reverse()) {
+      try {
+        if (kind === 'payable') {
+          await this.moduleRef
+            .get(PayableService, { strict: false })
+            .undoPaymentInstallment(
+              installmentId,
+              actor.id ?? undefined,
+              actor.name,
+              false,
+              reason,
+            );
+        } else {
+          // A venda recebida em outro dia pede "Cancelar venda paga": aqui é
+          // a própria baixa, feita agora, que está sendo desfeita
+          await this.moduleRef
+            .get(ReceivableService, { strict: false })
+            .undoPaymentInstallment(
+              installmentId,
+              actor.id ?? undefined,
+              actor.name,
+              false,
+              reason,
+              true,
+            );
+        }
+      } catch {
+        // Segue para as outras: a que não voltou continua baixada e aparece
+        // na lista do que está no sistema e não no extrato
+      }
+      if (await this.isSettled(kind, installmentId).catch(() => true)) {
+        stuck += 1;
+      }
+    }
+    if (split) {
+      const made = split;
+      // A conta dividida só volta ao valor inteiro se está em aberto. Se a
+      // baixa dela não voltou, a divisão fica (o pago e o que ficou devendo)
+      // e o histórico do título a explica
+      const paid = await this.isSettled(kind, lastId).catch(() => true);
+      await this.prisma
+        .$transaction((tx) =>
+          paid
+            ? recordSplit(tx, kind, made, actor)
+            : undoSplit(tx, kind, lastId, made),
+        )
+        .catch(() => null);
+    }
+    return stuck;
   }
 
   private async lineView(id: string) {

@@ -5980,6 +5980,9 @@ model BankStatementLine {
   matchedByName           String?
   /// Por que foi reconhecida: MEMORY, NAME ou nulo (só valor e data)
   matchReason             String?
+  /// "Pagar mais de uma conta" (31/12/2026): os lançamentos das outras contas
+  /// que esta linha baixou; o da primeira fica em transactionId
+  extraTransactionIds     String[]            @default([])
   company                 Company             @relation(fields: [companyId], references: [id])
   bankAccount             BankAccount         @relation(fields: [bankAccountId], references: [id])
 

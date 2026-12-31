@@ -929,6 +929,56 @@ describe('PayableService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    // 31/12/2026: o erro era engolido. A tela dizia "Pagamento confirmado!"
+    // com a parcela em aberto, e a conciliação casava a linha do extrato
+    it('o erro da baixa chega a quem pediu: o caixa fechado recusa o pagamento', async () => {
+      prisma.payableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        payable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+        },
+      });
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        paymentType: 'PAYMENT',
+      });
+      prisma.$transaction.mockRejectedValueOnce(
+        new BadRequestException('Abra o caixa desta conta para dar baixa.'),
+      );
+
+      await expect(
+        service.payInstallment(mockInstallmentId, payDto as any),
+      ).rejects.toThrow('Abra o caixa desta conta para dar baixa.');
+    });
+
+    it('o erro que não é de regra vira um aviso simples, sem detalhe técnico', async () => {
+      prisma.payableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        payable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+        },
+      });
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        paymentType: 'PAYMENT',
+      });
+      prisma.$transaction.mockRejectedValueOnce(
+        new Error('connect ECONNREFUSED 10.0.0.1:5432'),
+      );
+
+      await expect(
+        service.payInstallment(mockInstallmentId, payDto as any),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'Não foi possível dar baixa na parcela. Tente de novo.',
+        ),
+      );
+    });
+
     it('should validate difference when provided', async () => {
       prisma.payableInstallment.findFirst.mockResolvedValue({
         id: mockInstallmentId,
