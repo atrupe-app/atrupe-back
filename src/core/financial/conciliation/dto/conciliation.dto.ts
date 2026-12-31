@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -131,6 +132,12 @@ export class ConciliationOpenFilterDto {
  * A linha baixa uma conta em aberto do fluxo (11/12/2026). O valor que vale
  * é o do extrato: a diferença para o valor da conta é lançada como
  * "Diferença no pagamento", com a natureza e a categoria escolhidas.
+ *
+ * Dois destinos a mais (31/12/2026), para quem quer o valor no lugar certo:
+ * - "Pagar mais de uma conta": o mesmo lançamento do extrato baixa as contas
+ *   de `extraInstallmentIds` junto com a primeira;
+ * - "Ficou devendo": o extrato é menor que as contas; a última é baixada só
+ *   pelo que foi pago e o resto continua em aberto, numa parcela nova.
  */
 export class ConciliationSettleDto {
   @ApiProperty({ enum: ['payable', 'receivable'] })
@@ -150,4 +157,22 @@ export class ConciliationSettleDto {
   @IsOptional()
   @IsUUID()
   differenceCategoryId?: string;
+
+  @ApiPropertyOptional({
+    description: 'As outras contas em aberto que a mesma linha baixa',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(29)
+  @IsUUID(undefined, { each: true })
+  extraInstallmentIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Ficou devendo: a última conta é baixada pelo que foi pago e o resto continua em aberto',
+  })
+  @IsOptional()
+  @IsBoolean()
+  owing?: boolean;
 }
