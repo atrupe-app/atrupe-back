@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   ArrayMaxSize,
   IsArray,
   IsIn,
@@ -43,6 +44,17 @@ export class CreateSectorDto {
     required: true,
   })
   icon: string;
+
+  // A tela de setores manda a marca ao criar; sem o campo aqui, o corpo era
+  // recusado e o setor novo não nascia (31/12/2026)
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({
+    description: 'Exibir nas etapas de produção',
+    default: true,
+    required: false,
+  })
+  isProductionStage?: boolean;
 
   @IsOptional()
   @IsEnum(SectorSaleUnit)
