@@ -2043,7 +2043,17 @@ export class ConciliationService {
       }));
     // As duas sugestões (a mais e a menos) também vão soltas: com mais de
     // uma conta marcada, a diferença é a da soma, e a tela escolhe a certa
-    return { kind, lineAmount: value, items, suggestions: { more, less } };
+    return {
+      kind,
+      lineAmount: value,
+      items,
+      suggestions: { more, less },
+      // O nome da diferença em cada sentido, mesmo sem categoria na empresa
+      labels: {
+        more: differenceKindOf(kind, 1)?.label ?? null,
+        less: differenceKindOf(kind, -1)?.label ?? null,
+      },
+    };
   }
 
   /**
