@@ -51,15 +51,7 @@ import {
 } from '../../core/financial/utils/calendar-day';
 import { PayableService } from '../../core/financial/payable/payable.service';
 import { ReceivableService } from '../../core/financial/receivable/receivable.service';
-import {
-  startOfMonth,
-  endOfMonth,
-  subMonths,
-  addMonths,
-  format,
-  differenceInHours,
-  differenceInCalendarMonths,
-} from 'date-fns';
+import { startOfMonth, format, differenceInHours } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   snapshotStages,
@@ -225,6 +217,16 @@ function shiftMonth(month: string, months: number): string {
     .slice(0, 7);
 }
 
+/** Quantos meses de calendário vão de um mês (AAAA-MM) a outro. */
+function monthsBetween(from: string, to: string): number {
+  const [fromYear, fromMonth] = from.split('-').map(Number);
+  const [toYear, toMonth] = to.split('-').map(Number);
+  return (toYear - fromYear) * 12 + (toMonth - fromMonth);
+}
+
+/** O mês (AAAA-MM) de um instante, no fuso da operação. */
+const projectMonth = (date: Date) => toProjectDateKey(date).slice(0, 7);
+
 /** Entrega mais próxima primeiro; O.S. sem data de entrega vão para o fim. */
 function sortByDeliveryDate(orders: SalesOrderRow[]): SalesOrderRow[] {
   const time = (order: SalesOrderRow) =>
@@ -381,15 +383,19 @@ export class ReportService {
    * `parseProjectDayBoundary` monta início/fim do dia no fuso da operação.
    */
   private getDateRange(filters: SalesReportFilterDto) {
-    const now = new Date();
+    // Sem período: os últimos seis meses, pelos meses de Brasília
+    const today = todayKey();
     const startDate = filters.startDate
       ? (parseProjectDayBoundary(filters.startDate, 'start') ??
         new Date(filters.startDate))
-      : startOfMonth(subMonths(now, 5));
+      : parseProjectDayBoundary(
+          `${shiftMonth(today.slice(0, 7), -5)}-01`,
+          'start',
+        );
     const endDate = filters.endDate
       ? (parseProjectDayBoundary(filters.endDate, 'end') ??
         new Date(filters.endDate))
-      : endOfMonth(now);
+      : parseProjectDayBoundary(monthEndOf(today), 'end');
     return { startDate, endDate };
   }
 
@@ -704,14 +710,27 @@ export class ReportService {
     };
   }
 
+  /**
+   * A evolução das vendas, por dia, por mês ou por ano conforme o tamanho do
+   * período. Os dias e os meses são os de Brasília, os mesmos do filtro
+   * (31/12/2026): pelo relógio do servidor, o fim do último dia já era o
+   * mês seguinte. O gráfico por mês ganhava um mês a mais no fim, com as
+   * vendas dele, e a venda aprovada depois das 21h caía no dia seguinte.
+   */
   async getSalesEvolution(
     companyId: string,
     filters: SalesReportFilterDto,
   ): Promise<SalesEvolutionResponse> {
     const { startDate, endDate } = this.getDateRange(filters);
-    const monthsDiff = differenceInCalendarMonths(endDate, startDate);
+    const startDay = toProjectDateKey(startDate);
+    const endDay = toProjectDateKey(endDate);
+    // Conta até o dia seguinte ao fim: um mês inteiro ainda sai por dia, e
+    // dois meses inteiros já saem por mês (a escolha que a tela já fazia)
+    const monthsDiff = monthsBetween(
+      startDay.slice(0, 7),
+      shiftDay(endDay, 1).slice(0, 7),
+    );
 
-    // Determine mode
     if (monthsDiff <= 1) {
       return this.getSalesEvolutionDaily(
         companyId,
@@ -719,21 +738,12 @@ export class ReportService {
         startDate,
         endDate,
       );
-    } else if (monthsDiff <= 12) {
-      return this.getSalesEvolutionMonthly(
-        companyId,
-        filters,
-        startDate,
-        endDate,
-      );
-    } else {
-      return this.getSalesEvolutionYearly(
-        companyId,
-        filters,
-        startDate,
-        endDate,
-      );
     }
+    const firstMonth = startDay.slice(0, 7);
+    const lastMonth = endDay.slice(0, 7);
+    return monthsDiff <= 12
+      ? this.getSalesEvolutionMonthly(companyId, filters, firstMonth, lastMonth)
+      : this.getSalesEvolutionYearly(companyId, filters, firstMonth, lastMonth);
   }
 
   private async getSalesEvolutionDaily(
@@ -749,19 +759,14 @@ export class ReportService {
       endDate,
     );
 
-    const dailyData: Record<
-      string,
-      { sortKey: string; approved: number; count: number }
-    > = {};
+    // Por dia (AAAA-MM-DD)
+    const dailyData: Record<string, { approved: number; count: number }> = {};
 
     orders.forEach((order) => {
       if (order.quotation.approvedAt) {
-        const day = format(order.quotation.approvedAt, 'd/MMM', {
-          locale: ptBR,
-        });
-        const sortKey = format(order.quotation.approvedAt, 'yyyy-MM-dd');
+        const day = toProjectDateKey(order.quotation.approvedAt);
         if (!dailyData[day]) {
-          dailyData[day] = { sortKey, approved: 0, count: 0 };
+          dailyData[day] = { approved: 0, count: 0 };
         }
         dailyData[day].approved += this.computeQuotationCompositeValue(
           order.quotation,
@@ -773,59 +778,74 @@ export class ReportService {
     const data: SalesEvolutionDataPoint[] = Object.entries(dailyData)
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       .filter(([_, d]) => d.approved > 0)
-      .sort(([, a], [, b]) => a.sortKey.localeCompare(b.sortKey))
-      .map(([day, d]) => ({ day, approved: d.approved, count: d.count }));
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, d]) => ({
+        day: format(labelDate(day), 'd/MMM', { locale: ptBR }),
+        approved: d.approved,
+        count: d.count,
+      }));
 
     return { mode: 'daily', data, yearlyData: [] };
+  }
+
+  /** As vendas dos meses inteiros, do primeiro ao último (AAAA-MM). */
+  private fetchEvolutionMonths(
+    companyId: string,
+    filters: SalesReportFilterDto,
+    firstMonth: string,
+    lastMonth: string,
+  ) {
+    return this.fetchEvolutionOrders(
+      companyId,
+      filters,
+      parseProjectDayBoundary(`${firstMonth}-01`, 'start'),
+      parseProjectDayBoundary(monthEndOf(`${lastMonth}-01`), 'end'),
+    );
   }
 
   private async getSalesEvolutionMonthly(
     companyId: string,
     filters: SalesReportFilterDto,
-    startDate: Date,
-    endDate: Date,
+    firstMonth: string,
+    lastMonth: string,
   ): Promise<SalesEvolutionResponse> {
     // Expand to full months
-    const adjustedStart = startOfMonth(startDate);
-    const adjustedEnd = endOfMonth(endDate);
-
-    const orders = await this.fetchEvolutionOrders(
+    const orders = await this.fetchEvolutionMonths(
       companyId,
       filters,
-      adjustedStart,
-      adjustedEnd,
+      firstMonth,
+      lastMonth,
     );
 
-    // Pre-populate all months in range
-    const monthlyData: Record<
-      string,
-      { sortKey: string; approved: number; count: number }
-    > = {};
-    let cursor = adjustedStart;
-    while (cursor <= adjustedEnd) {
-      const label = format(cursor, 'MMM/yy', { locale: ptBR });
-      const sortKey = format(cursor, 'yyyy-MM');
-      monthlyData[label] = { sortKey, approved: 0, count: 0 };
-      cursor = addMonths(cursor, 1);
+    // Pre-populate all months in range (AAAA-MM)
+    const monthlyData: Record<string, { approved: number; count: number }> = {};
+    for (
+      let month = firstMonth;
+      month <= lastMonth;
+      month = shiftMonth(month, 1)
+    ) {
+      monthlyData[month] = { approved: 0, count: 0 };
     }
 
     orders.forEach((order) => {
       if (order.quotation.approvedAt) {
-        const label = format(order.quotation.approvedAt, 'MMM/yy', {
-          locale: ptBR,
-        });
-        if (monthlyData[label]) {
-          monthlyData[label].approved += this.computeQuotationCompositeValue(
+        const month = projectMonth(order.quotation.approvedAt);
+        if (monthlyData[month]) {
+          monthlyData[month].approved += this.computeQuotationCompositeValue(
             order.quotation,
           );
-          monthlyData[label].count += 1;
+          monthlyData[month].count += 1;
         }
       }
     });
 
     const data: SalesEvolutionDataPoint[] = Object.entries(monthlyData)
-      .sort(([, a], [, b]) => a.sortKey.localeCompare(b.sortKey))
-      .map(([day, d]) => ({ day, approved: d.approved, count: d.count }));
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, d]) => ({
+        day: format(labelDate(month), 'MMM/yy', { locale: ptBR }),
+        approved: d.approved,
+        count: d.count,
+      }));
 
     return { mode: 'monthly', data, yearlyData: [] };
   }
@@ -833,22 +853,19 @@ export class ReportService {
   private async getSalesEvolutionYearly(
     companyId: string,
     filters: SalesReportFilterDto,
-    startDate: Date,
-    endDate: Date,
+    firstMonth: string,
+    lastMonth: string,
   ): Promise<SalesEvolutionResponse> {
     // Expand each year to full months (rule 2)
-    const adjustedStart = startOfMonth(startDate);
-    const adjustedEnd = endOfMonth(endDate);
-
-    const orders = await this.fetchEvolutionOrders(
+    const orders = await this.fetchEvolutionMonths(
       companyId,
       filters,
-      adjustedStart,
-      adjustedEnd,
+      firstMonth,
+      lastMonth,
     );
 
-    const startYear = adjustedStart.getFullYear();
-    const endYear = adjustedEnd.getFullYear();
+    const [startYear, startMonth] = firstMonth.split('-').map(Number);
+    const [endYear, endMonth] = lastMonth.split('-').map(Number);
 
     // Month labels (Jan-Dec)
     const monthLabels = Array.from({ length: 12 }, (_, i) => {
@@ -861,8 +878,8 @@ export class ReportService {
     // Build per-year data
     const yearlyData = [];
     for (let year = startYear; year <= endYear; year++) {
-      const yearStartMonth = year === startYear ? adjustedStart.getMonth() : 0;
-      const yearEndMonth = year === endYear ? adjustedEnd.getMonth() : 11;
+      const yearStartMonth = year === startYear ? startMonth - 1 : 0;
+      const yearEndMonth = year === endYear ? endMonth - 1 : 11;
 
       const months = monthLabels
         .map((label, monthIdx) => {
@@ -883,9 +900,10 @@ export class ReportService {
     // Aggregate orders into yearly buckets
     orders.forEach((order) => {
       if (order.quotation.approvedAt) {
-        const year = order.quotation.approvedAt.getFullYear();
-        const monthIdx = order.quotation.approvedAt.getMonth();
-        const monthLabel = monthLabels[monthIdx];
+        const [year, month] = projectMonth(order.quotation.approvedAt)
+          .split('-')
+          .map(Number);
+        const monthLabel = monthLabels[month - 1];
 
         const yearEntry = yearlyData.find((y) => y.year === year);
         if (yearEntry) {
@@ -932,7 +950,10 @@ export class ReportService {
     companyId: string,
     filters: SalesReportFilterDto,
   ): Promise<ApprovedRejectedDataPoint[]> {
-    const now = new Date();
+    // O mês de cada orçamento é o de Brasília, como no filtro
+    const monthLabelOf = (month: string) =>
+      format(labelDate(month), 'MMM', { locale: ptBR });
+    const thisMonth = todayKey().slice(0, 7);
 
     // Get filter period for due date/rejection checks
     const { startDate: filterStart, endDate: filterEnd } =
@@ -965,8 +986,7 @@ export class ReportService {
     > = {};
 
     for (let i = 5; i >= 0; i--) {
-      const date = subMonths(now, i);
-      const monthKey = format(date, 'MMM', { locale: ptBR });
+      const monthKey = monthLabelOf(shiftMonth(thisMonth, -i));
       const monthIndex = 5 - i;
       monthlyData[monthKey] = {
         monthIndex,
@@ -985,7 +1005,7 @@ export class ReportService {
             q.approvedAt >= filterStart &&
             q.approvedAt <= filterEnd
           ) {
-            const month = format(q.approvedAt, 'MMM', { locale: ptBR });
+            const month = monthLabelOf(projectMonth(q.approvedAt));
             if (monthlyData[month]) monthlyData[month].canceled++;
           }
         } else {
@@ -994,7 +1014,7 @@ export class ReportService {
             q.approvedAt >= filterStart &&
             q.approvedAt <= filterEnd
           ) {
-            const month = format(q.approvedAt, 'MMM', { locale: ptBR });
+            const month = monthLabelOf(projectMonth(q.approvedAt));
             if (monthlyData[month]) monthlyData[month].approved++;
           }
         }
@@ -1005,13 +1025,13 @@ export class ReportService {
           q.updatedAt >= filterStart &&
           q.updatedAt <= filterEnd
         ) {
-          const month = format(q.updatedAt, 'MMM', { locale: ptBR });
+          const month = monthLabelOf(projectMonth(q.updatedAt));
           if (monthlyData[month]) monthlyData[month].rejected++;
         }
       } else if (q.dueDate && q.dueDate < new Date() && !q.approvedAt) {
         // Check if due date is within filter period
         if (q.dueDate >= filterStart && q.dueDate <= filterEnd) {
-          const month = format(q.dueDate, 'MMM', { locale: ptBR });
+          const month = monthLabelOf(projectMonth(q.dueDate));
           if (monthlyData[month]) monthlyData[month].expired++;
         }
       }
@@ -1423,7 +1443,7 @@ export class ReportService {
         clientName: q.client?.name || 'Cliente não informado',
         clientCity: resolveClientCity(order),
         serviceDescription: q.description || '',
-        approvedDate: q.approvedAt ? format(q.approvedAt, 'dd/MM/yyyy') : null,
+        approvedDate: formatProjectDate(q.approvedAt),
         deliveryDate: formatProjectDate(resolveDeliveryDate(order)),
         dueDate: q.dueDate ? format(q.dueDate, 'dd/MM/yyyy') : '-',
         value: this.computeQuotationCompositeValue(q),
@@ -1628,7 +1648,7 @@ export class ReportService {
         clientName,
         clientCity: resolveClientCity(order),
         description: q.description || 'Descrição do serviço',
-        approvedDate: q.approvedAt ? format(q.approvedAt, 'dd/MM/yyyy') : null,
+        approvedDate: formatProjectDate(q.approvedAt),
         deliveryDate: formatProjectDate(resolveDeliveryDate(order)),
         phase,
         value,

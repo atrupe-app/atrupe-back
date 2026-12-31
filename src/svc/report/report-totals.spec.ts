@@ -454,6 +454,105 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
       expect(flat.pagination.totalRecords).toBe(2);
     });
 
+    /**
+     * Os dias e os meses dos gráficos de vendas são os de Brasília, os
+     * mesmos do filtro (achado 22): pelo relógio do servidor, o gráfico por
+     * mês ganhava um mês a mais no fim e a venda aprovada depois das 21h
+     * caía no dia seguinte.
+     */
+    describe('evolução das vendas no dia de Brasília', () => {
+      it('por mês: só os meses do período, e a venda das 22h fica no mês em que foi feita', async () => {
+        const { service } = build([
+          order('de-janeiro', '2026-01-15T13:00:00Z'),
+          // 30/06 às 22h de Brasília: é de junho
+          order('de-junho-22h', '2026-07-01T01:00:00Z'),
+          order('de-julho', '2026-07-10T13:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', {
+          startDate: '2026-01-01',
+          endDate: '2026-06-30',
+        } as any);
+        expect(result.mode).toBe('monthly');
+        expect(result.data.map((point) => point.day)).toEqual([
+          'jan/26',
+          'fev/26',
+          'mar/26',
+          'abr/26',
+          'mai/26',
+          'jun/26',
+        ]);
+        expect(result.data[0]).toMatchObject({ approved: 900, count: 1 });
+        expect(result.data[5]).toMatchObject({ approved: 900, count: 1 });
+      });
+
+      it('por mês: o período pela metade mostra os meses inteiros', async () => {
+        const { service } = build([
+          order('dia-2-de-novembro', '2026-11-02T13:00:00Z'),
+          order('dia-28-de-janeiro', '2027-01-28T13:00:00Z'),
+          // 31/01 às 22h de Brasília: ainda é janeiro
+          order('dia-31-de-janeiro-22h', '2027-02-01T01:00:00Z'),
+          order('de-fevereiro', '2027-02-01T13:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', {
+          startDate: '2026-11-15',
+          endDate: '2027-01-15',
+        } as any);
+        expect(result.mode).toBe('monthly');
+        expect(result.data).toEqual([
+          { day: 'nov/26', approved: 900, count: 1 },
+          { day: 'dez/26', approved: 0, count: 0 },
+          { day: 'jan/27', approved: 1800, count: 2 },
+        ]);
+      });
+
+      it('por dia: um mês inteiro sai por dia, e a venda das 22h fica no dia em que foi feita', async () => {
+        const { service } = build([
+          ...orders,
+          // 30/12 às 22h de Brasília
+          order('dia-30-22h', '2026-12-31T01:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', december as any);
+        expect(result.mode).toBe('daily');
+        expect(result.data).toEqual([
+          { day: '30/dez', approved: 900, count: 1 },
+          { day: '31/dez', approved: 900, count: 1 },
+        ]);
+      });
+
+      it('por ano: a venda das 22h do dia 31/12 fica em dezembro', async () => {
+        const { service } = build([
+          order('dia-31-22h', '2027-01-01T01:00:00Z'),
+          order('de-2027', '2027-01-05T13:00:00Z'),
+        ]);
+        const result = await service.getSalesEvolution('c1', {
+          startDate: '2025-01-01',
+          endDate: '2026-12-31',
+        } as any);
+        expect(result.mode).toBe('yearly');
+        expect(result.yearlyData.map((year) => year.year)).toEqual([
+          2025, 2026,
+        ]);
+        expect(result.yearlyData[1].data).toHaveLength(12);
+        expect(result.yearlyData[1].data[11]).toEqual({
+          month: 'Dez',
+          approved: 900,
+          count: 1,
+        });
+      });
+
+      it('tabela de vendas: a data da venda das 22h é a do dia em que foi feita', async () => {
+        const { service } = build([
+          order('de-junho-22h', '2026-07-01T01:00:00Z'),
+        ]);
+        const result: any = await service.getSalesTableData('c1', {
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          groupBy: 'none',
+        } as any);
+        expect(result.records[0].approvedDate).toBe('30/06/2026');
+      });
+    });
+
     it('resultado por setor: só a venda que não foi cancelada', async () => {
       const { service, prisma } = build(orders);
       await service.getSectorResults('c1', december as any);
