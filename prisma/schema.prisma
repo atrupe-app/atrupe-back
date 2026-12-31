@@ -3630,7 +3630,10 @@ enum SheetFormat {
 }
 
 enum SectorSaleUnit {
+  /// A hora das pessoas do setor: a mão de obra
   HOUR
+  /// A hora do equipamento (CNC): o operador já está no custo dela
+  MACHINE_HOUR
   M2
   M
   UN

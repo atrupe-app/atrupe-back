@@ -434,7 +434,14 @@ export class AssemblyResourceService {
 
   private async laborOf(companyId: string, hourCosts: Map<string, number>) {
     const sectors = await this.prisma.companySector.findMany({
-      where: { companyId, isActive: true, saleUnit: 'HOUR' },
+      // O administrativo não vende hora (Maicol, 31/12/2026). As linhas que já
+      // usam a mão de obra dele continuam com custo: só a oferta muda
+      where: {
+        companyId,
+        isActive: true,
+        saleUnit: 'HOUR',
+        nature: 'PRODUCTIVE',
+      },
       orderBy: { name: 'asc' },
       select: {
         id: true,
