@@ -9,6 +9,10 @@ import {
 } from '@nestjs/common';
 import { resolveCardFee } from './card-fee';
 import {
+  differenceDescriptionOf,
+  undoBaixaExtras,
+} from '../utils/baixa-extras';
+import {
   installmentListWhere,
   titleCompanyWhere,
   accountCompaniesWhere,
@@ -1130,7 +1134,10 @@ export class ReceivableService {
 
           // Para receivables: difference > 0 = receita adicional, difference < 0 = despesa adicional
           const transactionType = difference < 0 ? 'payable' : 'receivable';
-          const differenceDescription = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalReceivable.description || 'Sem descrição'}`;
+          const differenceDescription = differenceDescriptionOf(
+            installmentData.installmentNumber,
+            originalReceivable.description,
+          );
 
           if (transactionType === 'payable') {
             // Criar conta a pagar para diferença negativa (recebi menos = despesa adicional)
@@ -1138,6 +1145,8 @@ export class ReceivableService {
               data: {
                 referenceDate: originalReceivable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalReceivable.companyId,
                 clientId: originalReceivable.clientId, // Herdar clientId da transação original
                 supplierId: originalReceivable.supplierId, // Herdar supplierId da transação original
@@ -1225,6 +1234,8 @@ export class ReceivableService {
               data: {
                 referenceDate: originalReceivable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalReceivable.companyId,
                 clientId: originalReceivable.clientId, // Herdar clientId da transação original
                 supplierId: originalReceivable.supplierId, // Herdar supplierId da transação original
@@ -1489,6 +1500,8 @@ export class ReceivableService {
           data: {
             referenceDate: new Date(paidDateFormatted),
             description,
+            // A parcela que criou este título: sai junto no desfazer
+            fromInstallmentId: installmentId,
             companyId: installment.receivable.companyId,
             supplierId: fee.supplierId,
             natureId: fee.natureId,
@@ -1635,7 +1648,6 @@ export class ReceivableService {
       const previousPaidAmount = installmentData.paidAmount;
 
       const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
-        // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalReceivable = await tx.receivable.findUnique({
           where: { id: installmentData.receivableId },
           select: {
@@ -1646,30 +1658,20 @@ export class ReceivableService {
           },
         });
 
-        const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalReceivable?.description || 'Sem descrição'}`;
-
-        // Os lançamentos de diferença são achados pela descrição: só os da
-        // mesma empresa. Sem a empresa, estornar aqui cancelava os de outra
-        // empresa com a mesma descrição ("Aluguel", por exemplo)
-        // Encontrar e cancelar payables de diferença
-        await tx.payable.updateMany({
-          where: {
+        // O que nasceu desta baixa sai junto: o título da diferença e o da
+        // taxa da operadora são cancelados, e o que eles puseram na conta é
+        // estornado. Antes só o título da diferença mudava de status
+        await undoBaixaExtras(
+          tx,
+          {
+            installmentId,
             companyId: originalReceivable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
+            installmentNumber: installmentData.installmentNumber,
+            titleDescription: originalReceivable?.description,
           },
-          data: { status: 'CANCELED' },
-        });
-
-        // Encontrar e cancelar receivables de diferença
-        await tx.receivable.updateMany({
-          where: {
-            companyId: originalReceivable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
-          },
-          data: { status: 'CANCELED' },
-        });
+          { id: userId ?? null, name: userName || 'Usuário', isAdmin },
+          reason,
+        );
 
         const nextStatus = resolveStatusAfterUndo(originalReceivable);
 

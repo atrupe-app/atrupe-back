@@ -38,6 +38,10 @@ import { FinancialNotesUtil } from '../utils/financial-notes.util';
 import { BaseTransactionService } from '../utils/base-transaction.service';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import {
+  differenceDescriptionOf,
+  undoBaixaExtras,
+} from '../utils/baixa-extras';
+import {
   assertFinancialRefsOfCompany,
   FinancialRefs,
 } from '../utils/financial-refs';
@@ -1017,7 +1021,10 @@ export class PayableService {
 
           // Para payables: difference > 0 = despesa adicional, difference < 0 = receita adicional (economia)
           const transactionType = difference < 0 ? 'receivable' : 'payable';
-          const differenceDescription = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalPayable.description || 'Sem descrição'}`;
+          const differenceDescription = differenceDescriptionOf(
+            installmentData.installmentNumber,
+            originalPayable.description,
+          );
 
           if (transactionType === 'payable') {
             // Criar conta a pagar para diferença positiva (paguei mais = despesa adicional)
@@ -1025,6 +1032,8 @@ export class PayableService {
               data: {
                 referenceDate: originalPayable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalPayable.companyId,
                 clientId: originalPayable.clientId, // Herdar clientId da transação original
                 supplierId: originalPayable.supplierId, // Herdar supplierId da transação original
@@ -1112,6 +1121,8 @@ export class PayableService {
               data: {
                 referenceDate: originalPayable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalPayable.companyId,
                 clientId: originalPayable.clientId, // Herdar clientId da transação original
                 supplierId: originalPayable.supplierId, // Herdar supplierId da transação original
@@ -1415,7 +1426,6 @@ export class PayableService {
       const previousPaidAmount = installmentData.paidAmount;
 
       const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
-        // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalPayable = await tx.payable.findUnique({
           where: { id: installmentData.payableId },
           select: {
@@ -1426,30 +1436,20 @@ export class PayableService {
           },
         });
 
-        const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalPayable?.description || 'Sem descrição'}`;
-
-        // Os lançamentos de diferença são achados pela descrição: só os da
-        // mesma empresa. Sem a empresa, estornar aqui cancelava os de outra
-        // empresa com a mesma descrição ("Aluguel", por exemplo)
-        // Encontrar e cancelar payables de diferença
-        await tx.payable.updateMany({
-          where: {
+        // O que nasceu desta baixa sai junto: o título da diferença e o da
+        // taxa da operadora são cancelados, e o que eles puseram na conta é
+        // estornado. Antes só o título da diferença mudava de status
+        await undoBaixaExtras(
+          tx,
+          {
+            installmentId,
             companyId: originalPayable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
+            installmentNumber: installmentData.installmentNumber,
+            titleDescription: originalPayable?.description,
           },
-          data: { status: 'CANCELED' },
-        });
-
-        // Encontrar e cancelar receivables de diferença
-        await tx.receivable.updateMany({
-          where: {
-            companyId: originalPayable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
-          },
-          data: { status: 'CANCELED' },
-        });
+          { id: userId ?? null, name: userName || 'Usuário', isAdmin },
+          reason,
+        );
 
         const nextStatus = resolveStatusAfterUndo(originalPayable);
 
