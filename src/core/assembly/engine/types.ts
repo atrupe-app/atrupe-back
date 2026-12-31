@@ -100,6 +100,9 @@ export type EngineOption = {
   perUnit?: number;
   lossPercent?: number;
   minimum?: number | null;
+  /** A marca e a cor da variação do material, para a venda perguntar */
+  brand?: string;
+  color?: string;
 };
 
 export type EngineLine = {
@@ -116,6 +119,11 @@ export type EngineLine = {
   overridden?: boolean;
   sourceLineId?: string;
   addedHere?: boolean;
+  /**
+   * O material que o vendedor escolhe a marca e a cor na venda: no cadastro a
+   * linha é um recurso só (este), e as opções são as variações dele
+   */
+  variationsOf?: string;
   optional?: boolean;
   optionalDefault?: boolean;
   fieldName?: string;

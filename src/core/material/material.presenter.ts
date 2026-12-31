@@ -1,6 +1,6 @@
 import { Material, MaterialVariation, Prisma } from '@prisma/client';
 import { marginOf, priceStatusOf } from './material-pricing';
-import { UNIT_SYMBOL } from './material-text';
+import { UNIT_SYMBOL, variationName } from './material-text';
 import { pickMaterialFiscal } from '../fiscal/utils/item-fiscal.util';
 
 /** O que toda leitura de material carrega: o setor e as variações em ordem. */
@@ -141,9 +141,7 @@ export function toPricingItem(
   const holder = variation ?? material;
   return {
     id: variation ? `mat:${material.id}:${variation.id}` : `mat:${material.id}`,
-    name: variation
-      ? `${material.name} · ${variation.brand} ${variation.color}`.trim()
-      : material.name,
+    name: variation ? variationName(material.name, variation) : material.name,
     code: material.code,
     sector: material.sector.name,
     unit: UNIT_SYMBOL[material.unit],

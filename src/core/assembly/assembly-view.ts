@@ -66,7 +66,12 @@ export const lineView = (
   id: line.id,
   name: line.name,
   kind: line.kind,
-  mode: line.mode,
+  // O material com a marca e a cor escolhidas na venda é, no cadastro, um
+  // recurso só, com a lista das variações para mostrar
+  mode: line.variationsOf ? ('SINGLE' as const) : line.mode,
+  ...(line.variationsOf
+    ? { saleVariations: line.options.map((option) => option.name) }
+    : {}),
   selectedId: line.selectedId || null,
   formula: line.formula,
   perUnit: line.perUnit,
@@ -87,7 +92,12 @@ export const lineView = (
   overridden: !!line.overridden,
   addedHere: !!line.addedHere,
   options: line.options.map((option) => optionView(option, referenceMarkup)),
-  selected: line.selected ? optionView(line.selected, referenceMarkup) : null,
+  selected: line.selected
+    ? {
+        ...optionView(line.selected, referenceMarkup),
+        ...(line.variationsOf ? { name: line.variationsOf } : {}),
+      }
+    : null,
   effective: line.effective,
   quantity: line.quantity,
   minimumApplied: line.minimumApplied,

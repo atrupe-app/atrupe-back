@@ -352,7 +352,13 @@ export class ProductSaleService {
           form.choices.push({
             ...ref,
             defaultId: line.selectedId || line.options[0].id,
-            options: line.options.map(({ id, name }) => ({ id, name })),
+            // A marca e a cor do material: o vendedor escolhe sempre
+            required: !!line.variationsOf,
+            options: line.options.map(({ id, name, brand, color }) => ({
+              id,
+              name,
+              ...(line.variationsOf ? { brand, color } : {}),
+            })),
           });
         }
         if (line.mode === 'LIST') {

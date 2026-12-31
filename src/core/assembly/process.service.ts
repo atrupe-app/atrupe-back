@@ -558,9 +558,13 @@ export class ProcessService {
           lineId: line.id,
           name: line.name,
           selectedId: line.selectedId,
+          required: !!line.variationsOf,
           options: line.options.map((option) => ({
             id: option.id,
             name: option.name,
+            ...(line.variationsOf
+              ? { brand: option.brand, color: option.color }
+              : {}),
           })),
         })),
     };

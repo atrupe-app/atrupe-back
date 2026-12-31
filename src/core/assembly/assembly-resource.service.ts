@@ -2,7 +2,11 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
 import { CostBaseSnapshotService } from '../cost-base/cost-base-snapshot.service';
-import { normalizeText, UNIT_SYMBOL } from '../material/material-text';
+import {
+  normalizeText,
+  UNIT_SYMBOL,
+  variationName,
+} from '../material/material-text';
 import { EngineOption, ResourceKind } from './engine/types';
 import { parseDigitalPrinter, printPairOf } from '../print/digital';
 import { groupModeRef, modeSlug, parseGroupRef } from '../asset/group-cost';
@@ -27,6 +31,15 @@ export type AssemblyResource = {
   weight?: number;
   /** O tipo do material, como na lista de Materiais: o filtro da composição. */
   materialType?: MaterialType;
+  /** A marca e a cor, no recurso que é uma variação */
+  brand?: string;
+  color?: string;
+  /**
+   * O material inteiro, com as variações dele (Maicol, 31/12/2026): a linha
+   * aponta para ele e o vendedor escolhe a marca e a cor na venda. O custo e
+   * o preço aqui são os da primeira, para a conta do cadastro.
+   */
+  variations?: AssemblyResource[];
 };
 
 export type MaterialType = 'papel' | 'chapa' | 'perfil' | 'outros';
@@ -77,7 +90,10 @@ type MaterialRow = Prisma.MaterialGetPayload<{
   select: typeof MATERIAL_SELECT;
 }>;
 
-/** Um recurso por variação, ou o material quando não há variação (MT-3). */
+/**
+ * O material; com variações (MT-3), o material inteiro, em que a venda
+ * escolhe, e também um recurso por variação, para fixar uma delas.
+ */
 const materialResources = (material: MaterialRow): AssemblyResource[] => {
   const extra = {
     ...(material.shape === 'PROFILE' && material.profileX && material.profileY
@@ -105,15 +121,28 @@ const materialResources = (material: MaterialRow): AssemblyResource[] => {
   };
   const unit = UNIT_SYMBOL[material.unit];
   if (material.variations.length) {
-    return material.variations.map((variation) => ({
+    const variations = material.variations.map((variation) => ({
       resourceId: `material:${material.id}:${variation.id}`,
       kind: 'MATERIAL' as const,
-      name: `${material.name} · ${variation.brand} ${variation.color}`.trim(),
+      name: variationName(material.name, variation),
       unit,
       unitCost: variation.cost ?? 0,
       unitSale: variation.price ?? null,
+      brand: variation.brand,
+      color: variation.color,
       ...extra,
     }));
+    return [
+      {
+        ...variations[0],
+        resourceId: `material:${material.id}`,
+        name: material.name,
+        brand: undefined,
+        color: undefined,
+        variations,
+      },
+      ...variations,
+    ];
   }
   return [
     {
@@ -271,7 +300,13 @@ export class AssemblyResourceService {
       .filter((item) => !filter.unit || item.unit === filter.unit);
 
     return {
-      data: all.slice((page - 1) * limit, page * limit),
+      // A lista diz só quantas variações há: elas já vêm como recursos
+      data: all
+        .slice((page - 1) * limit, page * limit)
+        .map(({ variations, ...item }) => ({
+          ...item,
+          ...(variations ? { variationCount: variations.length } : {}),
+        })),
       page,
       lastPage: Math.max(1, Math.ceil(all.length / limit)),
       total: all.length,

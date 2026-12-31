@@ -405,6 +405,7 @@ describe('ProcessService', () => {
           lineId: 'l-1',
           name: 'Chapa',
           selectedId: 'o-1',
+          required: false,
           options: [
             { id: 'o-1', name: 'PS 1 mm' },
             { id: 'o-2', name: 'PS 2 mm' },
