@@ -189,6 +189,16 @@ function sortByDeliveryDate(orders: SalesOrderRow[]): SalesOrderRow[] {
  * na janela UTC do dia. Com new Date('AAAA-MM-DD') no fim, o último dia do
  * período ficava de fora.
  */
+/**
+ * O percentual de comissão de uma venda: o guardado nela na aprovação
+ * (31/12/2026), para a mudança do perfil não alterar as comissões passadas.
+ * A venda sem ele usa o do perfil do vendedor.
+ */
+export const commissionPercentOf = (
+  order: { sellerCommissionPercent?: number | null } | null | undefined,
+  profilePercent?: number | null,
+) => order?.sellerCommissionPercent ?? profilePercent ?? 0;
+
 function receivedDay(value: string | undefined, boundary: 'start' | 'end') {
   if (!value) return undefined;
   const date = new Date(value);
@@ -541,8 +551,10 @@ export class ReportService {
 
     // Commission total (seller profile percentage * compositeValue)
     const commission = approvedOrders.reduce((sum, o) => {
-      const sellerCommission =
-        o.quotation.seller?.sellerProfile?.commission || 0;
+      const sellerCommission = commissionPercentOf(
+        o,
+        o.quotation.seller?.sellerProfile?.commission,
+      );
       const value = this.computeQuotationCompositeValue(o.quotation);
       return sum + (value * sellerCommission) / 100;
     }, 0);
@@ -1309,11 +1321,21 @@ export class ReportService {
     const groupBy = filters.groupBy || 'client';
     const orderBy = filters.orderBy || 'approvedDate';
 
-    // Base where clause — include canceled orders
+    // A venda cancelada aparece na lista, com a etapa "cancelada", mas não é
+    // venda: fica fora da quantidade e dos totais, como nos cards, nos
+    // gráficos e no PDF. Somada aqui, o total da tabela passava o do card
     const whereClause = this.getSalesPeriodWhere(companyId, filters);
+    const liveWhere: Prisma.OrderWhereInput = {
+      AND: [whereClause, { status: { not: 'CANCELED' } }],
+    };
+    const isLive = (record: { phase: SalePhase }) =>
+      record.phase !== 'cancelada';
 
-    // Get total count
-    const totalCount = await this.prisma.order.count({ where: whereClause });
+    // As linhas da lista (com as canceladas) e as vendas de fato
+    const [rowCount, totalCount] = await Promise.all([
+      this.prisma.order.count({ where: whereClause }),
+      this.prisma.order.count({ where: liveWhere }),
+    ]);
 
     // Determine order
     const orderByClause = this.getSalesOrderBy(orderBy);
@@ -1338,11 +1360,13 @@ export class ReportService {
     // Com todos os pedidos em mãos o total sai deles; paginando no banco,
     // é preciso somar o período à parte.
     const periodTotal = paginateInQuery
-      ? await this.getSalesPeriodTotal(whereClause)
-      : orders.reduce(
-          (sum, o) => sum + this.computeQuotationCompositeValue(o.quotation),
-          0,
-        );
+      ? await this.getSalesPeriodTotal(liveWhere)
+      : orders
+          .filter((o) => o.status !== 'CANCELED')
+          .reduce(
+            (sum, o) => sum + this.computeQuotationCompositeValue(o.quotation),
+            0,
+          );
 
     // Map to SaleRecordItem
     const mapToRecord = (order: SalesOrderRow): SaleRecordItem => {
@@ -1396,8 +1420,8 @@ export class ReportService {
         (g) => ({
           clientId: g.clientId,
           clientName: g.clientName,
-          count: g.records.length,
-          total: g.records.reduce((sum, r) => sum + r.value, 0),
+          count: g.records.filter(isLive).length,
+          total: g.records.filter(isLive).reduce((sum, r) => sum + r.value, 0),
           records: g.records,
         }),
       );
@@ -1441,8 +1465,8 @@ export class ReportService {
         (g) => ({
           sellerId: g.sellerId,
           sellerName: g.sellerName,
-          count: g.records.length,
-          total: g.records.reduce((sum, r) => sum + r.value, 0),
+          count: g.records.filter(isLive).length,
+          total: g.records.filter(isLive).reduce((sum, r) => sum + r.value, 0),
           records: g.records,
         }),
       );
@@ -1470,8 +1494,8 @@ export class ReportService {
       const records = pageOrders.map(mapToRecord);
       const pagination = {
         page,
-        totalPages: Math.ceil(totalCount / limit),
-        totalRecords: totalCount,
+        totalPages: Math.ceil(rowCount / limit),
+        totalRecords: rowCount,
       };
       return {
         grouped: false,
@@ -1653,7 +1677,9 @@ export class ReportService {
         quotation: {
           companyId,
           approvedAt: { gte: startDate, lte: endDate },
-          order: { isNot: null },
+          // Só a venda que vale: a cancelada não entra, como no card
+          // "Vendas" e no relatório de produtos vendidos
+          order: { status: { not: 'CANCELED' } },
           ...(filters.sellerId && { sellerId: filters.sellerId }),
           ...(filters.originId && { contactSourceId: filters.originId }),
         },
@@ -1841,6 +1867,9 @@ export class ReportService {
             status: { not: 'CANCELED' },
             ...(filters.clientId && { clientId: filters.clientId }),
           },
+          // A parcela cancelada de um título ativo não é esperada (a O.S.
+          // cancelada com parte recebida mantém o título e cancela o que faltava)
+          status: { not: 'CANCELED' },
           OR: [
             { dueDate: { gte: startDate, lte: endDate } },
             { paidDate: { gte: startDate, lte: endDate } },
@@ -1901,6 +1930,9 @@ export class ReportService {
             status: { not: 'CANCELED' },
             ...(filters.clientId && { supplierId: filters.clientId }),
           },
+          // A parcela cancelada de um título ativo não é esperada (a O.S.
+          // cancelada com parte recebida mantém o título e cancela o que faltava)
+          status: { not: 'CANCELED' },
           OR: [
             { dueDate: { gte: startDate, lte: endDate } },
             { paidDate: { gte: startDate, lte: endDate } },
@@ -1971,6 +2003,9 @@ export class ReportService {
               status: { not: 'CANCELED' },
               ...(filters.clientId && { clientId: filters.clientId }),
             },
+            // A parcela cancelada de um título ativo não é esperada (a O.S.
+            // cancelada com parte recebida mantém o título e cancela o que faltava)
+            status: { not: 'CANCELED' },
             OR: [
               { dueDate: { gte: startDate, lte: endDate } },
               { paidDate: { gte: startDate, lte: endDate } },
@@ -1984,6 +2019,9 @@ export class ReportService {
               status: { not: 'CANCELED' },
               ...(filters.clientId && { supplierId: filters.clientId }),
             },
+            // A parcela cancelada de um título ativo não é esperada (a O.S.
+            // cancelada com parte recebida mantém o título e cancela o que faltava)
+            status: { not: 'CANCELED' },
             OR: [
               { dueDate: { gte: startDate, lte: endDate } },
               { paidDate: { gte: startDate, lte: endDate } },
@@ -2095,6 +2133,9 @@ export class ReportService {
           status: { not: 'CANCELED' },
           ...(filters.clientId && { clientId: filters.clientId }),
         },
+        // A parcela cancelada de um título ativo não é esperada (a O.S.
+        // cancelada com parte recebida mantém o título e cancela o que faltava)
+        status: { not: 'CANCELED' },
         OR: [
           { dueDate: { gte: startDate, lte: endDate } },
           { paidDate: { gte: startDate, lte: endDate } },
@@ -2248,6 +2289,9 @@ export class ReportService {
           status: { not: 'CANCELED' },
           ...(filters.clientId && { supplierId: filters.clientId }),
         },
+        // A parcela cancelada de um título ativo não é esperada (a O.S.
+        // cancelada com parte recebida mantém o título e cancela o que faltava)
+        status: { not: 'CANCELED' },
         OR: [
           { dueDate: { gte: startDate, lte: endDate } },
           { paidDate: { gte: startDate, lte: endDate } },
@@ -2437,6 +2481,9 @@ export class ReportService {
       periodType === 'emission'
         ? { referenceDate: { gte: startDate, lte: endDate } }
         : {};
+    // A parcela cancelada de um título ativo só aparece na lista de cancelados
+    const liveInstallment =
+      periodType === 'cancel' ? {} : { status: { not: 'CANCELED' } };
 
     if (isReceitas) {
       const receivableWhere: any = {
@@ -2458,6 +2505,7 @@ export class ReportService {
 
       const where: any = {
         receivable: { ...receivableWhere, ...titlePeriod },
+        ...liveInstallment,
         ...buildDateFilter(),
       };
 
@@ -2607,6 +2655,7 @@ export class ReportService {
 
       const where: any = {
         payable: { ...payableWhere, ...titlePeriod },
+        ...liveInstallment,
         ...buildDateFilter(),
       };
 
@@ -2764,6 +2813,9 @@ export class ReportService {
           status: { not: 'CANCELED' },
           ...(filters.clientId && { clientId: filters.clientId }),
         },
+        // A parcela cancelada de um título ativo não é esperada (a O.S.
+        // cancelada com parte recebida mantém o título e cancela o que faltava)
+        status: { not: 'CANCELED' },
         OR: [
           { dueDate: { gte: startDate, lte: endDate } },
           { paidDate: { gte: startDate, lte: endDate } },
@@ -2913,6 +2965,9 @@ export class ReportService {
           status: { not: 'CANCELED' },
           ...(filters.clientId && { supplierId: filters.clientId }),
         },
+        // A parcela cancelada de um título ativo não é esperada (a O.S.
+        // cancelada com parte recebida mantém o título e cancela o que faltava)
+        status: { not: 'CANCELED' },
         OR: [
           { dueDate: { gte: startDate, lte: endDate } },
           { paidDate: { gte: startDate, lte: endDate } },
@@ -3099,6 +3154,7 @@ export class ReportService {
         where: {
           receivable: { companyId, status: { not: 'CANCELED' } },
           dueDate: { gte: startDate, lte: endDate },
+          status: { not: 'CANCELED' },
         },
         include: {
           receivable: {
@@ -3125,6 +3181,7 @@ export class ReportService {
         where: {
           payable: { companyId, status: { not: 'CANCELED' } },
           dueDate: { gte: startDate, lte: endDate },
+          status: { not: 'CANCELED' },
         },
         include: {
           payable: {
@@ -3225,12 +3282,19 @@ export class ReportService {
 
   // ============== CASH FLOW REPORT METHODS ==============
 
+  /**
+   * O período da Projeção de caixa, em dias inteiros (UTC, como o do
+   * relatório financeiro): sem levar o fim ao fim do dia, o último dia do
+   * período ficava de fora.
+   */
   private getCashFlowDateRange(filters: CashFlowReportFilterDto) {
     const now = new Date();
     const startDate = filters.startDate ? new Date(filters.startDate) : now;
     const defaultEnd = new Date(now);
     defaultEnd.setDate(defaultEnd.getDate() + 7);
     const endDate = filters.endDate ? new Date(filters.endDate) : defaultEnd;
+    startDate.setUTCHours(0, 0, 0, 0);
+    endDate.setUTCHours(23, 59, 59, 999);
     return { startDate, endDate };
   }
 
@@ -3246,6 +3310,7 @@ export class ReportService {
         where: {
           receivable: { companyId, status: { not: 'CANCELED' } },
           dueDate: { gte: startDate, lte: endDate },
+          status: { not: 'CANCELED' },
         },
       });
 
@@ -3254,6 +3319,7 @@ export class ReportService {
       where: {
         payable: { companyId, status: { not: 'CANCELED' } },
         dueDate: { gte: startDate, lte: endDate },
+        status: { not: 'CANCELED' },
       },
     });
 
@@ -3282,6 +3348,7 @@ export class ReportService {
         where: {
           receivable: { companyId, status: { not: 'CANCELED' } },
           dueDate: { gte: startDate, lte: endDate },
+          status: { not: 'CANCELED' },
         },
       });
 
@@ -3289,6 +3356,7 @@ export class ReportService {
       where: {
         payable: { companyId, status: { not: 'CANCELED' } },
         dueDate: { gte: startDate, lte: endDate },
+        status: { not: 'CANCELED' },
       },
     });
 
@@ -3342,10 +3410,12 @@ export class ReportService {
     const receivableWhere: any = {
       receivable: { companyId, status: { not: 'CANCELED' } },
       dueDate: { gte: startDate, lte: endDate },
+      status: { not: 'CANCELED' },
     };
     const payableWhere: any = {
       payable: { companyId, status: { not: 'CANCELED' } },
       dueDate: { gte: startDate, lte: endDate },
+      status: { not: 'CANCELED' },
     };
 
     const orderBy = this.getFinancialOrderBy(filters.orderBy);
@@ -3531,6 +3601,7 @@ export class ReportService {
 
   // ============== DFC REPORT METHODS ==============
 
+  /** O período do DFC, com o último dia inteiro (como o da Projeção). */
   private getDfcDateRange(filters: DfcReportFilterDto) {
     const now = new Date();
     const startDate = filters.startDate
@@ -3539,6 +3610,8 @@ export class ReportService {
     const endDate = filters.endDate
       ? new Date(filters.endDate)
       : endOfMonth(now);
+    if (filters.startDate) startDate.setUTCHours(0, 0, 0, 0);
+    if (filters.endDate) endDate.setUTCHours(23, 59, 59, 999);
     return { startDate, endDate };
   }
 
@@ -3565,7 +3638,9 @@ export class ReportService {
       payableWhere.status = 'PAID';
     } else {
       receivableWhere.dueDate = { gte: startDate, lte: endDate };
+      receivableWhere.status = { not: 'CANCELED' };
       payableWhere.dueDate = { gte: startDate, lte: endDate };
+      payableWhere.status = { not: 'CANCELED' };
     }
 
     const receivableInstallments =
@@ -3612,7 +3687,9 @@ export class ReportService {
       payableWhere.status = 'PAID';
     } else {
       receivableWhere.dueDate = { gte: startDate, lte: endDate };
+      receivableWhere.status = { not: 'CANCELED' };
       payableWhere.dueDate = { gte: startDate, lte: endDate };
+      payableWhere.status = { not: 'CANCELED' };
     }
 
     const receivables = await this.prisma.receivableInstallment.findMany({
@@ -3680,7 +3757,9 @@ export class ReportService {
       payableWhere.status = 'PAID';
     } else {
       receivableWhere.dueDate = { gte: startDate, lte: endDate };
+      receivableWhere.status = { not: 'CANCELED' };
       payableWhere.dueDate = { gte: startDate, lte: endDate };
+      payableWhere.status = { not: 'CANCELED' };
     }
 
     const receivables = await this.prisma.receivableInstallment.findMany({
@@ -3748,6 +3827,7 @@ export class ReportService {
       installmentDateFilter.status = 'PAID';
     } else {
       installmentDateFilter.dueDate = { gte: startDate, lte: endDate };
+      installmentDateFilter.status = { not: 'CANCELED' };
     }
 
     // Fetch receivables with nature + subCategory
@@ -4093,12 +4173,22 @@ export class ReportService {
 
   // ============== COMMISSION REPORT METHODS ==============
 
+  /**
+   * O período das vendas do relatório de comissões, em dias inteiros no fuso
+   * da operação, como o do relatório de vendas. A data sem hora fechava o
+   * período à meia-noite UTC: a venda do último dia não entrava em mês
+   * nenhum.
+   */
   private getCommissionDateRange(filters: CommissionReportFilterDto) {
     const now = new Date();
     const startDate = filters.startDate
-      ? new Date(filters.startDate)
+      ? (parseProjectDayBoundary(filters.startDate, 'start') ??
+        new Date(filters.startDate))
       : startOfMonth(now);
-    const endDate = filters.endDate ? new Date(filters.endDate) : now;
+    const endDate = filters.endDate
+      ? (parseProjectDayBoundary(filters.endDate, 'end') ??
+        new Date(filters.endDate))
+      : now;
     return { startDate, endDate };
   }
 
@@ -4139,9 +4229,10 @@ export class ReportService {
               select: {
                 id: true,
                 description: true,
-                totalValue: true,
+                ...this.quotationValueSelect,
                 approvedAt: true,
                 quotationNumber: true,
+                order: { select: { sellerCommissionPercent: true } },
                 client: { select: { id: true, name: true } },
                 seller: {
                   select: {
@@ -4173,9 +4264,12 @@ export class ReportService {
           receivedDate: inst.paidDate
             ? format(inst.paidDate, 'dd/MM/yyyy')
             : '',
-          saleValue: q.totalValue || 0,
+          saleValue: this.computeQuotationCompositeValue(q),
           receivedValue: inst.paidAmount ?? inst.amount ?? 0,
-          percentage: q.seller?.sellerProfile?.commission || 0,
+          percentage: commissionPercentOf(
+            q.order,
+            q.seller?.sellerProfile?.commission,
+          ),
         };
       });
   }
@@ -4249,6 +4343,8 @@ export class ReportService {
 
     const orders = await this.prisma.order.findMany({
       where: {
+        // A venda cancelada não é venda, e não gera comissão pelo vendido
+        status: { not: 'CANCELED' },
         quotation: {
           companyId,
           approvedAt: { gte: startDate, lte: endDate },
@@ -4258,7 +4354,7 @@ export class ReportService {
       include: {
         quotation: {
           select: {
-            totalValue: true,
+            ...this.quotationValueSelect,
             seller: {
               select: {
                 sellerProfile: { select: { commission: true } },
@@ -4291,8 +4387,13 @@ export class ReportService {
 
     orders.forEach((order) => {
       const q = order.quotation;
-      const saleValue = q.totalValue || 0;
-      const commissionPct = q.seller?.sellerProfile?.commission || 0;
+      // O valor final da venda, o mesmo do relatório de vendas: com o
+      // desconto, a comissão é sobre o que foi vendido de fato
+      const saleValue = this.computeQuotationCompositeValue(q);
+      const commissionPct = commissionPercentOf(
+        order,
+        q.seller?.sellerProfile?.commission,
+      );
 
       salesTotal += saleValue;
       salesCount++;
@@ -4340,6 +4441,7 @@ export class ReportService {
       ? []
       : await this.prisma.order.findMany({
           where: {
+            status: { not: 'CANCELED' },
             quotation: {
               companyId,
               approvedAt: { gte: startDate, lte: endDate },
@@ -4351,7 +4453,7 @@ export class ReportService {
               select: {
                 id: true,
                 description: true,
-                totalValue: true,
+                ...this.quotationValueSelect,
                 approvedAt: true,
                 quotationNumber: true,
                 client: { select: { id: true, name: true } },
@@ -4386,7 +4488,10 @@ export class ReportService {
       ? await this.commissionReceipts(companyId, filters)
       : orders.map((order) => {
           const q = order.quotation;
-          const commissionPct = q.seller?.sellerProfile?.commission || 0;
+          const commissionPct = commissionPercentOf(
+            order,
+            q.seller?.sellerProfile?.commission,
+          );
           let receivedValue = 0;
           let lastPaidDate: Date | null = null;
 
@@ -4413,7 +4518,7 @@ export class ReportService {
             receivedDate: lastPaidDate
               ? format(lastPaidDate, 'dd/MM/yyyy')
               : '',
-            saleValue: q.totalValue || 0,
+            saleValue: this.computeQuotationCompositeValue(q),
             receivedValue,
             percentage: commissionPct,
           };

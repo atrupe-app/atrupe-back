@@ -2043,26 +2043,29 @@ model DeliveryInfo {
 }
 
 model Order {
-  id               String            @id @default(uuid())
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime?         @updatedAt
-  quotationId      String            @unique
-  status           OrderStatus       @default(IN_PRODUCTION)
-  isActive         Boolean           @default(true)
-  isImported       Boolean           @default(false)
-  canceledAt       DateTime?
-  deliveredAt      DateTime?
-  reasonId         String?
-  deliverySchedule DeliverySchedule?
-  quotation        Quotation         @relation(fields: [quotationId], references: [id])
-  cancelReason     Reasons?          @relation(fields: [reasonId], references: [id])
-  history          OrderHistory[]
-  nfes             Nfe[]
-  nfeOrders        NfeOrder[]
-  nfses            Nfse[]
-  nfseOrders       NfseOrder[]
-  nfces            Nfce[]
-  files            OrderFile[]
+  id                      String            @id @default(uuid())
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime?         @updatedAt
+  quotationId             String            @unique
+  status                  OrderStatus       @default(IN_PRODUCTION)
+  isActive                Boolean           @default(true)
+  isImported              Boolean           @default(false)
+  canceledAt              DateTime?
+  deliveredAt             DateTime?
+  reasonId                String?
+  /// O percentual de comissão do vendedor no dia da aprovação: mudar o do
+  /// perfil não muda as comissões passadas. Vazio usa o do perfil.
+  sellerCommissionPercent Float?
+  deliverySchedule        DeliverySchedule?
+  quotation               Quotation         @relation(fields: [quotationId], references: [id])
+  cancelReason            Reasons?          @relation(fields: [reasonId], references: [id])
+  history                 OrderHistory[]
+  nfes                    Nfe[]
+  nfeOrders               NfeOrder[]
+  nfses                   Nfse[]
+  nfseOrders              NfseOrder[]
+  nfces                   Nfce[]
+  files                   OrderFile[]
 
   @@index([id])
   @@map("orders")
