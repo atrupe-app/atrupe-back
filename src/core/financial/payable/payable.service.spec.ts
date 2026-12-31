@@ -543,7 +543,7 @@ describe('PayableService', () => {
   // ─── undoPaymentInstallment ───────────────────────────────────────
 
   describe('undoPaymentInstallment', () => {
-    it('cancela os lançamentos de diferença só da mesma empresa', async () => {
+    it('procura o que nasceu da baixa só na mesma empresa', async () => {
       prisma.payableInstallment.findFirst.mockResolvedValue({
         id: mockInstallmentId,
         payableId: mockPayableId,
@@ -552,15 +552,21 @@ describe('PayableService', () => {
         paidAmount: 100,
         paidDate: null,
       });
-      // O registro de origem é lido no lado da parcela; os dois lados
-      // recebem o cancelamento dos lançamentos de diferença
+      // O registro de origem é lido no lado da parcela; o que nasceu da
+      // baixa (diferença e taxa) é procurado nos dois lados
       const findOriginal = jest.fn().mockResolvedValue({
         description: 'Aluguel',
         companyId: mockCompanyId,
       });
       const tx = {
-        payable: { findUnique: findOriginal, updateMany: jest.fn() },
-        receivable: { findUnique: findOriginal, updateMany: jest.fn() },
+        payable: {
+          findUnique: findOriginal,
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        receivable: {
+          findUnique: findOriginal,
+          findMany: jest.fn().mockResolvedValue([]),
+        },
         payableInstallment: { update: jest.fn() },
       };
       prisma.$transaction.mockImplementation((cb: any) => cb(tx));
@@ -581,19 +587,25 @@ describe('PayableService', () => {
 
       await service.undoPaymentInstallment(mockInstallmentId);
 
+      // O que nasceu da baixa é procurado pela parcela; o título antigo,
+      // pela descrição da diferença. Nos dois casos, só na empresa
       const where = {
         companyId: mockCompanyId,
-        description: 'Diferença no pagamento da parcela 1 - Aluguel',
         status: { not: 'CANCELED' },
+        OR: [
+          { fromInstallmentId: mockInstallmentId },
+          {
+            fromInstallmentId: null,
+            description: 'Diferença no pagamento da parcela 1 - Aluguel',
+          },
+        ],
       };
-      expect(tx.payable.updateMany).toHaveBeenCalledWith({
-        where,
-        data: { status: 'CANCELED' },
-      });
-      expect(tx.receivable.updateMany).toHaveBeenCalledWith({
-        where,
-        data: { status: 'CANCELED' },
-      });
+      expect(tx.payable.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where }),
+      );
+      expect(tx.receivable.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where }),
+      );
     });
   });
 
@@ -631,8 +643,8 @@ describe('PayableService', () => {
       });
       prisma.$transaction.mockImplementation((cb: any) =>
         cb({
-          payable: { findUnique, updateMany: jest.fn() },
-          receivable: { findUnique, updateMany: jest.fn() },
+          payable: { findUnique, findMany: jest.fn().mockResolvedValue([]) },
+          receivable: { findUnique, findMany: jest.fn().mockResolvedValue([]) },
           payableInstallment: {
             update: jest.fn(async ({ data }) => {
               gravado = data.status;

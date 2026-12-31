@@ -347,10 +347,55 @@ describe('ReceivableService', () => {
         prisma.receivableInstallment.findMany.mock.calls[1][0].where,
       ).toEqual({ id: { in: ['i3'] } });
       expect(result.data).toHaveLength(1);
+      // A data do grupo é a meia-noite UTC do dia, que a tela lê em UTC
       expect(result.data[0].date.toISOString()).toBe(
-        '2026-10-11T03:00:00.000Z',
+        '2026-10-11T00:00:00.000Z',
       );
       expect(result.data[0].expectedRevenue).toBe(105);
+    });
+
+    it('o previsto do dia não soma a parcela cancelada de um título ativo (O.S. cancelada com parte recebida)', async () => {
+      const at = (iso: string) => new Date(iso);
+      const day = at('2026-12-12T03:00:00.000Z');
+      prisma.receivableInstallment.findMany
+        .mockResolvedValueOnce([
+          { id: 'aberta', dueDate: day, paidDate: null, provisionDate: null },
+          {
+            id: 'cancelada',
+            dueDate: day,
+            paidDate: null,
+            provisionDate: null,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'aberta',
+            status: 'PENDING',
+            amount: 80,
+            additionalFee: 0,
+            dueDate: day,
+            paidDate: null,
+            receivable: { status: 'PENDING', installments: [] },
+          },
+          {
+            id: 'cancelada',
+            status: 'CANCELED',
+            amount: 150,
+            additionalFee: 0,
+            dueDate: day,
+            paidDate: null,
+            // O título ficou pago: a parte recebida segue valendo
+            receivable: { status: 'PAID', installments: [] },
+          },
+        ]);
+
+      const result = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+      });
+
+      expect(result.data[0].expectedRevenue).toBe(80);
     });
 
     it('deve rejeitar listagem se companyId não for fornecido', async () => {
@@ -681,6 +726,91 @@ describe('ReceivableService', () => {
     });
   });
 
+  // ─── getReceiptData ───────────────────────────────────────────────
+
+  describe('getReceiptData: o acréscimo faz parte do valor (31/12/2026)', () => {
+    // Parcela de 500,00 com 25,00 de acréscimo: vale 525,00
+    const parcela = (overrides: Record<string, unknown> = {}) => ({
+      id: 'parc-1',
+      installmentNumber: 1,
+      amount: 50000,
+      additionalFee: 2500,
+      status: 'PENDING',
+      paidAmount: null,
+      paidDate: null,
+      dueDate: new Date('2026-12-31T00:00:00.000Z'),
+      paymentCondition: { name: 'Cartão' },
+      receivable: {
+        companyId: mockCompanyId,
+        description: 'Venda 10-VD',
+        client: { name: 'Cliente' },
+      },
+      ...overrides,
+    });
+    const receipt = async (
+      row: Record<string, unknown>,
+      paidAmount?: string,
+      feeIncluded = false,
+    ) => {
+      prisma.receivableInstallment.findUnique.mockResolvedValue(row);
+      (prisma as any).company = {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ name: 'Empresa', address: [] }),
+      };
+      return service.getReceiptData(
+        'parc-1',
+        undefined,
+        paidAmount,
+        undefined,
+        feeIncluded,
+      );
+    };
+
+    it('a parcela em aberto sai pelo valor cheio', async () => {
+      const data = await receipt(parcela());
+      expect(data.totalValue).toBe(52500);
+      expect(data.items[0].value).toBe(52500);
+    });
+
+    it('na baixa de hoje o recibo é do que foi pago, sem somar o acréscimo de novo', async () => {
+      expect((await receipt(parcela(), '52500', true)).totalValue).toBe(52500);
+      // Com desconto na hora
+      expect((await receipt(parcela(), '50000', true)).totalValue).toBe(50000);
+    });
+
+    it('a parcela paga pelo valor cheio não ganha o acréscimo de novo', async () => {
+      const data = await receipt(
+        parcela({ status: 'PAID', paidAmount: 52500 }),
+      );
+      expect(data.totalValue).toBe(52500);
+    });
+
+    it('a baixa antiga, gravada sem o acréscimo, segue saindo com ele', async () => {
+      const data = await receipt(
+        parcela({ status: 'PAID', paidAmount: 50000 }),
+      );
+      expect(data.totalValue).toBe(52500);
+    });
+
+    it('a data do recibo é a do dia da baixa, mesmo feita às 21h30', async () => {
+      // 21h30 do dia 31/12 em Brasília: no relógio do servidor já é dia 1º
+      const data = await receipt(
+        parcela({
+          status: 'PAID',
+          paidAmount: 52500,
+          paidDate: new Date('2027-01-01T00:30:00.000Z'),
+        }),
+      );
+      expect(data).toMatchObject({
+        day: '31',
+        month: 'dezembro',
+        year: '2026',
+      });
+      expect(data.items[0].date).toBe('31/12/2026');
+    });
+  });
+
   // ─── updateInstallments ───────────────────────────────────────────
 
   describe('updateInstallments', () => {
@@ -705,7 +835,7 @@ describe('ReceivableService', () => {
   // ─── undoPaymentInstallment ───────────────────────────────────────
 
   describe('undoPaymentInstallment', () => {
-    it('cancela os lançamentos de diferença só da mesma empresa', async () => {
+    it('procura o que nasceu da baixa só na mesma empresa', async () => {
       prisma.receivableInstallment.findFirst.mockResolvedValue({
         id: mockInstallmentId,
         receivableId: mockReceivableId,
@@ -714,15 +844,21 @@ describe('ReceivableService', () => {
         paidAmount: 100,
         paidDate: null,
       });
-      // O registro de origem é lido no lado da parcela; os dois lados
-      // recebem o cancelamento dos lançamentos de diferença
+      // O registro de origem é lido no lado da parcela; o que nasceu da
+      // baixa (diferença e taxa) é procurado nos dois lados
       const findOriginal = jest.fn().mockResolvedValue({
         description: 'Aluguel',
         companyId: mockCompanyId,
       });
       const tx = {
-        payable: { findUnique: findOriginal, updateMany: jest.fn() },
-        receivable: { findUnique: findOriginal, updateMany: jest.fn() },
+        payable: {
+          findUnique: findOriginal,
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        receivable: {
+          findUnique: findOriginal,
+          findMany: jest.fn().mockResolvedValue([]),
+        },
         receivableInstallment: { update: jest.fn() },
       };
       prisma.$transaction.mockImplementation((cb: any) => cb(tx));
@@ -743,19 +879,25 @@ describe('ReceivableService', () => {
 
       await service.undoPaymentInstallment(mockInstallmentId);
 
+      // O que nasceu da baixa é procurado pela parcela; o título antigo,
+      // pela descrição da diferença. Nos dois casos, só na empresa
       const where = {
         companyId: mockCompanyId,
-        description: 'Diferença no pagamento da parcela 1 - Aluguel',
         status: { not: 'CANCELED' },
+        OR: [
+          { fromInstallmentId: mockInstallmentId },
+          {
+            fromInstallmentId: null,
+            description: 'Diferença no pagamento da parcela 1 - Aluguel',
+          },
+        ],
       };
-      expect(tx.payable.updateMany).toHaveBeenCalledWith({
-        where,
-        data: { status: 'CANCELED' },
-      });
-      expect(tx.receivable.updateMany).toHaveBeenCalledWith({
-        where,
-        data: { status: 'CANCELED' },
-      });
+      expect(tx.payable.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where }),
+      );
+      expect(tx.receivable.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where }),
+      );
     });
   });
 
@@ -787,10 +929,13 @@ describe('ReceivableService', () => {
       });
       prisma.$transaction.mockImplementation((cb: any) =>
         cb({
-          payable: { findUnique: jest.fn(), updateMany: jest.fn() },
+          payable: {
+            findUnique: jest.fn(),
+            findMany: jest.fn().mockResolvedValue([]),
+          },
           receivable: {
             findUnique: prisma.receivable.findUnique,
-            updateMany: jest.fn(),
+            findMany: jest.fn().mockResolvedValue([]),
           },
           receivableInstallment: { update: jest.fn() },
           transaction: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -920,8 +1065,8 @@ describe('ReceivableService', () => {
       });
       prisma.$transaction.mockImplementation((cb: any) =>
         cb({
-          payable: { findUnique, updateMany: jest.fn() },
-          receivable: { findUnique, updateMany: jest.fn() },
+          payable: { findUnique, findMany: jest.fn().mockResolvedValue([]) },
+          receivable: { findUnique, findMany: jest.fn().mockResolvedValue([]) },
           receivableInstallment: {
             update: jest.fn(async ({ data }) => {
               gravado = data.status;
@@ -1345,6 +1490,80 @@ describe('ReceivableService', () => {
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(2);
       expect(result.message).toBe('Parcela paga com sucesso.');
+    });
+
+    it('o título da diferença guarda a parcela que o criou, para sair junto no desfazer', async () => {
+      prisma.receivableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        installmentNumber: 2,
+        receivableId: mockReceivableId,
+        receivable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+          companyId: mockCompanyId,
+        },
+      });
+      // A conta que provisiona: a diferença nasce sem passar pelo caixa
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        incomeType: 'PROVISION',
+      });
+      // A natureza e a categoria da diferença têm teste próprio
+      jest
+        .spyOn((service as any).baseService, 'validatePaymentDifference')
+        .mockResolvedValue(undefined);
+      const createPayable = jest.fn().mockResolvedValue({ id: 'dif-1' });
+      prisma.$transaction.mockImplementationOnce(async (callback) =>
+        callback({
+          receivableInstallment: {
+            update: jest.fn().mockResolvedValue({
+              id: mockInstallmentId,
+              receivableId: mockReceivableId,
+            }),
+          },
+          receivable: {
+            findUnique: jest.fn().mockResolvedValue({
+              companyId: mockCompanyId,
+              clientId: null,
+              supplierId: null,
+              referenceDate: new Date('2026-03-01'),
+              description: 'Venda 1520',
+            }),
+          },
+          payable: { create: createPayable },
+          payableInstallment: {
+            create: jest.fn().mockResolvedValue({ id: 'dif-p1' }),
+          },
+        }),
+      );
+      jest
+        .spyOn(service as any, 'updateReceivableStatus')
+        .mockResolvedValue(undefined);
+      prisma.receivableInstallment.findUnique.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PROVISIONED',
+        installmentNumber: 2,
+        amount: 500,
+        paidAmount: 500,
+        bankAccount: null,
+        paymentCondition: null,
+      });
+
+      await service.payInstallment(mockInstallmentId, {
+        ...payDto,
+        difference: -50,
+        differenceNatureId: mockNatureId,
+        differenceCategoryId: mockSubCategoryId,
+      } as any);
+
+      expect(createPayable).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          description: 'Diferença no pagamento da parcela 2 - Venda 1520',
+          fromInstallmentId: mockInstallmentId,
+          totalAmount: 50,
+        }),
+      });
     });
   });
 

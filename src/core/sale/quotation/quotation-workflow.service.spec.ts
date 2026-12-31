@@ -446,6 +446,27 @@ describe('QuotationWorkflowService', () => {
       expect(orderData).not.toHaveProperty('deliveredAt');
     });
 
+    it('a O.S. guarda o percentual de comissão do vendedor no dia da aprovação (31/12/2026)', async () => {
+      const original = txQuotation;
+      // Sem o vendedor carregado fica vazio, e o relatório usa o do perfil
+      txQuotation = { ...original, seller: undefined };
+      await service.approve(mockQuotationId, mockUserId);
+      expect(orderData.sellerCommissionPercent).toBeNull();
+
+      txQuotation = {
+        ...original,
+        seller: { sellerProfile: { commission: 5 } },
+      };
+      await service.approve(mockQuotationId, mockUserId);
+      expect(orderData.sellerCommissionPercent).toBe(5);
+
+      // O vendedor sem perfil de comissão: a venda fica com zero para sempre
+      txQuotation = { ...original, seller: { sellerProfile: null } };
+      await service.approve(mockQuotationId, mockUserId);
+      expect(orderData.sellerCommissionPercent).toBe(0);
+      txQuotation = original;
+    });
+
     // O cliente bloqueado recusa sempre (pacote de 26/10/2026): em qualquer
     // plano, antes da data de corte do crédito e na venda rápida
     describe('cliente bloqueado', () => {

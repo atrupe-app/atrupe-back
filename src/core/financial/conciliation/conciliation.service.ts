@@ -14,6 +14,7 @@ import {
   toReais,
 } from '../cash-control/cash-ledger';
 import { CashDayService } from '../cash-control/cash-day.service';
+import { differenceKindOf, differenceSuggestionOf } from './difference-kind';
 import { attachPaidTitle } from '../cash-control/paid-title';
 import { ModuleRef } from '@nestjs/core';
 import { releaseHeldSales } from 'src/core/sale/quotation/payment-hold';
@@ -80,6 +81,19 @@ const addDays = (day: string, days: number) => {
 
 /** O dia (AAAA-MM-DD) da coluna DATE do extrato. */
 const lineDay = (date: Date) => date.toISOString().slice(0, 10);
+
+/** O valor esperado de uma parcela, em centavos: o dela mais o acréscimo. */
+const expectedCents = (installment: {
+  amount: number;
+  additionalFee?: number | null;
+}) => Math.round(installment.amount + (installment.additionalFee ?? 0));
+
+const INSTALLMENT_TO_SETTLE = {
+  amount: true,
+  additionalFee: true,
+  status: true,
+  paymentConditionId: true,
+} as const;
 
 /** O que o sistema tem e o extrato pode casar: lançamento ou parcela prevista. */
 type Candidate = {
@@ -1911,6 +1925,7 @@ export class ConciliationService {
               select: {
                 id: true,
                 amount: true,
+                additionalFee: true,
                 dueDate: true,
                 installmentNumber: true,
                 payable: {
@@ -1925,7 +1940,7 @@ export class ConciliationService {
             })
           ).map((row) => ({
             id: row.id,
-            amount: Math.round(row.amount),
+            amount: expectedCents(row),
             dueDate: row.dueDate,
             description: row.payable?.description ?? '',
             party: row.payable?.supplier?.name ?? null,
@@ -1951,6 +1966,7 @@ export class ConciliationService {
               select: {
                 id: true,
                 amount: true,
+                additionalFee: true,
                 dueDate: true,
                 installmentNumber: true,
                 receivable: {
@@ -1965,7 +1981,7 @@ export class ConciliationService {
             })
           ).map((row) => ({
             id: row.id,
-            amount: Math.round(row.amount),
+            amount: expectedCents(row),
             dueDate: row.dueDate,
             description: row.receivable?.description ?? '',
             party: row.receivable?.client?.name ?? null,
@@ -1973,6 +1989,16 @@ export class ConciliationService {
           }));
     const value = Math.abs(line.amount);
     const lineTime = line.date.getTime();
+    // O que é a diferença, e a categoria que a empresa já tem para ela: uma
+    // consulta por sentido (a mais e a menos), não por conta da lista
+    const [more, less] = await Promise.all([
+      differenceSuggestionOf(this.prisma, companyId, differenceKindOf(kind, 1)),
+      differenceSuggestionOf(
+        this.prisma,
+        companyId,
+        differenceKindOf(kind, -1),
+      ),
+    ]);
     const items = rows
       .filter((row) => !used.has(row.id))
       .sort(
@@ -1991,6 +2017,10 @@ export class ConciliationService {
         dueDate: dayOf(row.dueDate),
         amount: row.amount,
         difference: value - row.amount,
+        differenceLabel:
+          differenceKindOf(kind, value - row.amount)?.label ?? null,
+        differenceSuggestion:
+          value === row.amount ? null : value > row.amount ? more : less,
       }));
     return { kind, lineAmount: value, items };
   }
@@ -2022,21 +2052,36 @@ export class ConciliationService {
       dto.kind === 'payable'
         ? await this.prisma.payableInstallment.findFirst({
             where: { id: dto.installmentId, payable: { companyId } },
-            select: { amount: true, status: true, paymentConditionId: true },
+            select: INSTALLMENT_TO_SETTLE,
           })
         : await this.prisma.receivableInstallment.findFirst({
             where: { id: dto.installmentId, receivable: { companyId } },
-            select: { amount: true, status: true, paymentConditionId: true },
+            select: INSTALLMENT_TO_SETTLE,
           });
     if (!installment) throw new NotFoundException('Conta não encontrada');
     if (installment.status !== 'PENDING' && installment.status !== 'OVERDUE') {
       bad('Esta conta já foi baixada ou cancelada');
     }
-    const value = Math.round(installment.amount);
+    // O valor da conta é o da parcela com o acréscimo: sem ele, a conta com
+    // juros combinados virava "diferença" mesmo quando o extrato batia
+    const value = expectedCents(installment);
     const difference = Math.abs(line.amount) - value;
+    // A diferença identificada sozinha (31/12/2026): sem natureza e
+    // categoria informadas, vale a categoria padrão da empresa para juros
+    // ou desconto. Só pede à pessoa quando a empresa não tem essa categoria
+    const differenceKind = differenceKindOf(dto.kind, difference);
+    let differenceNatureId = dto.differenceNatureId;
+    let differenceCategoryId = dto.differenceCategoryId;
     if (difference !== 0) {
-      if (!dto.differenceNatureId || !dto.differenceCategoryId) {
-        bad('Informe a natureza e a categoria da diferença');
+      if (!differenceNatureId || !differenceCategoryId) {
+        const suggestion = await differenceSuggestionOf(
+          this.prisma,
+          companyId,
+          differenceKind,
+        );
+        if (!suggestion) bad('Informe a natureza e a categoria da diferença');
+        differenceNatureId = suggestion!.natureId;
+        differenceCategoryId = suggestion!.categoryId;
       }
       await this.moduleRef
         .get(PlanControlService, { strict: false })
@@ -2058,15 +2103,14 @@ export class ConciliationService {
     const day = lineDay(line.date);
     const payment = {
       amount: value,
-      paidDate: day,
+      // O meio do dia do extrato, como nas outras baixas da conciliação: a
+      // data sem hora caía na véspera no horário do Brasil, e o caixa e o
+      // lançamento da diferença iam para o dia anterior
+      paidDate: `${day}T12:00:00.000Z`,
       paymentConditionId: config!.paymentConditionId,
       bankAccountId: line.bankAccountId,
       ...(difference !== 0
-        ? {
-            difference,
-            differenceNatureId: dto.differenceNatureId,
-            differenceCategoryId: dto.differenceCategoryId,
-          }
+        ? { difference, differenceNatureId, differenceCategoryId }
         : {}),
     };
     if (dto.kind === 'payable') {
@@ -2104,7 +2148,11 @@ export class ConciliationService {
       await releaseHeldSales(this.moduleRef, this.prisma, [dto.installmentId]);
     }
     await this.placeOnInvoice(line.bankAccountId, line.importId);
-    return { ...(await this.lineView(id)), difference };
+    return {
+      ...(await this.lineView(id)),
+      difference,
+      differenceLabel: differenceKind?.label ?? null,
+    };
   }
 
   private async lineView(id: string) {

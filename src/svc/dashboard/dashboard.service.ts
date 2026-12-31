@@ -5,6 +5,10 @@ import {
   parseProjectDayBoundary,
   toProjectDateKey,
 } from '../../core/fiscal/utils/project-date.util';
+import {
+  calendarDayOf,
+  calendarDayWhere,
+} from '../../core/financial/utils/calendar-day';
 import { DEFAULT_CALENDAR } from '../report/sales-goal';
 import {
   Installment,
@@ -63,7 +67,11 @@ export class DashboardService {
     };
   }
 
-  /** As parcelas a receber: as pagas no período e todas as em aberto. */
+  /**
+   * As parcelas a receber: as pagas no período e todas as em aberto. O dia
+   * do vencimento e o da baixa seguem `calendar-day.ts` (31/12/2026): a
+   * baixa feita depois das 21h contava no dia seguinte.
+   */
   private async receivablesOf(
     companyId: string,
     period: { start: string; end: string } | null,
@@ -73,16 +81,7 @@ export class DashboardService {
         receivable: { companyId, status: { not: 'CANCELED' } },
         OR: [
           { status: OPEN_STATUS },
-          ...(period
-            ? [
-                {
-                  paidDate: {
-                    gte: dayStart(period.start),
-                    lte: dayEnd(period.end),
-                  },
-                },
-              ]
-            : []),
+          ...(period ? [calendarDayWhere('paidDate', period)] : []),
         ],
       },
       select: {
@@ -107,8 +106,8 @@ export class DashboardService {
     return rows.map((row) => ({
       partyId: row.receivable.clientId,
       partyName: row.receivable.client?.name ?? null,
-      dueDate: dayKey(row.dueDate)!,
-      paidDate: dayKey(row.paidDate),
+      dueDate: calendarDayOf(row.dueDate)!,
+      paidDate: calendarDayOf(row.paidDate),
       amount: row.amount,
       additionalFee: row.additionalFee,
       paidAmount: row.paidAmount,
@@ -127,16 +126,7 @@ export class DashboardService {
         payable: { companyId, status: { not: 'CANCELED' } },
         OR: [
           { status: OPEN_STATUS },
-          ...(period
-            ? [
-                {
-                  paidDate: {
-                    gte: dayStart(period.start),
-                    lte: dayEnd(period.end),
-                  },
-                },
-              ]
-            : []),
+          ...(period ? [calendarDayWhere('paidDate', period)] : []),
         ],
       },
       select: {
@@ -165,8 +155,8 @@ export class DashboardService {
       partyId: row.payable.supplierId ?? row.payable.employeeId,
       partyName:
         row.payable.supplier?.name ?? row.payable.employee?.name ?? null,
-      dueDate: dayKey(row.dueDate)!,
-      paidDate: dayKey(row.paidDate),
+      dueDate: calendarDayOf(row.dueDate)!,
+      paidDate: calendarDayOf(row.paidDate),
       amount: row.amount,
       additionalFee: row.additionalFee,
       paidAmount: row.paidAmount,

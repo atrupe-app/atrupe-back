@@ -574,7 +574,7 @@ export class CreditCheckService {
   /** Parcelas a receber pendentes ou vencidas do cliente, fora as de cartão. */
   private async openBalanceOf(companyId: string, clientId: string) {
     const sum = await this.prisma.receivableInstallment.aggregate({
-      _sum: { amount: true },
+      _sum: { amount: true, additionalFee: true },
       where: {
         status: { in: ['PENDING', 'OVERDUE'] },
         receivable: { companyId, clientId, status: { not: 'CANCELED' } },
@@ -588,7 +588,8 @@ export class CreditCheckService {
         ],
       },
     });
-    return Math.round(sum._sum.amount ?? 0);
+    // O que o cliente deve inclui o acréscimo da parcela (31/12/2026)
+    return Math.round((sum._sum.amount ?? 0) + (sum._sum.additionalFee ?? 0));
   }
 
   /**

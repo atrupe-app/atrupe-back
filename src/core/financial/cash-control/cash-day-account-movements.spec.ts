@@ -43,20 +43,25 @@ describe('CashDayService.accountMovements (os lançamentos de uma conta num per�
       paymentCondition: { findMany: jest.fn().mockResolvedValue([]) },
       subCategory: { findMany: jest.fn().mockResolvedValue([]) },
       transaction: {
-        // A lista do período, os estornos, as pontas de cada ligação e, por
-        // fim, os lançamentos do saldo da conta
+        // A lista do período, o compensado do período inteiro (para o que
+        // entrou e o que saiu), os estornos, as pontas de cada ligação e,
+        // por fim, os lançamentos do saldo da conta
         findMany: jest.fn((args: any) =>
           Promise.resolve(
             args.take
               ? rows
-              : args.where.kind === 'REVERSAL'
-                ? (opts.reversals ?? [])
-                : args.where.linkedId
-                  ? (opts.legs ?? [])
-                  : rows.map((item) => ({
-                      type: item.type,
-                      amount: item.amount,
-                    })),
+              : args.where.AND?.[1]?.awaitingApproval === false
+                ? rows
+                    .filter((item) => !item.awaitingApproval)
+                    .map((item) => ({ type: item.type, amount: item.amount }))
+                : args.where.kind === 'REVERSAL'
+                  ? (opts.reversals ?? [])
+                  : args.where.linkedId
+                    ? (opts.legs ?? [])
+                    : rows.map((item) => ({
+                        type: item.type,
+                        amount: item.amount,
+                      })),
           ),
         ),
       },
@@ -193,5 +198,7 @@ describe('CashDayService.accountMovements (os lançamentos de uma conta num per�
     const result = await service.accountMovements('c1', 'acc-a', {});
     expect(result.movements).toHaveLength(300);
     expect(result.truncated).toBe(true);
+    // O que entrou é do período inteiro, e não só das 300 linhas mostradas
+    expect(result.entries).toBe(301);
   });
 });

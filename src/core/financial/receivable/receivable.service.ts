@@ -9,10 +9,22 @@ import {
 } from '@nestjs/common';
 import { resolveCardFee } from './card-fee';
 import {
+  differenceDescriptionOf,
+  undoBaixaExtras,
+} from '../utils/baixa-extras';
+import {
+  beforeCalendarDayWhere,
+  calendarDateBR,
+  calendarDayParts,
+  todayKey,
+} from '../utils/calendar-day';
+import { installmentValueOf, receiptValueOf } from '../utils/installment-value';
+import {
   installmentListWhere,
   titleCompanyWhere,
   accountCompaniesWhere,
   pageInstallmentDays,
+  receivableSearchWhere,
 } from '../utils/installment-list-filter';
 import { PrismaService } from 'nestjs-prisma';
 import { ProductionStorageService } from '../../production/storage/production-storage.service';
@@ -34,8 +46,7 @@ import {
 import { ReceivableFilterDto } from './dto/receivable-filter.dto';
 import { ReceiptDataResponseDto } from './dto/receipt-data.dto';
 import { PaymentStatus, Prisma, TransactionType } from '@prisma/client';
-import { endOfDay, add, format } from 'date-fns';
-import { ptBR } from 'date-fns/locale';
+import { endOfDay, add } from 'date-fns';
 import { FinancialHistoryService } from '../history/history.service';
 import { FinancialNotesUtil } from '../utils/financial-notes.util';
 import { BaseTransactionService } from '../utils/base-transaction.service';
@@ -241,8 +252,11 @@ export class ReceivableService {
             ? new Date(installment.paidDate)
             : null,
           status: installment.status || 'PENDING',
-          // Se status é PAID, preenche paidAmount com o valor do amount
-          paidAmount: installment.status === 'PAID' ? installment.amount : null,
+          // Se status é PAID, o pago é o valor da parcela, com o acréscimo
+          paidAmount:
+            installment.status === 'PAID'
+              ? installmentValueOf(installment)
+              : null,
           receivableId: receivable.id,
           bankAccountId:
             installment.bankAccountId || defaultBankAccountId || null,
@@ -419,39 +433,23 @@ export class ReceivableService {
 
     if (status) {
       if (status === 'OVERDUE') {
-        const today = new Date();
-        today.setUTCHours(0, 0, 0, 0);
-
+        // Atrasado é o que venceu antes de hoje, no dia de calendário: a
+        // conta que vence hoje não vira atrasada às 21h (calendar-day.ts)
         filters.status = 'PENDING';
         filters.dueDate = {
           ...((filters.dueDate as Prisma.DateTimeFilter<'ReceivableInstallment'>) ||
             {}),
-          lt: today,
+          ...beforeCalendarDayWhere('dueDate', todayKey()).dueDate,
         };
       } else {
         filters.status = status as any;
       }
     }
 
-    // Filtro de pesquisa para cliente, categoria ou subcategoria
+    // A busca, nos mesmos campos dos totais e do Fluxo financeiro
     if (search) {
-      const searchConditions: Prisma.ReceivableWhereInput[] = [
-        { client: { name: { contains: search, mode: 'insensitive' } } },
-        { nature: { description: { contains: search, mode: 'insensitive' } } },
-        {
-          subCategory: {
-            description: { contains: search, mode: 'insensitive' },
-          },
-        },
-        { description: { contains: search, mode: 'insensitive' } },
-      ];
-
-      const searchNumber = parseInt(search, 10);
-      if (!isNaN(searchNumber)) {
-        searchConditions.push({ quotation: { quotationNumber: searchNumber } });
-      }
-
-      (filters.receivable as Prisma.ReceivableWhereInput).OR = searchConditions;
+      (filters.receivable as Prisma.ReceivableWhereInput).OR =
+        receivableSearchWhere(search);
     }
 
     // 1. As datas das parcelas da empresa que passam no filtro, agrupadas por
@@ -533,7 +531,12 @@ export class ReceivableService {
       const ofDay = new Set(day.ids);
       const dayInstallments = installments.filter((inst) => ofDay.has(inst.id));
       const expectedRevenue = dayInstallments
-        .filter((inst) => inst.receivable?.status !== 'CANCELED')
+        // Nem o título cancelado nem a parcela cancelada de um título ativo
+        .filter(
+          (inst) =>
+            inst.receivable?.status !== 'CANCELED' &&
+            inst.status !== 'CANCELED',
+        )
         .reduce(
           (sum, inst) => sum + (inst.amount || 0) + (inst.additionalFee || 0),
           0,
@@ -1139,7 +1142,10 @@ export class ReceivableService {
 
           // Para receivables: difference > 0 = receita adicional, difference < 0 = despesa adicional
           const transactionType = difference < 0 ? 'payable' : 'receivable';
-          const differenceDescription = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalReceivable.description || 'Sem descrição'}`;
+          const differenceDescription = differenceDescriptionOf(
+            installmentData.installmentNumber,
+            originalReceivable.description,
+          );
 
           if (transactionType === 'payable') {
             // Criar conta a pagar para diferença negativa (recebi menos = despesa adicional)
@@ -1147,6 +1153,8 @@ export class ReceivableService {
               data: {
                 referenceDate: originalReceivable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalReceivable.companyId,
                 clientId: originalReceivable.clientId, // Herdar clientId da transação original
                 supplierId: originalReceivable.supplierId, // Herdar supplierId da transação original
@@ -1234,6 +1242,8 @@ export class ReceivableService {
               data: {
                 referenceDate: originalReceivable.referenceDate, // Herdar data de referência da transação original
                 description: differenceDescription,
+                // A parcela que criou este título: sai junto no desfazer
+                fromInstallmentId: installmentId,
                 companyId: originalReceivable.companyId,
                 clientId: originalReceivable.clientId, // Herdar clientId da transação original
                 supplierId: originalReceivable.supplierId, // Herdar supplierId da transação original
@@ -1498,6 +1508,8 @@ export class ReceivableService {
           data: {
             referenceDate: new Date(paidDateFormatted),
             description,
+            // A parcela que criou este título: sai junto no desfazer
+            fromInstallmentId: installmentId,
             companyId: installment.receivable.companyId,
             supplierId: fee.supplierId,
             natureId: fee.natureId,
@@ -1644,7 +1656,6 @@ export class ReceivableService {
       const previousPaidAmount = installmentData.paidAmount;
 
       const statusAfterUndo = await this.prisma.$transaction(async (tx) => {
-        // NOVO: Cancelar lançamentos de diferença criados para essa parcela
         const originalReceivable = await tx.receivable.findUnique({
           where: { id: installmentData.receivableId },
           select: {
@@ -1655,30 +1666,20 @@ export class ReceivableService {
           },
         });
 
-        const differenceDescriptionPattern = `Diferença no pagamento da parcela ${installmentData.installmentNumber} - ${originalReceivable?.description || 'Sem descrição'}`;
-
-        // Os lançamentos de diferença são achados pela descrição: só os da
-        // mesma empresa. Sem a empresa, estornar aqui cancelava os de outra
-        // empresa com a mesma descrição ("Aluguel", por exemplo)
-        // Encontrar e cancelar payables de diferença
-        await tx.payable.updateMany({
-          where: {
+        // O que nasceu desta baixa sai junto: o título da diferença e o da
+        // taxa da operadora são cancelados, e o que eles puseram na conta é
+        // estornado. Antes só o título da diferença mudava de status
+        await undoBaixaExtras(
+          tx,
+          {
+            installmentId,
             companyId: originalReceivable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
+            installmentNumber: installmentData.installmentNumber,
+            titleDescription: originalReceivable?.description,
           },
-          data: { status: 'CANCELED' },
-        });
-
-        // Encontrar e cancelar receivables de diferença
-        await tx.receivable.updateMany({
-          where: {
-            companyId: originalReceivable?.companyId,
-            description: differenceDescriptionPattern,
-            status: { not: 'CANCELED' },
-          },
-          data: { status: 'CANCELED' },
-        });
+          { id: userId ?? null, name: userName || 'Usuário', isAdmin },
+          reason,
+        );
 
         const nextStatus = resolveStatusAfterUndo(originalReceivable);
 
@@ -2220,10 +2221,7 @@ export class ReceivableService {
       0,
     );
 
-    const today = new Date();
-    const day = format(today, 'dd', { locale: ptBR });
-    const month = format(today, 'MMMM', { locale: ptBR });
-    const year = format(today, 'yyyy', { locale: ptBR });
+    const { day, month, year } = calendarDayParts(new Date());
 
     const clientName = installments[0].receivable.client?.name || 'Cliente';
     const principalAddress = company.address?.[0];
@@ -2231,11 +2229,9 @@ export class ReceivableService {
     const items = installments.map((inst) => ({
       reference: String(inst.installmentNumber || 1).padStart(2, '0'),
       description: inst.receivable.description || 'Descrição do serviço',
-      date: format(inst.paidDate || inst.dueDate, 'dd/MM/yyyy', {
-        locale: ptBR,
-      }),
+      date: calendarDateBR(inst.paidDate || inst.dueDate),
       paymentMethod: inst.paymentCondition?.name || 'N/D',
-      value: (inst.amount || 0) + (inst.additionalFee || 0),
+      value: installmentValueOf(inst),
     }));
 
     return {
@@ -2322,6 +2318,8 @@ export class ReceivableService {
     paidDate?: string,
     paidAmount?: string,
     userId?: string,
+    /** O valor pago informado já traz o acréscimo (a baixa de hoje) */
+    feeIncluded = false,
   ): Promise<ReceiptDataResponseDto> {
     // Buscar a parcela com todas as informações necessárias
     const installment = await this.prisma.receivableInstallment.findUnique({
@@ -2390,20 +2388,18 @@ export class ReceivableService {
         })
       : null;
 
-    // Calcular o valor base do recibo (usar paidAmount do frontend, ou do DB se estiver paga/parcialmente paga, senão usar valor original)
-    let baseAmount = installment.amount || 0;
-    if (paidAmount && !isNaN(Number(paidAmount))) {
-      baseAmount = Number(paidAmount);
-    } else if (installment.status === 'PAID') {
-      if (
-        installment.paidAmount !== null &&
-        installment.paidAmount !== undefined
-      ) {
-        baseAmount = installment.paidAmount;
-      }
-    }
-
-    const totalValue = baseAmount + (installment.additionalFee || 0);
+    // O valor do recibo: o pago informado pela tela, ou o gravado na parcela
+    // paga; sem pagamento, o valor da parcela. O acréscimo faz parte do
+    // valor (31/12/2026) e não é somado duas vezes (`receiptValueOf`)
+    const typed =
+      paidAmount && !isNaN(Number(paidAmount)) ? Number(paidAmount) : null;
+    const stored =
+      installment.status === 'PAID' ? installment.paidAmount : null;
+    const totalValue = receiptValueOf(
+      installment,
+      typed ?? stored,
+      typed !== null && feeIncluded,
+    );
 
     // Formatar data do recibo (usar data de pagamento se existir, senão data de vencimento)
     let receiptDate = installment.paidDate || installment.dueDate || new Date();
@@ -2412,9 +2408,9 @@ export class ReceivableService {
       receiptDate = new Date(paidDate);
     }
 
-    const day = format(receiptDate, 'dd', { locale: ptBR });
-    const month = format(receiptDate, 'MMMM', { locale: ptBR });
-    const year = format(receiptDate, 'yyyy', { locale: ptBR });
+    // O dia do recibo é o de Brasília (calendar-day.ts): a baixa feita
+    // depois das 21h saía com a data do dia seguinte
+    const { day, month, year } = calendarDayParts(receiptDate);
 
     // Nome do cliente
     const clientName = installment.receivable.client?.name || 'Cliente';
@@ -2468,7 +2464,7 @@ export class ReceivableService {
           ),
           description:
             installment.receivable.description || 'Descrição do serviço',
-          date: format(installment.dueDate, 'dd/MM/yyyy', { locale: ptBR }),
+          date: calendarDateBR(installment.dueDate),
           paymentMethod: installment.paymentCondition?.name || 'N/D',
           value: totalValue,
         },

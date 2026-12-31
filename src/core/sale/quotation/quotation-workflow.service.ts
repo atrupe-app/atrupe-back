@@ -148,6 +148,8 @@ const APPROVAL_INCLUDE = Prisma.validator<Prisma.QuotationInclude>()({
       productionStatus: true,
     },
   },
+  // O percentual de comissão do vendedor, que a O.S. guarda (31/12/2026)
+  seller: { select: { sellerProfile: { select: { commission: true } } } },
 });
 
 export type ApprovalQuotation = Prisma.QuotationGetPayload<{
@@ -465,7 +467,11 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
    * Cria ou retorna o pedido existente para o orçamento
    */
   private async createOrUpdateOrder(
-    quotation: { id: string; series?: { productionStatus: string } | null },
+    quotation: {
+      id: string;
+      series?: { productionStatus: string } | null;
+      seller?: { sellerProfile?: { commission: number | null } | null } | null;
+    },
     prisma: Prisma.TransactionClient,
   ): Promise<Order> {
     let order = await prisma.order.findUnique({
@@ -482,6 +488,13 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         data: {
           quotationId: quotation.id,
           status: orderStatus,
+          // O percentual de comissão do vendedor fica guardado na venda: o
+          // que mudar depois no perfil vale só para as vendas seguintes
+          // (31/12/2026). Sem o vendedor carregado fica vazio, e o relatório
+          // usa o do perfil
+          sellerCommissionPercent: quotation.seller
+            ? (quotation.seller.sellerProfile?.commission ?? 0)
+            : null,
           // A série de produção concluída entrega na venda: o painel conta
           // as entregues do mês por esta data, e sem ela o Start, que vende
           // assim, ficava sempre com zero (02/12/2026)
