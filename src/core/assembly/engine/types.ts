@@ -124,6 +124,8 @@ export type EngineLine = {
    * linha é um recurso só (este), e as opções são as variações dele
    */
   variationsOf?: string;
+  /** A marca e a cor já foram escolhidas (item montado na hora) */
+  variationPicked?: boolean;
   optional?: boolean;
   optionalDefault?: boolean;
   fieldName?: string;

@@ -12,6 +12,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  IsNotEmpty,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
@@ -139,6 +140,15 @@ export class OptionValuesDto {
 }
 
 /** Ajuste da linha (IP-22, IP-26). Todos os campos são opcionais. */
+/** A escolha do vendedor numa linha do item montado na hora. */
+export class ChooseLineDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Escolha uma opção desta linha' })
+  @MaxLength(80)
+  @ApiProperty()
+  selectedId: string;
+}
+
 export class UpdateLineDto {
   @IsOptional()
   @IsString({ message: 'Informe o nome da linha' })

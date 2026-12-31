@@ -70,7 +70,14 @@ export const lineView = (
   // recurso só, com a lista das variações para mostrar
   mode: line.variationsOf ? ('SINGLE' as const) : line.mode,
   ...(line.variationsOf
-    ? { saleVariations: line.options.map((option) => option.name) }
+    ? {
+        saleVariations: line.options.map(({ id, brand, color }) => ({
+          id,
+          brand,
+          color,
+        })),
+        variationPicked: !!line.variationPicked,
+      }
     : {}),
   selectedId: line.selectedId || null,
   formula: line.formula,

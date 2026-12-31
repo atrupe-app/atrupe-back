@@ -193,6 +193,8 @@ const partStagesOf = (
         kind: line.kind,
         resourceId: line.selected?.resourceId ?? null,
         resource: line.selected?.name ?? null,
+        // A marca e a cor escolhidas na venda, para a O.S. e a proposta
+        ...(line.variationsOf ? { chosen: true } : {}),
         quantity: line.quantity,
         unit: line.selected?.unit ?? line.options[0]?.unit ?? '',
       })),
@@ -639,6 +641,8 @@ export class ProductSaleService {
           perUnit: line.effective.perUnit,
           resourceId: line.selected?.resourceId ?? null,
           resource: line.selected?.name ?? null,
+          // A marca e a cor escolhidas na venda, para a O.S. e a proposta
+          ...(line.variationsOf ? { chosen: true } : {}),
           quantity: line.quantity,
           unit: line.selected?.unit ?? line.options[0]?.unit ?? '',
           unitCost: line.selected?.unitCost ?? null,
@@ -792,6 +796,8 @@ export class ProductSaleService {
         kind: line.kind,
         resourceId: line.selected?.resourceId ?? null,
         resource: line.selected?.name ?? null,
+        // A marca e a cor escolhidas na venda, para a O.S. e a proposta
+        ...(line.variationsOf ? { chosen: true } : {}),
         quantity: line.quantity,
         unit: line.selected?.unit ?? line.options[0]?.unit ?? '',
         unitCost: line.selected?.unitCost ?? null,

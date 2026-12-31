@@ -185,6 +185,20 @@ export const newLineData = (dto: CreateLineDto, ctx: LineContext) => {
 };
 
 /**
+ * A opção é desta linha: a gravada ou, no material inteiro, ela com a
+ * variação escolhida ("opção:variação").
+ */
+export const hasOption = (
+  row: Pick<LineRow, 'mode' | 'options'>,
+  optionId: string,
+) =>
+  row.options.some(
+    (option) =>
+      option.id === optionId ||
+      (row.mode === 'SINGLE' && optionId.startsWith(`${option.id}:`)),
+  );
+
+/**
  * O ajuste da linha (IP-22, IP-26). `onlyChoice` diz se só a opção escolhida
  * mudou: na etapa de processo isso é uso normal, não ajuste (CP-21).
  */
@@ -205,7 +219,7 @@ export const lineUpdateData = (
   if (dto.selectedId !== undefined) {
     if (dto.selectedId === '' && row.mode === 'LIST') {
       data.selectedOptionId = null;
-    } else if (!row.options.some((option) => option.id === dto.selectedId)) {
+    } else if (!hasOption(row, dto.selectedId)) {
       bad('Escolha uma opção desta linha');
     } else {
       data.selectedOptionId = dto.selectedId;
@@ -388,7 +402,10 @@ export const FORMULA_IN_USE = (stages: string[]) =>
 const lineOptionsOf = (
   row: LineRow,
   resources: Map<string, AssemblyResource>,
-): Pick<EngineLine, 'mode' | 'options' | 'selectedId' | 'variationsOf'> => {
+): Pick<
+  EngineLine,
+  'mode' | 'options' | 'selectedId' | 'variationsOf' | 'variationPicked'
+> => {
   const [only] = row.options;
   const whole =
     row.mode === 'SINGLE' && only ? resources.get(only.resourceId) : null;
@@ -402,8 +419,14 @@ const lineOptionsOf = (
     return {
       mode: 'CHOOSE',
       options,
-      selectedId: options[0].id,
+      // A já escolhida no item montado na hora; no cadastro, a primeira
+      selectedId:
+        options.find((option) => option.id === row.selectedOptionId)?.id ??
+        options[0].id,
       variationsOf: whole.name,
+      variationPicked: options.some(
+        (option) => option.id === row.selectedOptionId,
+      ),
     };
   }
   return {

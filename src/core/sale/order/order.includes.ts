@@ -173,6 +173,13 @@ export const ORDER_QUOTATION_PRODUCT_INCLUDE = {
   materialVariation: { select: { brand: true, color: true } },
   // O papel da variação: a O.S. conta as folhas (Papéis no LITE)
   variation: { select: { name: true, paper: { select: PAPER_SELECT } } },
+  // O que foi escolhido e acrescentado no item (31/12/2026). O retrato tem
+  // custo: só o nome do material escolhido sai dele
+  snapshot: { select: { data: true } },
+  lines: {
+    select: { id: true, name: true, sector: true, tags: true },
+    orderBy: { createdAt: 'asc' as const },
+  },
   items: {
     select: ORDER_QUOTATION_PRODUCT_ITEMS_SELECT,
     orderBy: {

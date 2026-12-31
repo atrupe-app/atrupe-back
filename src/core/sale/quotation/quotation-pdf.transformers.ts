@@ -50,11 +50,31 @@ type RawStage = {
   lines?: {
     name?: string;
     resource?: string | null;
+    /** A marca e a cor que o vendedor escolheu */
+    chosen?: boolean;
     quantity?: number | null;
     unit?: string;
     entries?: { name: string; quantity: number; unit: string }[] | null;
   }[];
 };
+
+/**
+ * Os materiais com a marca e a cor escolhidas na venda ("ACM 3 mm · Alucobond
+ * Preto"): é o que o cliente pediu, e sai em todo nível da proposta, como a
+ * variação do produto (31/12/2026).
+ */
+export function chosenMaterialsOf(snapshot: any): string[] {
+  const stages = (snapshot?.data?.stages ?? []) as RawStage[];
+  return [
+    ...new Set(
+      stages.flatMap((stage) =>
+        (stage.lines ?? [])
+          .filter((line) => line.chosen && line.resource)
+          .map((line) => line.resource as string),
+      ),
+    ),
+  ];
+}
 
 /**
  * As etapas da composição do item na proposta, pelo nome de venda (o
@@ -480,6 +500,9 @@ export function transformPdfQuotationItem(
       ...(options.values ? { price: line.price } : {}),
     })),
     stages: pdfStagesOf(qp, options),
+    // Na lista e nos valores, já estão nas etapas
+    materials:
+      options.detailLevel === 'resumo' ? chosenMaterialsOf(qp.snapshot) : [],
   };
 }
 

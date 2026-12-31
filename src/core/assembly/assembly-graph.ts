@@ -6,6 +6,7 @@ import {
   LINE_INCLUDE,
   LineRow,
   findByName,
+  hasOption,
   toEngineLine,
 } from './composition-lines';
 import { orderBlocks } from './engine/compute';
@@ -233,8 +234,7 @@ export const mergedLines = (block: BlockRow): MergedLine[] => {
       continue;
     }
     const chosen =
-      row?.selectedOptionId &&
-      origin.options.some((option) => option.id === row.selectedOptionId)
+      row?.selectedOptionId && hasOption(origin, row.selectedOptionId)
         ? row.selectedOptionId
         : origin.selectedOptionId;
     result.push({
