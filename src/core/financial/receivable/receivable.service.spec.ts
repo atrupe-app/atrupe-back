@@ -353,6 +353,50 @@ describe('ReceivableService', () => {
       expect(result.data[0].expectedRevenue).toBe(105);
     });
 
+    it('o previsto do dia não soma a parcela cancelada de um título ativo (O.S. cancelada com parte recebida)', async () => {
+      const at = (iso: string) => new Date(iso);
+      const day = at('2026-12-12T03:00:00.000Z');
+      prisma.receivableInstallment.findMany
+        .mockResolvedValueOnce([
+          { id: 'aberta', dueDate: day, paidDate: null, provisionDate: null },
+          {
+            id: 'cancelada',
+            dueDate: day,
+            paidDate: null,
+            provisionDate: null,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'aberta',
+            status: 'PENDING',
+            amount: 80,
+            additionalFee: 0,
+            dueDate: day,
+            paidDate: null,
+            receivable: { status: 'PENDING', installments: [] },
+          },
+          {
+            id: 'cancelada',
+            status: 'CANCELED',
+            amount: 150,
+            additionalFee: 0,
+            dueDate: day,
+            paidDate: null,
+            // O título ficou pago: a parte recebida segue valendo
+            receivable: { status: 'PAID', installments: [] },
+          },
+        ]);
+
+      const result = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+      });
+
+      expect(result.data[0].expectedRevenue).toBe(80);
+    });
+
     it('deve rejeitar listagem se companyId não for fornecido', async () => {
       await expect(service.findAll({} as any)).rejects.toThrow(
         BadRequestException,

@@ -13,6 +13,19 @@ import { pendencyOf } from '../receivable/receivable.service';
 
 const EXPORT_LIMIT = '10000';
 
+/**
+ * O previsto de uma parcela no fluxo: o valor mais o acréscimo; a parcela
+ * cancelada não é esperada.
+ */
+export const flowExpectedOf = (installment: {
+  status?: string | null;
+  amount?: number | null;
+  additionalFee?: number | null;
+}) =>
+  installment.status === 'CANCELED'
+    ? 0
+    : (installment.amount || 0) + (installment.additionalFee || 0);
+
 @Injectable()
 export class FlowService {
   private readonly logger = new Logger(FlowService.name);
@@ -462,15 +475,11 @@ export class FlowService {
     return dueDates.map((date) => {
       const receivables = receivableDetails
         .filter((inst) => this.getFlowDateKey(inst, dateType) === date)
-        .map((inst) =>
-          this.mapReceivableInstallment(inst, date, dateType, showValues),
-        );
+        .map((inst) => this.mapReceivableInstallment(inst, showValues));
 
       const payables = payableDetails
         .filter((inst) => this.getFlowDateKey(inst, dateType) === date)
-        .map((inst) =>
-          this.mapPayableInstallment(inst, date, dateType, showValues),
-        );
+        .map((inst) => this.mapPayableInstallment(inst, showValues));
 
       return {
         date: new Date(date),
@@ -497,16 +506,7 @@ export class FlowService {
     });
   }
 
-  private mapReceivableInstallment(
-    inst: any,
-    date: string,
-    dateType: string,
-    showValues: string,
-  ) {
-    const relevantInstallments = inst.receivable.installments.filter(
-      (i) => this.getFlowDateKey(i, dateType) === date,
-    );
-
+  private mapReceivableInstallment(inst: any, showValues: string) {
     return {
       type: 'receivable',
       id: inst.receivable.id,
@@ -545,32 +545,16 @@ export class FlowService {
       status: inst.receivable.status,
       currentInstallment: this.mapCurrentInstallment(inst.receivable, inst.id),
       ...(showValues === 'on' && {
-        expectedRevenue: relevantInstallments.reduce(
-          (sum, i) =>
-            sum +
-            (i.status !== 'CANCELED'
-              ? (i.amount || 0) + (i.additionalFee || 0)
-              : 0),
-          0,
-        ),
-        realizedRevenue: relevantInstallments.reduce(
-          (sum, i) => sum + (i.paidAmount || 0),
-          0,
-        ),
+        // Só o desta parcela: cada parcela é uma linha, e o total do dia
+        // soma as linhas. Somar aqui as outras parcelas do título no mesmo
+        // dia dobrava o total (venda do balcão com duas formas)
+        expectedRevenue: flowExpectedOf(inst),
+        realizedRevenue: inst.paidAmount || 0,
       }),
     };
   }
 
-  private mapPayableInstallment(
-    inst: any,
-    date: string,
-    dateType: string,
-    showValues: string,
-  ) {
-    const relevantInstallments = inst.payable.installments.filter(
-      (i) => this.getFlowDateKey(i, dateType) === date,
-    );
-
+  private mapPayableInstallment(inst: any, showValues: string) {
     return {
       type: 'payable',
       id: inst.payable.id,
@@ -613,18 +597,9 @@ export class FlowService {
       status: inst.payable.status,
       currentInstallment: this.mapCurrentInstallment(inst.payable, inst.id),
       ...(showValues === 'on' && {
-        expectedExpense: relevantInstallments.reduce(
-          (sum, i) =>
-            sum +
-            (i.status !== 'CANCELED'
-              ? (i.amount || 0) + (i.additionalFee || 0)
-              : 0),
-          0,
-        ),
-        realizedExpense: relevantInstallments.reduce(
-          (sum, i) => sum + (i.paidAmount || 0),
-          0,
-        ),
+        // Só o desta parcela, como no a receber
+        expectedExpense: flowExpectedOf(inst),
+        realizedExpense: inst.paidAmount || 0,
       }),
     };
   }

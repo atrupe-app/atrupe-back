@@ -244,6 +244,57 @@ describe('FlowService', () => {
       expect(result.data[0].transactions).toHaveLength(1);
     });
 
+    it('o total do dia soma cada parcela uma vez, mesmo com duas do mesmo título no dia (venda do balcão com duas formas)', async () => {
+      // Uma venda de 100,00 recebida em duas formas no mesmo dia: 60 já
+      // recebidos e 40 em aberto. O título leva as duas parcelas
+      const first: any = receivableRow('2026-12-10T15:00:00.000Z', {
+        id: 'i-dinheiro',
+        amount: 6000,
+        paidAmount: 6000,
+        status: 'PAID',
+      });
+      const second: any = receivableRow('2026-12-10T15:00:00.000Z', {
+        id: 'i-cartao',
+        amount: 4000,
+        additionalFee: 100,
+      });
+      const cancelada: any = receivableRow('2026-12-10T15:00:00.000Z', {
+        id: 'i-cancelada',
+        amount: 9000,
+        status: 'CANCELED',
+      });
+      const installments = [first, second, cancelada].map((row) => ({
+        ...row,
+        receivable: undefined,
+      }));
+      for (const row of [first, second, cancelada]) {
+        row.receivable = { ...row.receivable, id: 'rec-venda', installments };
+      }
+      prismaMock.receivableInstallment.findMany.mockResolvedValue([
+        first,
+        second,
+        cancelada,
+      ]);
+      prismaMock.payableInstallment.findMany.mockResolvedValue([]);
+
+      const result: any = await service.findAll({
+        companyId: 'comp-1',
+        dateType: 'dueDate',
+        page: '1',
+        limit: '10',
+        showValues: 'on',
+      });
+
+      expect(result.data).toHaveLength(1);
+      // Antes: cada linha somava as parcelas do título no dia, e o
+      // cabeçalho mostrava 303,00 previstos e 180,00 recebidos
+      expect(result.data[0].expectedRevenue).toBe(10100);
+      expect(result.data[0].realizedRevenue).toBe(6000);
+      expect(
+        result.data[0].transactions.map((row: any) => row.expectedRevenue),
+      ).toEqual([6000, 4100, 0]);
+    });
+
     it('should group an installment with a time component on its own day', async () => {
       prismaMock.receivableInstallment.findMany.mockResolvedValue([
         receivableRow('2026-08-05T03:00:00.000Z'),

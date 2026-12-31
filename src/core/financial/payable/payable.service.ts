@@ -454,7 +454,11 @@ export class PayableService {
           ofDay.has(inst.id),
         );
         const expectedRevenue = dayInstallments
-          .filter((inst) => inst.payable?.status !== 'CANCELED')
+          // Nem o título cancelado nem a parcela cancelada de um título ativo
+          .filter(
+            (inst) =>
+              inst.payable?.status !== 'CANCELED' && inst.status !== 'CANCELED',
+          )
           .reduce(
             (sum, inst) => sum + (inst.amount || 0) + (inst.additionalFee || 0),
             0,

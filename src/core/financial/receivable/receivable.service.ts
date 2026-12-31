@@ -533,7 +533,12 @@ export class ReceivableService {
       const ofDay = new Set(day.ids);
       const dayInstallments = installments.filter((inst) => ofDay.has(inst.id));
       const expectedRevenue = dayInstallments
-        .filter((inst) => inst.receivable?.status !== 'CANCELED')
+        // Nem o título cancelado nem a parcela cancelada de um título ativo
+        .filter(
+          (inst) =>
+            inst.receivable?.status !== 'CANCELED' &&
+            inst.status !== 'CANCELED',
+        )
         .reduce(
           (sum, inst) => sum + (inst.amount || 0) + (inst.additionalFee || 0),
           0,
