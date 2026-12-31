@@ -11,6 +11,16 @@ import {
   receivableSearchWhere,
   titleCompanyWhere,
 } from '../utils/installment-list-filter';
+import {
+  beforeCalendarDayWhere,
+  calendarDayKey,
+  calendarDayWhere,
+  dayRangeOf,
+  isBeforeDay,
+  pureDate,
+  shiftDay,
+  todayKey,
+} from '../utils/calendar-day';
 import { FinancialFlowFilterDTO } from './dto/filter.dto';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import { pendencyOf } from '../receivable/receivable.service';
@@ -36,11 +46,10 @@ export class FlowService {
   constructor(private readonly prisma: PrismaService) {}
 
   private getActualStatus(installment: InstallmentStatusCheck): string {
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    // Atrasada é a que venceu antes de hoje, no dia de calendário
     if (
       installment.status === 'PENDING' &&
-      new Date(installment.dueDate) < today
+      isBeforeDay(installment.dueDate, todayKey())
     ) {
       return 'OVERDUE';
     }
@@ -64,8 +73,9 @@ export class FlowService {
   private getFlowDateKey(installment: any, dateType: string): string | null {
     const date = this.getFlowDate(installment, dateType);
     if (!date) return null;
-    date.setUTCHours(0, 0, 0, 0);
-    return date.toISOString();
+    // O dia de calendário, pela regra das telas: a baixa das 21h30 é do
+    // próprio dia, e não do seguinte (calendar-day.ts)
+    return pureDate(calendarDayKey(date)).toISOString();
   }
 
   /**
@@ -132,20 +142,8 @@ export class FlowService {
       };
     }
 
-    let dateRange: any = null;
-    if (startDate || endDate) {
-      dateRange = {};
-      if (startDate) {
-        const start = new Date(startDate);
-        start.setUTCHours(0, 0, 0, 0);
-        dateRange.gte = start;
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setUTCHours(23, 59, 59, 999);
-        dateRange.lte = end;
-      }
-    }
+    // O período em dias de calendário (calendar-day.ts)
+    const range = dayRangeOf(startDate, endDate);
 
     const andReceivables: any[] = [];
     const andPayables: any[] = [];
@@ -155,37 +153,40 @@ export class FlowService {
       // paidDate. Sem isso a parcela provisionada (paidDate nulo) sumia da
       // visao por data de pagamento, e a compensada era agrupada pela data
       // da compensacao em vez da data exibida na linha.
-      const paidWindow = dateRange
+      const provisioned = calendarDayWhere('provisionDate', range);
+      const paidWindow = provisioned
         ? [
-            { provisionDate: dateRange },
-            { provisionDate: null, paidDate: dateRange },
+            provisioned,
+            {
+              AND: [
+                { provisionDate: null },
+                calendarDayWhere('paidDate', range),
+              ],
+            },
           ]
         : [{ provisionDate: { not: null } }, { paidDate: { not: null } }];
 
       andReceivables.push({ OR: paidWindow });
       andPayables.push({ OR: paidWindow });
-    } else if (dateRange) {
-      filtersReceivables.dueDate = dateRange;
-      filtersPayables.dueDate = dateRange;
+    } else {
+      const due = calendarDayWhere('dueDate', range);
+      if (due) {
+        andReceivables.push(due);
+        andPayables.push(due);
+      }
     }
 
     // Filtro de status
     if (status) {
       if (status === 'OVERDUE') {
-        const today = new Date();
-        today.setUTCHours(0, 0, 0, 0);
+        // Atrasado é o que venceu antes de hoje, no dia de calendário
+        const overdue = beforeCalendarDayWhere('dueDate', todayKey());
 
         filtersReceivables.status = 'PENDING';
-        filtersReceivables.dueDate = {
-          ...filtersReceivables.dueDate,
-          lt: today,
-        };
+        andReceivables.push(overdue);
 
         filtersPayables.status = 'PENDING';
-        filtersPayables.dueDate = {
-          ...filtersPayables.dueDate,
-          lt: today,
-        };
+        andPayables.push(overdue);
       } else {
         filtersReceivables.status = status;
         filtersPayables.status = status;
@@ -232,8 +233,7 @@ export class FlowService {
    * onde tudo ja esta quitado e o valor tinha de ser zero.
    */
   private sumInstallmentTotals(installments: any[]) {
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    const today = todayKey();
 
     return installments.reduce(
       (acc, inst) => {
@@ -248,7 +248,7 @@ export class FlowService {
         // Vencido e o proprio `open` que ja passou da data. Fica sempre
         // contido no "a realizar", em vez de vir de outra consulta.
         const isOverdue =
-          open > 0 && !!inst.dueDate && new Date(inst.dueDate) < today;
+          open > 0 && !!inst.dueDate && isBeforeDay(inst.dueDate, today);
 
         return {
           expected: acc.expected + expected,
@@ -682,13 +682,13 @@ export class FlowService {
   }
 
   async getOverdueAccountsLast7Days(companyId: string) {
-    const today = new Date();
-    const sevenDaysAgo = new Date(today);
-    sevenDaysAgo.setDate(today.getDate() - 7);
-    sevenDaysAgo.setHours(0, 0, 0, 0);
-
-    const todayEnd = new Date(today);
-    todayEnd.setHours(23, 59, 59, 999);
+    // As vencidas dos últimos 7 dias, em dias de calendário: de 7 dias atrás
+    // até ontem. A conta que vence hoje ainda não está vencida
+    const today = todayKey();
+    const lastDays = [
+      calendarDayWhere('dueDate', { start: shiftDay(today, -7) }),
+      beforeCalendarDayWhere('dueDate', today),
+    ];
 
     const overdueReceivables = await this.prisma.receivableInstallment.findMany(
       {
@@ -697,10 +697,7 @@ export class FlowService {
             companyId: companyId,
             status: { not: 'CANCELED' },
           },
-          dueDate: {
-            gte: sevenDaysAgo,
-            lt: todayEnd,
-          },
+          AND: lastDays,
           status: {
             notIn: ['PAID', 'CANCELED'],
           },
@@ -720,10 +717,7 @@ export class FlowService {
           companyId: companyId,
           status: { not: 'CANCELED' },
         },
-        dueDate: {
-          gte: sevenDaysAgo,
-          lt: todayEnd,
-        },
+        AND: lastDays,
         status: {
           notIn: ['PAID', 'CANCELED'],
         },
@@ -739,7 +733,7 @@ export class FlowService {
     const allOverdueDates = [
       ...overdueReceivables.map((item) => item.dueDate),
       ...overduePayables.map((item) => item.dueDate),
-    ].filter((date) => date && date < today);
+    ].filter((date) => isBeforeDay(date, today));
 
     if (allOverdueDates.length === 0) {
       return {
@@ -755,7 +749,7 @@ export class FlowService {
 
     return {
       hasOverdue: true,
-      oldestOverdueDate: oldestDate,
+      oldestOverdueDate: pureDate(calendarDayKey(oldestDate)),
       count: allOverdueDates.length,
     };
   }

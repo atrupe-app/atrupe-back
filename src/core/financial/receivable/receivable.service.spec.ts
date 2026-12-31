@@ -347,8 +347,9 @@ describe('ReceivableService', () => {
         prisma.receivableInstallment.findMany.mock.calls[1][0].where,
       ).toEqual({ id: { in: ['i3'] } });
       expect(result.data).toHaveLength(1);
+      // A data do grupo é a meia-noite UTC do dia, que a tela lê em UTC
       expect(result.data[0].date.toISOString()).toBe(
-        '2026-10-11T03:00:00.000Z',
+        '2026-10-11T00:00:00.000Z',
       );
       expect(result.data[0].expectedRevenue).toBe(105);
     });

@@ -12,6 +12,7 @@ import {
   differenceDescriptionOf,
   undoBaixaExtras,
 } from '../utils/baixa-extras';
+import { beforeCalendarDayWhere, todayKey } from '../utils/calendar-day';
 import {
   installmentListWhere,
   titleCompanyWhere,
@@ -424,14 +425,13 @@ export class ReceivableService {
 
     if (status) {
       if (status === 'OVERDUE') {
-        const today = new Date();
-        today.setUTCHours(0, 0, 0, 0);
-
+        // Atrasado é o que venceu antes de hoje, no dia de calendário: a
+        // conta que vence hoje não vira atrasada às 21h (calendar-day.ts)
         filters.status = 'PENDING';
         filters.dueDate = {
           ...((filters.dueDate as Prisma.DateTimeFilter<'ReceivableInstallment'>) ||
             {}),
-          lt: today,
+          ...beforeCalendarDayWhere('dueDate', todayKey()).dueDate,
         };
       } else {
         filters.status = status as any;

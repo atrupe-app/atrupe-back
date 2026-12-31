@@ -6,6 +6,7 @@ import {
   payableSearchWhere,
   receivableSearchWhere,
 } from '../utils/installment-list-filter';
+import { calendarDayWhere } from '../utils/calendar-day';
 
 describe('FlowService', () => {
   let service: FlowService;
@@ -238,9 +239,13 @@ describe('FlowService', () => {
       const where =
         prismaMock.receivableInstallment.findMany.mock.calls[0][0].where;
 
+      // O período em dias de calendário (calendar-day.ts)
+      const range = { start: '2026-09-01', end: '2026-10-31' };
       expect(where.AND[0].OR).toEqual([
-        { provisionDate: expect.any(Object) },
-        { provisionDate: null, paidDate: expect.any(Object) },
+        calendarDayWhere('provisionDate', range),
+        {
+          AND: [{ provisionDate: null }, calendarDayWhere('paidDate', range)],
+        },
       ]);
     });
   });
@@ -365,6 +370,35 @@ describe('FlowService', () => {
       expect(result.data[0].date.toISOString()).toBe(
         '2026-08-05T00:00:00.000Z',
       );
+    });
+
+    it('a baixa feita às 21h30 fica no dia em que foi feita, não no dia seguinte', async () => {
+      // 21h30 do dia 5 em Brasília já é dia 6 no relógio do servidor
+      prismaMock.receivableInstallment.findMany.mockResolvedValue([
+        receivableRow('2026-08-05T00:00:00.000Z', {
+          status: 'PAID',
+          paidDate: new Date('2026-08-06T00:30:00.000Z'),
+        }),
+      ]);
+      prismaMock.payableInstallment.findMany.mockResolvedValue([
+        payableRow('2026-08-05T00:00:00.000Z', {
+          status: 'PAID',
+          paidDate: new Date('2026-08-05T15:00:00.000Z'),
+        }),
+      ]);
+
+      const result = await service.findAll({
+        companyId: 'comp-1',
+        dateType: 'paidDate',
+        page: '1',
+        limit: '10',
+      });
+
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].date.toISOString()).toBe(
+        '2026-08-05T00:00:00.000Z',
+      );
+      expect(result.data[0].transactions).toHaveLength(2);
     });
 
     it('should order groups by date even when a date exists only in payables', async () => {
