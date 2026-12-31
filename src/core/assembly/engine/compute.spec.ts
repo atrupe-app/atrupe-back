@@ -18,6 +18,9 @@ import { ComputedLine, EngineAssembly, EngineDeps } from './types';
  * exemplo em quatro medidas: Banner ITP1 (as contas do legado), cartão AP-1
  * (aproveitamento de folha), quadro de metalon (fórmula do produto), placa com
  * quadro (parte), painel e fachada de ACM.
+ *
+ * Em 31/12/2026 o preparo saiu do custo e do preço: os valores foram refeitos
+ * com o motor de antes e o preparo zerado, e não com o de hoje.
  */
 type Fixture = {
   referenceMarkup: number;
@@ -79,8 +82,6 @@ describe('motor da composição: os casos do mock', () => {
         id: block.id,
         name: block.name,
         measure: block.measure,
-        setupCost: block.setupCost,
-        setupSale: block.setupSale,
         cost: block.cost,
         sale: block.sale,
         part: block.part,
@@ -310,8 +311,6 @@ describe('motor da composição: peças', () => {
           dependsOn: [],
           baseBlockId: null,
           setupMinutes: 10,
-          sectorHourCost: 600,
-          sectorHourSale: 1200,
           originalRules: {
             quantityMode: 'FREE',
             followsBase: true,
@@ -334,8 +333,10 @@ describe('motor da composição: peças', () => {
       partOf: () => loop,
     });
 
-    // Quatro níveis de preparo: o produto e três partes
-    expect(result.cost).toBe(400);
+    // O preparo soma o tempo das três partes, e não custa nada
+    expect(result.cost).toBe(0);
+    expect(result.suggestedPrice).toBe(0);
+    expect(result.resourceSummary).toEqual([]);
     expect(result.blocks[0].partSetupMinutes).toBe(30);
   });
 });

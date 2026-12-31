@@ -383,19 +383,12 @@ export const flowOf = (
     };
   });
 
-/** O id da mão de obra do setor no resumo: o preparo entra como ela. */
-export type LaborRef = { id: string; name: string };
-
 export const computeAssembly = (
   source: EngineAssembly,
   deps: EngineDeps,
   variation: EngineVariation | null = null,
   // Parte dentro de parte tem limite: evita laço se alguém se incluir
   depth = 0,
-  laborOf: (block: EngineBlock) => LaborRef = (block) => ({
-    id: `mo-${block.sector}`,
-    name: `Mão de obra · ${block.sector}`,
-  }),
 ): ComputedAssembly => {
   const unitSaleOf = (option: EngineOption) =>
     option.unitSale ?? option.unitCost * deps.referenceMarkup;
@@ -608,14 +601,6 @@ export const computeAssembly = (
       };
     });
 
-    // O preparo entra uma vez por pedido (CP-15)
-    const setupCost = Math.round(
-      (block.setupMinutes * block.sectorHourCost) / 60,
-    );
-    const setupSale = Math.round(
-      block.setupMinutes * (block.sectorHourSale / 60),
-    );
-
     // A parte calcula a composição dela na medida desta etapa (IP-9)
     const partSource = block.partProductId
       ? deps.partOf(block.partProductId)
@@ -627,7 +612,6 @@ export const computeAssembly = (
             deps,
             null,
             depth + 1,
-            laborOf,
           )
         : null;
     if (part) partSummaries.push(part.resourceSummary);
@@ -657,22 +641,18 @@ export const computeAssembly = (
       name: block.localName || block.name,
       rules,
       measure: blockMeasure,
-      setupCost,
-      setupSale,
       lines,
       cost:
-        setupCost +
         (part?.cost || 0) +
         lines.reduce((sum, line) => sum + (line.cost || 0), 0),
       sale:
-        setupSale +
         (part?.suggestedPrice || 0) +
         lines.reduce((sum, line) => sum + (line.sale || 0), 0),
     });
   }
 
-  // Cada recurso uma vez, somado de todas as etapas (IP-34). O preparo entra
-  // como mão de obra do setor
+  // Cada recurso uma vez, somado de todas as etapas (IP-34). O preparo
+  // não entra: é só tempo, do gerenciador de produção (Maicol, 31/12/2026)
   const summary = new Map<string, ResourceSummary>();
   const addUse = (entry: ResourceSummary) => {
     const current = summary.get(entry.id);
@@ -688,18 +668,6 @@ export const computeAssembly = (
     }
   };
   blocks.forEach((block) => {
-    if (block.setupMinutes) {
-      const labor = laborOf(block);
-      addUse({
-        id: labor.id,
-        name: labor.name,
-        kind: 'LABOR',
-        unit: 'min',
-        quantity: block.setupMinutes,
-        cost: block.setupCost,
-        sale: block.setupSale,
-      });
-    }
     block.lines.forEach((line) => {
       if (!line.selected || line.quantity === null) return;
       const resourceId = line.selected.resourceId || line.selected.id;

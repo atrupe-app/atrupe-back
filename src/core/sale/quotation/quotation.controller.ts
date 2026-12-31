@@ -49,6 +49,7 @@ import {
   PartCandidateQueryDto,
   UpdateBlockDto,
 } from '../../assembly/dto/assembly.dto';
+import { ChooseLineDto } from '../../assembly/dto/composition.dto';
 import { AddItemDto, CreateQuotationDto } from './dto/create-quotation.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt.guard';
 import {
@@ -546,6 +547,27 @@ export class QuotationController {
         blockId,
         { ...dto, variationId: undefined },
       ),
+    );
+  }
+
+  // A escolha do vendedor na linha: a opção da lista, ou a marca e a cor do
+  // material (31/12/2026). Só isso: o resto da linha é do cadastro
+  @Patch(':id/composed-draft/:draftId/assembly/block/:blockId/line/:lineId')
+  @HasPermission('edit', 'sale:quotation')
+  @ApiOperation({ summary: 'Escolhe a opção de uma linha do rascunho' })
+  async chooseComposedLine(
+    @Param('id') id: string,
+    @Param('draftId') draftId: string,
+    @Param('blockId') blockId: string,
+    @Param('lineId') lineId: string,
+    @Body() dto: ChooseLineDto,
+    @Req() req,
+  ) {
+    return this.assemblies.updateLine(
+      await this.composedCtx(req, id, draftId),
+      blockId,
+      lineId,
+      { selectedId: dto.selectedId },
     );
   }
 

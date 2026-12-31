@@ -1,5 +1,4 @@
 import {
-  ArrayNotEmpty,
   IsArray,
   IsInt,
   IsNumber,
@@ -24,8 +23,8 @@ const COST_CENTS =
 /** Cria em lote as combinações marca × cor, todas com o mesmo custo (MT-3). */
 export class CreateMaterialVariationsDto {
   @Transform(trimAll)
+  // Só a marca, só a cor ou as duas (Maicol, 31/12/2026): vazia a que não há
   @IsArray()
-  @ArrayNotEmpty({ message: 'Informe ao menos uma marca' })
   @IsString({ each: true })
   @IsNotEmpty({ each: true, message: 'Informe ao menos uma marca' })
   @ApiProperty({ example: ['Marca X', 'Marca Y'] })
@@ -33,7 +32,6 @@ export class CreateMaterialVariationsDto {
 
   @Transform(trimAll)
   @IsArray()
-  @ArrayNotEmpty({ message: 'Informe ao menos uma cor' })
   @IsString({ each: true })
   @IsNotEmpty({ each: true, message: 'Informe ao menos uma cor' })
   @ApiProperty({ example: ['Branca', 'Preta'] })

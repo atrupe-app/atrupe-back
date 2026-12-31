@@ -100,6 +100,9 @@ export type EngineOption = {
   perUnit?: number;
   lossPercent?: number;
   minimum?: number | null;
+  /** A marca e a cor da variação do material, para a venda perguntar */
+  brand?: string;
+  color?: string;
 };
 
 export type EngineLine = {
@@ -116,6 +119,13 @@ export type EngineLine = {
   overridden?: boolean;
   sourceLineId?: string;
   addedHere?: boolean;
+  /**
+   * O material que o vendedor escolhe a marca e a cor na venda: no cadastro a
+   * linha é um recurso só (este), e as opções são as variações dele
+   */
+  variationsOf?: string;
+  /** A marca e a cor já foram escolhidas (item montado na hora) */
+  variationPicked?: boolean;
   optional?: boolean;
   optionalDefault?: boolean;
   fieldName?: string;
@@ -138,10 +148,11 @@ export type EngineBlock = {
   sector: string;
   dependsOn: string[];
   baseBlockId: string | null;
+  /**
+   * O preparo, em minutos: só tempo, para o gerenciador de produção do ELITE.
+   * Não soma custo nem preço (Maicol, 31/12/2026)
+   */
   setupMinutes: number;
-  /** Custo e venda da hora do setor, em centavos: o preparo usa os dois */
-  sectorHourCost: number;
-  sectorHourSale: number;
   originalRules: SaleRules;
   localRules: SaleRules | null;
   lines: EngineLine[];
@@ -263,8 +274,6 @@ export type FlowStage = {
 export type ComputedBlock = Omit<EngineBlock, 'lines'> & {
   rules: SaleRules;
   measure: Measure;
-  setupCost: number;
-  setupSale: number;
   cost: number;
   sale: number;
   lines: ComputedLine[];

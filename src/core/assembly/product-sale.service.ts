@@ -193,6 +193,8 @@ const partStagesOf = (
         kind: line.kind,
         resourceId: line.selected?.resourceId ?? null,
         resource: line.selected?.name ?? null,
+        // A marca e a cor escolhidas na venda, para a O.S. e a proposta
+        ...(line.variationsOf ? { chosen: true } : {}),
         quantity: line.quantity,
         unit: line.selected?.unit ?? line.options[0]?.unit ?? '',
       })),
@@ -352,7 +354,13 @@ export class ProductSaleService {
           form.choices.push({
             ...ref,
             defaultId: line.selectedId || line.options[0].id,
-            options: line.options.map(({ id, name }) => ({ id, name })),
+            // A marca e a cor do material: o vendedor escolhe sempre
+            required: !!line.variationsOf,
+            options: line.options.map(({ id, name, brand, color }) => ({
+              id,
+              name,
+              ...(line.variationsOf ? { brand, color } : {}),
+            })),
           });
         }
         if (line.mode === 'LIST') {
@@ -633,6 +641,8 @@ export class ProductSaleService {
           perUnit: line.effective.perUnit,
           resourceId: line.selected?.resourceId ?? null,
           resource: line.selected?.name ?? null,
+          // A marca e a cor escolhidas na venda, para a O.S. e a proposta
+          ...(line.variationsOf ? { chosen: true } : {}),
           quantity: line.quantity,
           unit: line.selected?.unit ?? line.options[0]?.unit ?? '',
           unitCost: line.selected?.unitCost ?? null,
@@ -668,7 +678,6 @@ export class ProductSaleService {
             ?.find((item) => item.blockId === block.id)
             ?.text.trim() || null,
         setupMinutes: block.setupMinutes + block.partSetupMinutes,
-        setupCost: block.setupCost,
         cost: block.cost + listCost,
         sale: block.sale,
         lines: stageLines,
@@ -779,7 +788,6 @@ export class ProductSaleService {
       fields: stageFieldTexts(block, computed.fields),
       note: null,
       setupMinutes: block.setupMinutes + block.partSetupMinutes,
-      setupCost: block.setupCost,
       cost: block.cost,
       sale: block.sale,
       lines: [...block.partLines, ...block.lines].map((line) => ({
@@ -788,6 +796,8 @@ export class ProductSaleService {
         kind: line.kind,
         resourceId: line.selected?.resourceId ?? null,
         resource: line.selected?.name ?? null,
+        // A marca e a cor escolhidas na venda, para a O.S. e a proposta
+        ...(line.variationsOf ? { chosen: true } : {}),
         quantity: line.quantity,
         unit: line.selected?.unit ?? line.options[0]?.unit ?? '',
         unitCost: line.selected?.unitCost ?? null,

@@ -598,11 +598,17 @@ export class MaterialService {
     const cost = view.values ? (dto.cost ?? null) : null;
     const price = view.values ? (dto.price ?? null) : null;
 
+    if (!dto.brands.length && !dto.colors.length) {
+      throw new BadRequestException('Informe ao menos uma marca ou uma cor');
+    }
+    // Só marcas ou só cores: a outra parte fica em branco na variação
+    const brands = dto.brands.length ? dto.brands : [''];
+    const colors = dto.colors.length ? dto.colors : [''];
     const taken = new Set(material.variations.map((item) => item.matchKey));
     const combinations: { brand: string; color: string; matchKey: string }[] =
       [];
-    for (const brand of dto.brands) {
-      for (const color of dto.colors) {
+    for (const brand of brands) {
+      for (const color of colors) {
         const matchKey = variationKey(brand, color);
         // Combinação que já existe (ou repetida no envio) é ignorada, sem erro
         if (taken.has(matchKey)) continue;

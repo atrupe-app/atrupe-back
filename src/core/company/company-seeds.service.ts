@@ -1,12 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { SECTORS_WITH_BASE_PRODUCTS } from 'src/seeds/company-base-products';
-import {
-  ClientKind,
-  Prisma,
-  RecurringType,
-  ReasonType,
-  SectorNature,
-} from '@prisma/client';
+import { ClientKind, Prisma, RecurringType, ReasonType } from '@prisma/client';
 import { PrismaService } from 'src/config/prisma/prisma.service';
 import { BASE_ROLES } from 'src/seeds/roles-base';
 import { BASE_PAYMENT_CONDITIONS } from 'src/seeds/payment-conditions-base';
@@ -278,12 +272,9 @@ export class CompanySeedsService {
       name: sector.name,
       icon: sector.icon,
       kind: sector.kind as any,
-      // A natureza na base de custos segue o tipo: sem ela, Administração e
-      // Comercial nasciam produtivos e entravam na Distribuição
-      nature:
-        sector.kind === 'ADMINISTRATIVE'
-          ? SectorNature.ADMINISTRATIVE
-          : SectorNature.PRODUCTIVE,
+      // Administrativo ou produtivo na base de custos, e como o setor vende
+      nature: sector.nature,
+      saleUnit: sector.saleUnit,
       isProductionStage: sector.isProductionStage,
       isSystem: sector.isSystem,
       companyId: companyId,

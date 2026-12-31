@@ -24,6 +24,10 @@ export const FORMULA_NOT_FOUND = 'Fórmula não encontrada';
 export const EQUIPMENT_SECTOR_LABOR =
   'Este setor vende pelo equipamento: a mão de obra já está no preço dele';
 
+/** Na escolha e na lista, cada variação é uma opção */
+export const WHOLE_MATERIAL_ONLY_SINGLE =
+  'Este material tem variações: marque cada marca e cor que entra na lista';
+
 export const LINE_INCLUDE = {
   options: { orderBy: [{ position: 'asc' }, { id: 'asc' }] },
 } satisfies Prisma.AssemblyLineInclude;
@@ -137,6 +141,9 @@ export const newLineData = (dto: CreateLineDto, ctx: LineContext) => {
   if (dto.kind === 'LABOR' && ctx.sectorSaleUnit !== 'HOUR') {
     bad(EQUIPMENT_SECTOR_LABOR);
   }
+  if (dto.mode !== 'SINGLE' && found.some((item) => item.variations)) {
+    bad(WHOLE_MATERIAL_ONLY_SINGLE);
+  }
   if (dto.mode === 'SINGLE' && found.length > 1) {
     bad('Recurso único leva um recurso só');
   }
@@ -178,6 +185,20 @@ export const newLineData = (dto: CreateLineDto, ctx: LineContext) => {
 };
 
 /**
+ * A opção é desta linha: a gravada ou, no material inteiro, ela com a
+ * variação escolhida ("opção:variação").
+ */
+export const hasOption = (
+  row: Pick<LineRow, 'mode' | 'options'>,
+  optionId: string,
+) =>
+  row.options.some(
+    (option) =>
+      option.id === optionId ||
+      (row.mode === 'SINGLE' && optionId.startsWith(`${option.id}:`)),
+  );
+
+/**
  * O ajuste da linha (IP-22, IP-26). `onlyChoice` diz se só a opção escolhida
  * mudou: na etapa de processo isso é uso normal, não ajuste (CP-21).
  */
@@ -198,7 +219,7 @@ export const lineUpdateData = (
   if (dto.selectedId !== undefined) {
     if (dto.selectedId === '' && row.mode === 'LIST') {
       data.selectedOptionId = null;
-    } else if (!row.options.some((option) => option.id === dto.selectedId)) {
+    } else if (!hasOption(row, dto.selectedId)) {
       bad('Escolha uma opção desta linha');
     } else {
       data.selectedOptionId = dto.selectedId;
@@ -262,6 +283,7 @@ export const newOptionData = (
   const resource = ctx.resources.get(dto.resourceId);
   if (!resource) return bad('Recurso não encontrado');
   if (resource.kind !== row.kind) bad('Este recurso não é do tipo da linha');
+  if (resource.variations) bad(WHOLE_MATERIAL_ONLY_SINGLE);
   if (row.kind === 'LABOR' && ctx.sectorSaleUnit !== 'HOUR') {
     bad(EQUIPMENT_SECTOR_LABOR);
   }
@@ -371,6 +393,55 @@ export const FORMULA_IN_USE = (stages: string[]) =>
  * ------------------------------------------------------------------------ */
 
 /**
+ * As opções da linha. O recurso único que é um material com variações vira
+ * uma escolha entre elas (Maicol, 31/12/2026): a venda pergunta a marca e a
+ * cor, e a variação cadastrada depois já entra sozinha. O id da opção é o da
+ * opção gravada com o da variação. Na escolha e na lista, o material inteiro
+ * não vale: lá cada variação é uma opção.
+ */
+const lineOptionsOf = (
+  row: LineRow,
+  resources: Map<string, AssemblyResource>,
+): Pick<
+  EngineLine,
+  'mode' | 'options' | 'selectedId' | 'variationsOf' | 'variationPicked'
+> => {
+  const [only] = row.options;
+  const whole =
+    row.mode === 'SINGLE' && only ? resources.get(only.resourceId) : null;
+  if (whole?.variations) {
+    const options = whole.variations.map((variation) => ({
+      ...toEngineOption(variation, only),
+      id: `${only.id}:${variation.resourceId.split(':')[2]}`,
+      brand: variation.brand,
+      color: variation.color,
+    }));
+    return {
+      mode: 'CHOOSE',
+      options,
+      // A já escolhida no item montado na hora; no cadastro, a primeira
+      selectedId:
+        options.find((option) => option.id === row.selectedOptionId)?.id ??
+        options[0].id,
+      variationsOf: whole.name,
+      variationPicked: options.some(
+        (option) => option.id === row.selectedOptionId,
+      ),
+    };
+  }
+  return {
+    mode: row.mode,
+    options: row.options.flatMap((option) => {
+      const resource = resources.get(option.resourceId);
+      return resource && !resource.variations
+        ? [toEngineOption(resource, option)]
+        : [];
+    }),
+    selectedId: row.selectedOptionId ?? '',
+  };
+};
+
+/**
  * A linha gravada como o motor lê. A opção cujo recurso saiu do cadastro
  * (material inativo) fica de fora: a linha pode ficar sem recurso, e a tela
  * mostra o aviso (IP-37).
@@ -382,12 +453,7 @@ export const toEngineLine = (
   id: row.id,
   name: row.name,
   kind: row.kind,
-  mode: row.mode,
-  options: row.options.flatMap((option) => {
-    const resource = resources.get(option.resourceId);
-    return resource ? [toEngineOption(resource, option)] : [];
-  }),
-  selectedId: row.selectedOptionId ?? '',
+  ...lineOptionsOf(row, resources),
   perUnit: row.perUnit,
   formula: row.formula as FormulaKey,
   lossPercent: row.lossPercent,

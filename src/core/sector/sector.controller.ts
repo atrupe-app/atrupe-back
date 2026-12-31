@@ -87,6 +87,13 @@ export class SectorController {
   })
   async create(@Request() req, @Body() createSectorDto: CreateSectorDto) {
     createSectorDto.companyId = req.user.companyId;
+    // Marcar um setor como etapa de produção é o recurso "Etapas de produção"
+    if (createSectorDto.isProductionStage === true) {
+      await this.planControl.enforceFeature(
+        req.user.companyId,
+        'product_production_stages',
+      );
+    }
     return this.withValues(
       req,
       await this.sectorService.create(createSectorDto),

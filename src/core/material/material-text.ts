@@ -62,3 +62,12 @@ export const materialCode = (number: number): string =>
 /** A combinação marca × cor: única no material, sem caixa e sem acento. */
 export const variationKey = (brand: string, color: string): string =>
   `${normalizeText(brand)}|${normalizeText(color)}`;
+
+/** "ACM 3 mm · Alucobond Branco"; só com a marca, ou só com a cor, uma só. */
+export const variationName = (
+  material: string,
+  variation: { brand: string; color: string },
+): string =>
+  [material, [variation.brand, variation.color].filter(Boolean).join(' ')]
+    .filter(Boolean)
+    .join(' · ');

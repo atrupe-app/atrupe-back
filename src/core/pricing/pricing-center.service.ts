@@ -21,7 +21,7 @@ import {
   priceStatusOf,
   variablePriceOf,
 } from '../material/material-pricing';
-import { UNIT_SYMBOL } from '../material/material-text';
+import { UNIT_SYMBOL, variationName } from '../material/material-text';
 import {
   ApplySuggestedDto,
   PRICING_GROUPS,
@@ -497,7 +497,7 @@ export class PricingCenterService {
       return material.variations.map((variation) => ({
         ...base,
         id: `mat:${material.id}:${variation.id}`,
-        name: `${material.name} · ${variation.brand} ${variation.color}`.trim(),
+        name: variationName(material.name, variation),
         cost: variation.cost,
         costUpdatedAt: date(variation.costUpdatedAt),
         price: variation.price,
