@@ -58,6 +58,7 @@ import { startOfMonth, format, differenceInHours } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   snapshotStages,
+  soldItemCost,
   soldItemOf,
 } from '../../core/sale/quotation/item-origin';
 
@@ -280,6 +281,8 @@ export function chargeShares(
 export type SectorShareItem = {
   finalValue?: number | null;
   totalValue?: number | null;
+  /** O custo do item sem composição, gravado na aprovação */
+  ownCost?: number | null;
   items: {
     totalValue: number | null;
     productItem?: { sectorId: string | null } | null;
@@ -290,6 +293,9 @@ export type SectorShareItem = {
   lines?: {
     kind: string;
     price: number | null;
+    cost?: number | null;
+    /** O setor escolhido no terceirizado avulso */
+    sectorId?: string | null;
     resolved?: unknown;
     process?: { sectorId: string | null } | null;
     product?: { sectorId: string | null } | null;
@@ -297,15 +303,17 @@ export type SectorShareItem = {
 };
 
 /**
- * A receita do item repartida pelos setores (Maicol, 01/01/2027). O setor do
- * produto diz onde ele é vendido; a venda vai para o setor de cada etapa:
- * "caso eu tenha uma etapa da CNC, o custo e o preço de venda vão para a
- * CNC... um produto pode passar por diversos setores, mas tenho que escolher
- * um para fazer a venda".
+ * A venda e o custo do item repartidos pelos setores (Maicol, 01/01/2027).
+ * O setor do produto diz onde ele é vendido; o resultado vai para o setor de
+ * cada etapa: "caso eu tenha uma etapa da CNC, o custo e o preço de venda
+ * vão para a CNC... um produto pode passar por diversos setores, mas tenho
+ * que escolher um para fazer a venda".
  *
+ * A venda:
  * - A linha acrescentada dentro do item vai para o setor dela: o processo,
  *   para o setor do processo; o item pronto, para os setores das etapas dele
- *   (sem composição, para o setor do produto dele).
+ *   (sem composição, para o setor do produto dele); o terceirizado avulso,
+ *   para o setor escolhido nele.
  * - O resto do item vai pelas etapas do retrato (ORC-10), no peso da venda
  *   de cada etapa: vale para o item montado na hora e para o produto com a
  *   composição liberada.
@@ -313,55 +321,95 @@ export type SectorShareItem = {
  *   LITE) e no produto de várias cobranças, vale a regra das linhas de
  *   cobrança (27/11/2026), que a empresa já repartiu por setor.
  *
- * O terceirizado avulso não tem setor: o valor dele fica com o resto do item.
+ * O custo é o gravado na venda: o de cada etapa fica no setor dela; o do
+ * item sem composição (terceirizado e material), no setor do cadastro; o da
+ * linha acrescentada, no setor dela. O que não tem setor próprio fica no
+ * setor do produto.
  */
 export function sectorSharesOf(
   qp: SectorShareItem,
-): { sectorId: string; value: number }[] {
-  const shares = new Map<string, number>();
-  const add = (sectorId: string, amount: number) =>
-    shares.set(sectorId, (shares.get(sectorId) ?? 0) + amount);
-  // Pelo peso da venda de cada etapa; falso quando nenhuma tem setor e venda
-  const byStages = (amount: number, data: unknown) => {
+): { sectorId: string; value: number; cost: number }[] {
+  const shares = new Map<string, { value: number; cost: number }>();
+  const at = (sectorId: string) => {
+    let row = shares.get(sectorId);
+    if (!row) shares.set(sectorId, (row = { value: 0, cost: 0 }));
+    return row;
+  };
+  const fallback = qp.product?.sectorId ?? qp.material?.sectorId ?? null;
+  // A venda pelo peso de cada etapa; falso quando nenhuma tem setor e venda
+  const valueByStages = (amount: number, data: unknown) => {
     const stages = snapshotStages(data).filter(
       (stage) => stage.sectorId && stage.sale > 0,
     );
     const sale = stages.reduce((sum, stage) => sum + stage.sale, 0);
     if (!(sale > 0)) return false;
-    stages.forEach((stage) =>
-      add(stage.sectorId!, (amount * stage.sale) / sale),
-    );
+    stages.forEach((stage) => {
+      at(stage.sectorId!).value += (amount * stage.sale) / sale;
+    });
     return true;
+  };
+  // O custo de cada etapa no setor dela; devolve quanto ficou sem setor
+  const costByStages = (data: unknown) =>
+    snapshotStages(data).reduce((left, stage) => {
+      if (!stage.sectorId) return left + stage.cost;
+      if (stage.cost) at(stage.sectorId).cost += stage.cost;
+      return left;
+    }, 0);
+  const costAt = (sectorId: string | null | undefined, cost: number) => {
+    if (sectorId && cost > 0) at(sectorId).cost += cost;
   };
 
   let rest = qp.finalValue ?? qp.totalValue ?? 0;
   for (const line of qp.lines ?? []) {
     const price = line.price ?? 0;
-    if (!(price > 0)) continue;
-    if (line.kind === 'PROCESS' && line.process?.sectorId) {
-      add(line.process.sectorId, price);
-      rest -= price;
-    } else if (line.kind === 'PART') {
-      if (byStages(price, { stages: line.resolved })) rest -= price;
-      else if (line.product?.sectorId) {
-        add(line.product.sectorId, price);
-        rest -= price;
+    const cost = line.cost ?? 0;
+    if (line.kind === 'PART') {
+      const part = { stages: line.resolved };
+      const home = line.product?.sectorId ?? fallback;
+      if (price > 0) {
+        if (valueByStages(price, part)) rest -= price;
+        else if (line.product?.sectorId) {
+          at(line.product.sectorId).value += price;
+          rest -= price;
+        }
       }
+      // As etapas do item pronto com setor levam o custo delas; o que
+      // sobrar do custo da linha fica no setor do produto dele
+      const staged = snapshotStages(part).filter((stage) => stage.sectorId);
+      staged.forEach((stage) => costAt(stage.sectorId, stage.cost));
+      costAt(home, cost - staged.reduce((sum, stage) => sum + stage.cost, 0));
+      continue;
     }
+    const home =
+      line.kind === 'PROCESS'
+        ? line.process?.sectorId
+        : line.kind === 'LOOSE'
+          ? line.sectorId
+          : null;
+    if (home && price > 0) {
+      at(home).value += price;
+      rest -= price;
+    }
+    costAt(home ?? fallback, cost);
   }
   rest = Math.max(0, rest);
 
   const charged = (qp.items ?? []).filter(
     (item) => (item.totalValue ?? 0) > 0,
   ).length;
-  if (!(charged <= 1 && byStages(rest, qp.snapshot?.data))) {
-    const fallback = qp.product?.sectorId ?? qp.material?.sectorId ?? null;
+  if (!(charged <= 1 && valueByStages(rest, qp.snapshot?.data))) {
     for (const share of chargeShares(rest, qp.items, fallback)) {
-      add(share.sectorId, share.value);
+      at(share.sectorId).value += share.value;
     }
   }
-  return [...shares].map(([sectorId, value]) => ({ sectorId, value }));
+  costAt(fallback, costByStages(qp.snapshot?.data));
+  if (!qp.snapshot) costAt(fallback, qp.ownCost ?? 0);
+
+  return [...shares].map(([sectorId, row]) => ({ sectorId, ...row }));
 }
+
+/** Os relatórios com o custo das vendas: só com a trava do resultado. */
+export type ReportCostOptions = { withCost?: boolean };
 
 @Injectable()
 export class ReportService {
@@ -1790,6 +1838,7 @@ export class ReportService {
   async getSectorResults(
     companyId: string,
     filters: SalesReportFilterDto,
+    { withCost = false }: ReportCostOptions = {},
   ): Promise<{
     sectors: {
       id: string;
@@ -1797,8 +1846,14 @@ export class ReportService {
       icon: string;
       value: number;
       isActive: boolean;
+      // O custo gravado nas vendas e o que sobra (01/01/2027): só com a
+      // base de custos e a permissão do resultado da venda
+      cost?: number;
+      result?: number;
     }[];
     generalTotal: number;
+    generalCost?: number;
+    generalResult?: number;
   }> {
     const { startDate, endDate } = this.getDateRange(filters);
 
@@ -1845,6 +1900,8 @@ export class ReportService {
           select: {
             kind: true,
             price: true,
+            cost: true,
+            sectorId: true,
             resolved: true,
             process: { select: { sectorId: true } },
             product: { select: { sectorId: true } },
@@ -1860,6 +1917,7 @@ export class ReportService {
         name: string;
         icon: string;
         value: number;
+        cost: number;
         isActive: boolean;
       }
     > = {};
@@ -1870,18 +1928,22 @@ export class ReportService {
         name: sector.name,
         icon: sector.icon || '',
         value: 0,
+        cost: 0,
         isActive: sector.isActive,
       };
     });
 
     // Aggregate sales by sector
     let generalTotal = 0;
+    let generalCost = 0;
 
     orderProducts.forEach((qp) => {
       generalTotal += qp.finalValue ?? qp.totalValue ?? 0;
+      generalCost += soldItemCost(qp) ?? 0;
       for (const share of sectorSharesOf(qp)) {
         if (sectorTotals[share.sectorId]) {
           sectorTotals[share.sectorId].value += share.value;
+          sectorTotals[share.sectorId].cost += share.cost;
         }
       }
     });
@@ -1890,16 +1952,40 @@ export class ReportService {
     // Na ordem que a empresa arrumou na tela de Setores (a da consulta)
     const sectors = companySectors
       .map((sector) => sectorTotals[sector.id])
-      .filter((sector) => sector.isActive || sector.value !== 0);
+      .filter(
+        (sector) =>
+          sector.isActive ||
+          sector.value !== 0 ||
+          (withCost && sector.cost !== 0),
+      )
+      .map(({ cost, ...sector }) =>
+        withCost
+          ? {
+              ...sector,
+              cost: Math.round(cost),
+              result: Math.round(sector.value - cost),
+            }
+          : sector,
+      );
 
-    return { sectors, generalTotal };
+    return {
+      sectors,
+      generalTotal,
+      ...(withCost
+        ? {
+            generalCost: Math.round(generalCost),
+            generalResult: Math.round(generalTotal - generalCost),
+          }
+        : {}),
+    };
   }
 
   async getSectorResultsPdfData(
     companyId: string,
     filters: SalesReportFilterDto,
+    options: ReportCostOptions = {},
   ) {
-    const sectorData = await this.getSectorResults(companyId, filters);
+    const sectorData = await this.getSectorResults(companyId, filters, options);
 
     const company = await this.prisma.company.findUnique({
       where: { id: companyId },
@@ -1934,6 +2020,12 @@ export class ReportService {
       },
       sectors: sectorData.sectors,
       generalTotal: sectorData.generalTotal,
+      ...(sectorData.generalCost !== undefined
+        ? {
+            generalCost: sectorData.generalCost,
+            generalResult: sectorData.generalResult,
+          }
+        : {}),
     };
   }
 
@@ -4741,6 +4833,7 @@ export class ReportService {
   async getProductsSold(
     companyId: string,
     filters: SalesReportFilterDto,
+    { withCost = false }: ReportCostOptions = {},
   ): Promise<ProductsSoldResponse> {
     const { startDate, endDate } = this.getDateRange(filters);
 
@@ -4763,6 +4856,14 @@ export class ReportService {
         // O material de venda direta, na unidade dele (ORG-1)
         material: { select: { name: true, unit: true } },
         materialVariation: { select: { brand: true, color: true } },
+        // O custo gravado na venda (01/01/2027): as etapas do retrato e as
+        // linhas acrescentadas; o do item sem composição vem no próprio item
+        ...(withCost
+          ? {
+              snapshot: { select: { data: true } },
+              lines: { select: { cost: true } },
+            }
+          : {}),
         items: {
           select: {
             quantity: true,
@@ -4809,26 +4910,48 @@ export class ReportService {
       // finalValue já traz o desconto do item; totalValue cobre os registros
       // antigos que nunca gravaram finalValue.
       current.value += qp.finalValue ?? qp.totalValue ?? 0;
+      if (withCost) {
+        current.cost = (current.cost ?? 0) + (soldItemCost(qp) ?? 0);
+      }
       totals.set(key, current);
     });
 
-    const products = [...totals.values()].sort((a, b) => b.value - a.value);
+    const products = [...totals.values()]
+      .map((product) =>
+        withCost
+          ? {
+              ...product,
+              cost: Math.round(product.cost ?? 0),
+              result: Math.round(product.value - (product.cost ?? 0)),
+            }
+          : product,
+      )
+      .sort((a, b) => b.value - a.value);
     const totalValue = products.reduce((sum, p) => sum + p.value, 0);
+    if (!withCost) return { products, totalValue };
 
-    return { products, totalValue };
+    const totalCost = products.reduce((sum, p) => sum + (p.cost ?? 0), 0);
+    return {
+      products,
+      totalValue,
+      totalCost,
+      totalResult: Math.round(totalValue - totalCost),
+    };
   }
 
   async getProductsSoldPdfData(
     companyId: string,
     filters: SalesReportFilterDto,
+    options: ReportCostOptions = {},
   ) {
-    const [{ products, totalValue }, company] = await Promise.all([
-      this.getProductsSold(companyId, filters),
-      this.prisma.company.findUnique({
-        where: { id: companyId },
-        include: { address: true },
-      }),
-    ]);
+    const [{ products, totalValue, totalCost, totalResult }, company] =
+      await Promise.all([
+        this.getProductsSold(companyId, filters, options),
+        this.prisma.company.findUnique({
+          where: { id: companyId },
+          include: { address: true },
+        }),
+      ]);
 
     const { startDate, endDate } = this.getDateRange(filters);
     const companyAddress = company?.address?.[0];
@@ -4863,6 +4986,7 @@ export class ReportService {
       },
       products,
       totalValue,
+      ...(totalCost !== undefined ? { totalCost, totalResult } : {}),
     };
   }
 

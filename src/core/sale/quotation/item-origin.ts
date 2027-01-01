@@ -58,13 +58,13 @@ export const materialItemName = (
 };
 
 /**
- * As etapas do retrato do item montado na hora (ORC-11): o setor e a venda
- * de cada uma, para a agenda e o resultado por setor. O retrato antigo,
- * sem o id do setor, devolve o setor nulo.
+ * As etapas do retrato do item (ORC-10, ORC-11): o setor, a venda e o custo
+ * de cada uma, para a agenda e o resultado por setor. O retrato antigo, sem
+ * o id do setor, devolve o setor nulo.
  */
 export function snapshotStages(
   data: unknown,
-): { sectorId: string | null; sale: number }[] {
+): { sectorId: string | null; sale: number; cost: number }[] {
   const stages = (data as { stages?: unknown } | null)?.stages;
   if (!Array.isArray(stages)) return [];
   return stages.map((stage) => ({
@@ -73,7 +73,32 @@ export function snapshotStages(
         ? stage.sectorId
         : null,
     sale: Number(stage?.sale) || 0,
+    cost: Number(stage?.cost) || 0,
   }));
+}
+
+/**
+ * O custo gravado do item vendido (01/01/2027), para os relatórios das
+ * vendas aprovadas: as etapas do retrato, ou o custo próprio do item sem
+ * composição (terceirizado e material de venda direta), mais as linhas
+ * acrescentadas. Nulo quando nada disso existe: o custo não é conhecido.
+ */
+export function soldItemCost(qp: {
+  ownCost?: number | null;
+  snapshot?: { data: unknown } | null;
+  lines?: { cost?: number | null }[] | null;
+}): number | null {
+  const lines = qp.lines ?? [];
+  const own = qp.snapshot ? null : (qp.ownCost ?? null);
+  if (!qp.snapshot && own === null && !lines.length) return null;
+  return (
+    snapshotStages(qp.snapshot?.data).reduce(
+      (sum, stage) => sum + stage.cost,
+      0,
+    ) +
+    (own ?? 0) +
+    lines.reduce((sum, line) => sum + (line.cost ?? 0), 0)
+  );
 }
 
 /**

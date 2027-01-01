@@ -2,6 +2,8 @@ import {
   itemProductName,
   itemValuesOf,
   materialItemName,
+  snapshotStages,
+  soldItemCost,
   soldItemOf,
 } from './item-origin';
 
@@ -80,5 +82,49 @@ describe('item sem produto (Fase 4.4 e 4.5)', () => {
       name: 'Placa',
       type: 'Item montado',
     });
+  });
+});
+
+describe('o custo gravado do item vendido (01/01/2027)', () => {
+  const snapshot = {
+    data: {
+      stages: [
+        { sectorId: 's-1', sale: 7000, cost: 3000 },
+        { sectorId: null, sale: 0, cost: 500 },
+      ],
+    },
+  };
+
+  it('as etapas do retrato dizem o setor, a venda e o custo', () => {
+    expect(snapshotStages(snapshot.data)).toEqual([
+      { sectorId: 's-1', sale: 7000, cost: 3000 },
+      { sectorId: null, sale: 0, cost: 500 },
+    ]);
+    // O retrato antigo, sem custo por etapa, não quebra a conta
+    expect(snapshotStages({ stages: [{ sale: 100 }] })).toEqual([
+      { sectorId: null, sale: 100, cost: 0 },
+    ]);
+  });
+
+  it('soma as etapas do retrato e as linhas acrescentadas', () => {
+    expect(
+      soldItemCost({ snapshot, lines: [{ cost: 1200 }, { cost: null }] }),
+    ).toBe(4700);
+  });
+
+  it('sem composição, vale o custo gravado do terceirizado ou do material', () => {
+    expect(soldItemCost({ ownCost: 10000, lines: [] })).toBe(10000);
+    expect(soldItemCost({ ownCost: 10000, lines: [{ cost: 300 }] })).toBe(
+      10300,
+    );
+    // Com composição, o custo é o do retrato: o próprio não soma por cima
+    expect(soldItemCost({ ownCost: 10000, snapshot })).toBe(3500);
+  });
+
+  it('sem retrato, sem custo próprio e sem linha: não é conhecido', () => {
+    expect(soldItemCost({})).toBeNull();
+    expect(
+      soldItemCost({ ownCost: null, snapshot: null, lines: [] }),
+    ).toBeNull();
   });
 });

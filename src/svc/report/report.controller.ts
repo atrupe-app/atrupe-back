@@ -15,6 +15,7 @@ import {
   RequireUnblocked,
 } from '../../core/auth/guards/block-level.guard';
 import { AbacService } from '../../core/auth/abac/abac.service';
+import { PlanControlService } from '../../core/plan/plan-control.service';
 import { SalesReportFilterDto } from './dto/sales-report.dto';
 import {
   FinancialReportFilterDto,
@@ -37,7 +38,28 @@ export class ReportController {
   constructor(
     private readonly reportService: ReportService,
     private readonly abacService: AbacService,
+    private readonly planControlService: PlanControlService,
   ) {}
+
+  /**
+   * O custo e o resultado das vendas nos relatórios (01/01/2027): a mesma
+   * trava do resultado previsto da venda (ORC-8), a base de custos no plano
+   * e a permissão de ver o resultado. Sem elas o relatório sai como sempre,
+   * só com o valor vendido. A permissão de valores já é da rota inteira.
+   */
+  private async costOptions(req: any) {
+    const withCost =
+      (await this.planControlService.hasFeature(
+        req.user?.companyId,
+        'cost_base',
+      )) &&
+      (await this.abacService.hasPermission(
+        req.user,
+        'view',
+        'sale:quotation_result',
+      ));
+    return { withCost };
+  }
 
   // Helper: enforce seller permission on sales endpoints. Quem não vê
   // outros vendedores tem o filtro de vendedor fixado em si mesmo.
@@ -389,7 +411,11 @@ export class ReportController {
     @Req() req: Request,
   ) {
     const companyId = (req as any).user?.companyId;
-    return this.reportService.getSectorResults(companyId, filters);
+    return this.reportService.getSectorResults(
+      companyId,
+      filters,
+      await this.costOptions(req),
+    );
   }
 
   @Get('sector-results/pdf-data')
@@ -400,7 +426,11 @@ export class ReportController {
     @Req() req: Request,
   ) {
     const companyId = (req as any).user?.companyId;
-    return this.reportService.getSectorResultsPdfData(companyId, filters);
+    return this.reportService.getSectorResultsPdfData(
+      companyId,
+      filters,
+      await this.costOptions(req),
+    );
   }
 
   // ============== DFC REPORT ENDPOINTS ==============
@@ -505,7 +535,11 @@ export class ReportController {
   ) {
     const companyId = (req as any).user?.companyId;
     await this.enforceSalesPermission(req, filters);
-    return this.reportService.getProductsSold(companyId, filters);
+    return this.reportService.getProductsSold(
+      companyId,
+      filters,
+      await this.costOptions(req),
+    );
   }
 
   @Get('products-sold/pdf-data')
@@ -517,6 +551,10 @@ export class ReportController {
   ) {
     const companyId = (req as any).user?.companyId;
     await this.enforceSalesPermission(req, filters);
-    return this.reportService.getProductsSoldPdfData(companyId, filters);
+    return this.reportService.getProductsSoldPdfData(
+      companyId,
+      filters,
+      await this.costOptions(req),
+    );
   }
 }

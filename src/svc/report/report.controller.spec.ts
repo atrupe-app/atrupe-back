@@ -56,7 +56,11 @@ describe('ReportController: comissão de outros vendedores (EC-25)', () => {
     getCommissionTable: jest.fn(),
   };
   const abac = { canAccessOtherSellers: jest.fn() };
-  const controller = new ReportController(service as any, abac as any);
+  const controller = new ReportController(
+    service as any,
+    abac as any,
+    {} as any,
+  );
   const seller = {
     user: { companyId: 'c-1', employeeId: 'e-1', isAdmin: false, role: 'r' },
   };
@@ -104,4 +108,76 @@ describe('ReportController: comissão de outros vendedores (EC-25)', () => {
     await controller[method]({}, admin as any);
     expect(service[method]).toHaveBeenCalledWith('c-1', {});
   });
+});
+
+// O custo das vendas nos relatórios (01/01/2027): só com a base de custos no
+// plano e a permissão do resultado da venda; sem elas, o relatório de sempre
+describe('ReportController: custo e resultado nos relatórios', () => {
+  const service = {
+    getSectorResults: jest.fn(),
+    getSectorResultsPdfData: jest.fn(),
+    getProductsSold: jest.fn(),
+    getProductsSoldPdfData: jest.fn(),
+  };
+  const abac = {
+    canAccessOtherSellers: jest.fn().mockResolvedValue(true),
+    hasPermission: jest.fn(),
+  };
+  const plan = { hasFeature: jest.fn() };
+  const controller = new ReportController(
+    service as any,
+    abac as any,
+    plan as any,
+  );
+  const req = { user: { companyId: 'c-1', employeeId: 'e-1', role: 'r' } };
+  const routes = [
+    'getSectorResults',
+    'getSectorResultsPdfData',
+    'getProductsSold',
+    'getProductsSoldPdfData',
+  ] as const;
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each(routes)(
+    '%s manda o custo com o plano e a permissão',
+    async (route) => {
+      plan.hasFeature.mockResolvedValue(true);
+      abac.hasPermission.mockResolvedValue(true);
+
+      await controller[route]({}, req as any);
+
+      expect(plan.hasFeature).toHaveBeenCalledWith('c-1', 'cost_base');
+      expect(abac.hasPermission).toHaveBeenCalledWith(
+        req.user,
+        'view',
+        'sale:quotation_result',
+      );
+      expect(service[route]).toHaveBeenCalledWith(
+        'c-1',
+        {},
+        { withCost: true },
+      );
+    },
+  );
+
+  it.each([
+    ['sem a base de custos no plano', false, true],
+    ['sem a permissão do resultado', true, false],
+  ])(
+    '%s, o relatório sai só com o valor vendido',
+    async (_, feature, allowed) => {
+      plan.hasFeature.mockResolvedValue(feature);
+      abac.hasPermission.mockResolvedValue(allowed);
+
+      for (const route of routes) {
+        await controller[route]({}, req as any);
+        expect(service[route]).toHaveBeenCalledWith(
+          'c-1',
+          {},
+          { withCost: false },
+        );
+      }
+    },
+  );
 });
