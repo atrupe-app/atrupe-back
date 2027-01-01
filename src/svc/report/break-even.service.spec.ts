@@ -75,4 +75,162 @@ describe('BreakEvenService', () => {
     expect(args.startDate).toMatch(/^\d{4}-\d{2}-01$/);
     expect(result.months).toBe(1);
   });
+
+  // O modelo do relatório de custos do legado no Resultado por setor (Maicol,
+  // 01/01/2027): o custo de cada setor, o administrativo recebido e o ponto
+  // de equilíbrio pelas vendas do setor
+  describe('bySector', () => {
+    const sectorCosts = {
+      administrativeCost: 1_000_000,
+      distributedCost: 800_000,
+      isDistributing: true,
+      sectors: [
+        {
+          id: 'adm',
+          name: 'Administração',
+          nature: 'ADMINISTRATIVE',
+          labor: 600_000,
+          assets: null,
+          depreciation: null,
+          other: 400_000,
+          ownCost: 1_000_000,
+          percentage: 0,
+          receivedCost: null,
+          totalCost: 1_000_000,
+        },
+        {
+          id: 'imp',
+          name: 'Impressão',
+          nature: 'PRODUCTIVE',
+          labor: 700_000,
+          assets: 20_000,
+          depreciation: 10_000,
+          other: null,
+          ownCost: 730_000,
+          percentage: 80,
+          receivedCost: 800_000,
+          totalCost: 1_530_000,
+        },
+        // Sem custo e sem venda: não entra
+        {
+          id: 'vazio',
+          name: 'Serigrafia',
+          nature: 'PRODUCTIVE',
+          labor: null,
+          assets: null,
+          depreciation: null,
+          other: null,
+          ownCost: null,
+          percentage: 0,
+          receivedCost: null,
+          totalCost: null,
+        },
+        // Vendeu sem ter custo lançado: entra, sem ponto para calcular
+        {
+          id: 'cri',
+          name: 'Criação',
+          nature: 'PRODUCTIVE',
+          labor: null,
+          assets: null,
+          depreciation: null,
+          other: null,
+          ownCost: null,
+          percentage: 0,
+          receivedCost: null,
+          totalCost: null,
+        },
+      ],
+    };
+    const makeSectors = () => {
+      const reports = {
+        getSectorResults: jest.fn().mockResolvedValue({
+          sectors: [
+            { id: 'imp', value: 1_000_000 },
+            { id: 'cri', value: 50_000.4 },
+          ],
+        }),
+      };
+      const service = new BreakEvenService(
+        reports as any,
+        {
+          load: jest.fn().mockResolvedValue({
+            referenceMonth: '2026-11',
+            costs: sectorCosts,
+          }),
+        } as any,
+        {
+          chargesOf: jest.fn().mockResolvedValue({
+            taxation: 100,
+            commission: 0,
+            financialCost: 0,
+          }),
+        } as any,
+      );
+      return { service, reports };
+    };
+
+    it('custo de cada setor, rateio recebido e quanto precisa vender', async () => {
+      const { service, reports } = makeSectors();
+      const result = await service.bySector('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+        sellerId: 'v1',
+      });
+
+      // As vendas do setor são da empresa inteira, só com o período
+      expect(reports.getSectorResults).toHaveBeenCalledWith('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      });
+      expect(result).toMatchObject({
+        referenceMonth: '2026-11',
+        months: 1,
+        chargesPercent: 10,
+        isDistributing: true,
+      });
+      expect(result.sectors.map((sector) => sector.name)).toEqual([
+        'Administração',
+        'Impressão',
+        'Criação',
+      ]);
+
+      // Como no legado: custo total ÷ 0,90 com 10% de encargos
+      const impressao = result.sectors[1];
+      expect(impressao).toMatchObject({
+        labor: 700_000,
+        assets: 20_000,
+        depreciation: 10_000,
+        other: null,
+        ownCost: 730_000,
+        percentage: 80,
+        receivedCost: 800_000,
+        totalCost: 1_530_000,
+        sold: 1_000_000,
+      });
+      expect(impressao.breakEven).toMatchObject({
+        status: 'OK',
+        periodRequired: 1_700_000,
+        missing: 700_000,
+      });
+    });
+
+    it('o setor administrativo não tem ponto; o sem custo diz que falta o custo', async () => {
+      const { service } = makeSectors();
+      const result = await service.bySector('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      });
+
+      expect(result.sectors[0]).toMatchObject({
+        nature: 'ADMINISTRATIVE',
+        sold: 0,
+        breakEven: null,
+      });
+      expect(result.sectors[2]).toMatchObject({
+        name: 'Criação',
+        sold: 50_000,
+        breakEven: { status: 'NO_COSTS', periodRequired: null },
+      });
+    });
+  });
 });

@@ -32,13 +32,10 @@ export class BreakEvenController {
     private readonly abac: AbacService,
   ) {}
 
-  @Get()
-  @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
-  async ofCompany(@Query() filters: SalesReportFilterDto, @Req() req: Request) {
-    const user = (req as any).user;
-    // O ponto é da empresa inteira e mostra o custo da Base de custos: o
-    // vendedor que só vê as próprias vendas, ou quem não vê a Base de
-    // custos, não o recebe
+  // O ponto é da empresa inteira e mostra o custo da Base de custos: o
+  // vendedor que só vê as próprias vendas, ou quem não vê a Base de custos,
+  // não o recebe
+  private async assertAllowed(user: any) {
     const allowed =
       user?.isAdmin ||
       ((await this.abac.canAccessOtherSellers(user)) &&
@@ -48,6 +45,22 @@ export class BreakEvenController {
         'O ponto de equilíbrio é de quem vê as vendas de todos e a Base de custos',
       );
     }
+  }
+
+  @Get()
+  @HasAnyPermission({ action: 'view', resource: 'reports:sales' })
+  async ofCompany(@Query() filters: SalesReportFilterDto, @Req() req: Request) {
+    const user = (req as any).user;
+    await this.assertAllowed(user);
     return this.breakEven.ofCompany(user?.companyId, filters);
+  }
+
+  /** O custo e o ponto de equilíbrio de cada setor, no Resultado por setor. */
+  @Get('sectors')
+  @HasAnyPermission({ action: 'view', resource: 'reports:sector_result' })
+  async bySector(@Query() filters: SalesReportFilterDto, @Req() req: Request) {
+    const user = (req as any).user;
+    await this.assertAllowed(user);
+    return this.breakEven.bySector(user?.companyId, filters);
   }
 }

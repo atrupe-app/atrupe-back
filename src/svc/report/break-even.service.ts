@@ -22,11 +22,17 @@ export class BreakEvenService {
     private readonly pricing: PricingParametersService,
   ) {}
 
-  async ofCompany(companyId: string, filters: SalesReportFilterDto) {
+  /** O período pedido; sem ele, o mês atual. */
+  private periodDates(filters: SalesReportFilterDto) {
     const today = new Date();
-    const startDate =
-      filters.startDate ?? format(startOfMonth(today), 'yyyy-MM-dd');
-    const endDate = filters.endDate ?? format(endOfMonth(today), 'yyyy-MM-dd');
+    return {
+      startDate: filters.startDate ?? format(startOfMonth(today), 'yyyy-MM-dd'),
+      endDate: filters.endDate ?? format(endOfMonth(today), 'yyyy-MM-dd'),
+    };
+  }
+
+  async ofCompany(companyId: string, filters: SalesReportFilterDto) {
+    const { startDate, endDate } = this.periodDates(filters);
     const [snapshot, charges, summary] = await Promise.all([
       this.snapshots.load(companyId),
       this.pricing.chargesOf(companyId),
@@ -42,6 +48,66 @@ export class BreakEvenService {
         sold: summary.approvedTotal,
         ...periodOf(startDate, endDate),
       }),
+    };
+  }
+
+  /**
+   * O ponto de equilíbrio de cada setor, no modelo do relatório de custos do
+   * legado (legado-vivasign-relatorios.md §1; Maicol, 01/01/2027): o custo
+   * do mês do setor na Base de custos, origem por origem, o administrativo
+   * recebido com o percentual, o total e quanto o setor precisa vender para
+   * pagá-lo, ao lado do que vendeu no período. No PRO o ponto é "pelas
+   * vendas" (orientação de 23/09/2026) e a conta é a mesma do ponto da
+   * empresa. O setor administrativo não tem ponto: o custo dele é o que os
+   * produtivos recebem no rateio. Só entra o setor com custo ou com venda.
+   */
+  async bySector(companyId: string, filters: SalesReportFilterDto) {
+    const { startDate, endDate } = this.periodDates(filters);
+    const [snapshot, charges, results] = await Promise.all([
+      this.snapshots.load(companyId),
+      this.pricing.chargesOf(companyId),
+      this.reports.getSectorResults(companyId, { startDate, endDate }),
+    ]);
+    const soldBySector = new Map(
+      results.sectors.map((sector) => [sector.id, sector.value]),
+    );
+    const period = periodOf(startDate, endDate);
+    const chargesTotal = chargesTotalOf(charges);
+    return {
+      referenceMonth: snapshot.referenceMonth,
+      startDate,
+      endDate,
+      ...period,
+      chargesPercent: Math.round(chargesTotal) / 10,
+      isDistributing: snapshot.costs.isDistributing,
+      sectors: snapshot.costs.sectors
+        .map((sector) => {
+          const sold = Math.round(soldBySector.get(sector.id) ?? 0);
+          return {
+            id: sector.id,
+            name: sector.name,
+            nature: sector.nature,
+            labor: sector.labor,
+            assets: sector.assets,
+            depreciation: sector.depreciation,
+            other: sector.other,
+            ownCost: sector.ownCost,
+            percentage: sector.percentage,
+            receivedCost: sector.receivedCost,
+            totalCost: sector.totalCost,
+            sold,
+            breakEven:
+              sector.nature === 'PRODUCTIVE'
+                ? breakEvenOf({
+                    fixedCost: sector.totalCost ?? 0,
+                    charges: chargesTotal,
+                    sold,
+                    ...period,
+                  })
+                : null,
+          };
+        })
+        .filter((sector) => (sector.totalCost ?? 0) > 0 || sector.sold > 0),
     };
   }
 }
