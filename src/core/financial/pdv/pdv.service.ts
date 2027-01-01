@@ -32,6 +32,7 @@ import {
 import { QuickSaleService } from '../../sale/quick-sale/quick-sale.service';
 import { PlanControlService } from '../../plan/plan-control.service';
 import { CashDayService } from '../cash-control/cash-day.service';
+import { attachBreakageTitle } from '../cash-control/breakage-title';
 import { NfceService } from '../../fiscal/nfce/nfce.service';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
 import { accountCompaniesWhere } from '../utils/installment-list-filter';
@@ -1078,7 +1079,12 @@ export class PdvService {
             });
           }
           if (drawer && posted) {
-            await postMovement(tx, {
+            // A quebra fica no nome de quem operava
+            const operator = {
+              id: session.operatorId,
+              name: session.operatorName,
+            };
+            const breakage = await postMovement(tx, {
               bankAccountId: drawer.id,
               type: difference < 0 ? 'OUTCOME' : 'INCOME',
               kind: difference < 0 ? 'SHORTAGE' : 'OVERAGE',
@@ -1088,11 +1094,21 @@ export class PdvService {
               reason: note,
               withoutRegisterFallback: true,
               linkedId: closingLink,
-              // A quebra fica no nome de quem operava
-              responsible: {
-                id: session.operatorId,
-                name: session.operatorName,
-              },
+              responsible: operator,
+            });
+            // E vira conta paga em "Quebra de caixa": aparece no fluxo e nos
+            // relatórios (01/01/2027)
+            await attachBreakageTitle(tx, {
+              companyId: user.companyId,
+              transactionId: breakage.id,
+              type: difference < 0 ? 'OUTCOME' : 'INCOME',
+              amount: toReais(Math.abs(difference)),
+              date,
+              bankAccountId: drawer.id,
+              source: `FC nº ${session.number}`,
+              note,
+              actor: operator,
+              origin: 'Lançada pelo fechamento da frente de caixa',
             });
           }
           for (const row of byAccount.values()) {
