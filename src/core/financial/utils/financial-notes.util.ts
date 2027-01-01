@@ -1,5 +1,9 @@
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import {
+  toProjectDateKey,
+  toProjectTimeKey,
+} from '../../fiscal/utils/project-date.util';
 
 const CHANGE_REASON_LABELS: Record<string, string> = {
   CORRECAO: 'Correção de valor',
@@ -33,14 +37,19 @@ export class FinancialNotesUtil {
    * @param newNote - Nova nota a ser adicionada
    * @returns String com as notas atualizadas
    */
-  static appendNote(currentNotes: string | null, newNote: string): string {
+  static appendNote(
+    currentNotes: string | null,
+    newNote: string,
+    now = new Date(),
+  ): string {
     if (!newNote || newNote.trim() === '') {
       return currentNotes || '';
     }
 
-    const timestamp = format(new Date(), "dd/MM/yyyy 'às' HH:mm", {
-      locale: ptBR,
-    });
+    // A data e a hora no fuso da operação (01/01/2027): o servidor roda em
+    // UTC, e a nota escrita às 21h30 saía com o dia seguinte, às 00h30
+    const [year, month, day] = toProjectDateKey(now).split('-');
+    const timestamp = `${day}/${month}/${year} às ${toProjectTimeKey(now)}`;
     const formattedNote = `[${timestamp}] ${newNote}`;
 
     if (!currentNotes || currentNotes.trim() === '') {

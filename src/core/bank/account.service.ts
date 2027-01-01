@@ -118,6 +118,43 @@ export class AccountService {
   }
 
   /**
+   * "Compensar sozinho na data" (01/01/2027) só existe na regra que recebe e
+   * provisiona, em caixa ou banco: a operadora de cartão se acerta pela
+   * liquidação, e o cartão de crédito da empresa não recebe. Fora disso, a
+   * opção fica desligada. Sem o campo no corpo (a tela antiga), vale o que a
+   * regra já tinha.
+   */
+  private ruleAutoCompensate(
+    rule: BankAccountCashControlDto,
+    kind: string | null | undefined,
+    stored?: {
+      acceptIncomes: boolean;
+      incomeType: string | null;
+      autoCompensate: boolean;
+      autoCompensateSince: Date | null;
+    },
+  ) {
+    // O que o corpo não traz fica como está gravado: vale o gravado aqui
+    const applies =
+      (rule.acceptIncomes ?? stored?.acceptIncomes) !== false &&
+      (rule.incomeType ?? stored?.incomeType) === 'PROVISION' &&
+      kind !== 'CARD' &&
+      kind !== 'CREDIT';
+    const autoCompensate =
+      applies && (rule.autoCompensate ?? stored?.autoCompensate ?? false);
+    return {
+      autoCompensate,
+      // A opção vale do dia em que foi ligada em diante: quem já estava
+      // ligada mantém a data; quem desliga perde
+      autoCompensateSince: !autoCompensate
+        ? null
+        : stored?.autoCompensate && stored.autoCompensateSince
+          ? stored.autoCompensateSince
+          : new Date(),
+    };
+  }
+
+  /**
    * Conta padrão única por forma: marcar esta desmarca a mesma forma nas
    * outras contas da empresa (CX-2).
    */
@@ -192,6 +229,7 @@ export class AccountService {
                 incomeType: rule.incomeType,
                 paymentConditionId: rule.paymentConditionId,
                 isDefault: this.ruleDefault(rule),
+                ...this.ruleAutoCompensate(rule, rules.kind),
               })),
             },
           },
@@ -534,6 +572,13 @@ export class AccountService {
                       ...(item.isDefault !== undefined
                         ? { isDefault: this.ruleDefault(item) }
                         : {}),
+                      // A regra que deixou de provisionar perde a opção,
+                      // mesmo quando a tela não manda o campo
+                      ...this.ruleAutoCompensate(
+                        item,
+                        rules.kind,
+                        existingItems.find((row) => row.id === item.id),
+                      ),
                     },
                   }),
                 ),
@@ -551,6 +596,7 @@ export class AccountService {
                   paymentConditionId: item.paymentConditionId,
                   bankAccountId: accountId,
                   isDefault: this.ruleDefault(item),
+                  ...this.ruleAutoCompensate(item, rules.kind),
                 })),
               });
             }
@@ -560,6 +606,14 @@ export class AccountService {
               accountId,
               bankAccountCashControl,
             );
+          }
+          // A conta que virou operadora ou cartão de crédito não compensa
+          // sozinha: a opção sai de todas as regras dela
+          if (rules.kind === 'CARD' || rules.kind === 'CREDIT') {
+            await tx.bankAccountCashControl.updateMany({
+              where: { bankAccountId: accountId, autoCompensate: true },
+              data: { autoCompensate: false, autoCompensateSince: null },
+            });
           }
 
           const updatedAccount = await tx.bankAccount.update({

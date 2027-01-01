@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ReceivableService } from './receivable.service';
+import { INSTALLMENT_NOT_OPEN, ReceivableService } from './receivable.service';
 import { PrismaService } from 'nestjs-prisma';
 import { FinancialHistoryService } from '../history/history.service';
 import { BaseTransactionService } from '../utils/base-transaction.service';
@@ -1747,6 +1747,167 @@ describe('ReceivableService', () => {
       });
       expect(validateDifference).not.toHaveBeenCalled();
       expect(createPayable).not.toHaveBeenCalled();
+    });
+
+    // "Compensar sozinho na data" (01/01/2027): a provisionada que vai virar
+    // paga sozinha leva a explicação nas Observações do título
+    describe('a nota da conta que compensa sozinha na data', () => {
+      const saved = { id: mockInstallmentId, receivableId: mockReceivableId };
+      const tx = {
+        receivableInstallment: {
+          update: jest.fn(),
+          updateMany: jest.fn(),
+          findUniqueOrThrow: jest.fn(),
+        },
+      };
+      beforeEach(() => {
+        tx.receivableInstallment.update.mockReset().mockResolvedValue(saved);
+        tx.receivableInstallment.updateMany
+          .mockReset()
+          .mockResolvedValue({ count: 1 });
+        tx.receivableInstallment.findUniqueOrThrow
+          .mockReset()
+          .mockResolvedValue(saved);
+      });
+
+      const provision = async (
+        rule: Record<string, unknown>,
+        options?: { batch?: boolean },
+      ) => {
+        prisma.receivableInstallment.findFirst.mockResolvedValue({
+          id: mockInstallmentId,
+          status: 'PENDING',
+          installmentNumber: 2,
+          amount: 500,
+          receivableId: mockReceivableId,
+          receivable: {
+            natureId: mockNatureId,
+            subCategoryId: mockSubCategoryId,
+            companyId: mockCompanyId,
+          },
+        });
+        prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+          bankAccountId: mockBankAccountId,
+          incomeType: 'PROVISION',
+          ...rule,
+        });
+        prisma.$transaction.mockImplementationOnce(async (callback) =>
+          callback(tx),
+        );
+        jest
+          .spyOn(service as any, 'updateReceivableStatus')
+          .mockResolvedValue(undefined);
+        prisma.receivableInstallment.findUnique.mockResolvedValue({
+          id: mockInstallmentId,
+          status: 'PROVISIONED',
+          installmentNumber: 2,
+          amount: 500,
+          paidAmount: 500,
+          // Vence em 01/02/2027, provisionada em 05/01/2027
+          dueDate: new Date('2027-02-01T00:00:00.000Z'),
+          provisionDate: new Date('2027-01-05T15:00:00.000Z'),
+          bankAccount: { id: mockBankAccountId, name: 'Banco Sicredi' },
+          paymentCondition: {
+            id: mockPaymentConditionId,
+            name: 'Cartão de Crédito',
+          },
+        });
+        prisma.receivable.findUnique.mockResolvedValue({ notes: null });
+        prisma.receivable.update.mockResolvedValue({});
+        return service.payInstallment(
+          mockInstallmentId,
+          payDto as any,
+          mockUserId,
+          mockUserName,
+          options,
+        );
+      };
+
+      // Ligada em 02/01/2027, antes da parcela vencer
+      const SINCE = new Date('2027-01-02T15:00:00.000Z');
+
+      it('opção ligada: a nota diz que a parcela vira paga sozinha e de onde vem a regra', async () => {
+        await provision({ autoCompensate: true, autoCompensateSince: SINCE });
+        expect(prisma.receivable.update).toHaveBeenCalledWith({
+          where: { id: mockReceivableId },
+          data: {
+            notes: expect.stringContaining(
+              'Parcela 2 provisionada em Cartão de Crédito, na conta Banco Sicredi. Ela vira Paga sozinha na data do vencimento',
+            ),
+          },
+        });
+      });
+
+      it('opção desligada: a baixa não escreve nada nas observações', async () => {
+        await provision({ autoCompensate: false });
+        expect(prisma.receivable.update).not.toHaveBeenCalled();
+      });
+
+      it('parcela com data de antes de a opção ser ligada: a nota diz que ela espera o Compensar', async () => {
+        // A opção foi ligada em 10/03/2027; a parcela é de 01/02/2027
+        await provision({
+          autoCompensate: true,
+          autoCompensateSince: new Date('2027-03-10T15:00:00.000Z'),
+        });
+        const { notes } = prisma.receivable.update.mock.calls[0][0].data;
+        expect(notes).toContain(
+          'Parcela 2 provisionada em Cartão de Crédito, na conta Banco Sicredi. A opção "Compensar sozinho na data" da conta foi ligada em 10/03/2027 e vale dessa data em diante: esta parcela é de antes, e vira Paga quando for compensada, pelo botão Compensar ou pela conciliação.',
+        );
+        expect(notes).not.toContain('sozinha');
+      });
+
+      it('dentro da baixa de todas as parcelas, a nota é a do conjunto', async () => {
+        await provision(
+          { autoCompensate: true, autoCompensateSince: SINCE },
+          { batch: true },
+        );
+        expect(prisma.receivable.update).not.toHaveBeenCalled();
+      });
+
+      it('na baixa de todas, só quem pega a parcela ainda em aberto a baixa', async () => {
+        await provision(
+          { autoCompensate: true, autoCompensateSince: SINCE },
+          { batch: true },
+        );
+        expect(tx.receivableInstallment.updateMany).toHaveBeenCalledWith({
+          where: { id: mockInstallmentId, status: 'PENDING' },
+          data: expect.objectContaining({ status: 'PROVISIONED' }),
+        });
+        expect(tx.receivableInstallment.update).not.toHaveBeenCalled();
+      });
+
+      it('dois cliques ao mesmo tempo: o segundo é recusado e não grava nada', async () => {
+        tx.receivableInstallment.updateMany.mockResolvedValue({ count: 0 });
+        await expect(
+          provision(
+            { autoCompensate: true, autoCompensateSince: SINCE },
+            { batch: true },
+          ),
+        ).rejects.toThrow(INSTALLMENT_NOT_OPEN);
+        expect(
+          tx.receivableInstallment.findUniqueOrThrow,
+        ).not.toHaveBeenCalled();
+        expect(historyService.createReceivableHistory).not.toHaveBeenCalled();
+        expect(prisma.receivable.update).not.toHaveBeenCalled();
+      });
+
+      it('a baixa de uma parcela só segue como era (aceita a provisionada)', async () => {
+        await provision({ autoCompensate: false });
+        expect(tx.receivableInstallment.update).toHaveBeenCalledWith({
+          where: { id: mockInstallmentId },
+          data: expect.objectContaining({ status: 'PROVISIONED' }),
+        });
+        expect(tx.receivableInstallment.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('a nota que não gravar não derruba a baixa', async () => {
+        prisma.receivable.update.mockRejectedValue(new Error('x'));
+        const result = await provision({
+          autoCompensate: true,
+          autoCompensateSince: SINCE,
+        });
+        expect(result.message).toBe('Parcela paga com sucesso.');
+      });
     });
   });
 

@@ -1592,6 +1592,13 @@ model BankAccountCashControl {
   acceptMultipleCashRegisters Boolean                    @default(false)
   /// A conta que vem pré-selecionada nesta forma; uma só por forma na empresa
   isDefault                   Boolean                    @default(false)
+  /// "Compensar sozinho na data" (Maicol, 01/01/2027): só na regra que
+  /// provisiona o recebimento. Na data de cada parcela, a provisionada vira
+  /// paga sozinha, com a taxa cadastrada na forma lançada como despesa
+  autoCompensate              Boolean                    @default(false)
+  /// Quando a opção foi ligada: só compensa sozinha a parcela cuja data é
+  /// desse dia em diante. O que já tinha vencido antes fica para o Compensar
+  autoCompensateSince         DateTime?
   bankAccount                 BankAccount                @relation(fields: [bankAccountId], references: [id])
   cashRegister                CashRegister?              @relation(fields: [cashRegisterId], references: [id])
   paymentCondition            PaymentCondition           @relation(fields: [paymentConditionId], references: [id])
