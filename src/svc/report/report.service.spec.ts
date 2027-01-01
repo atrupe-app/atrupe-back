@@ -716,9 +716,16 @@ describe('sectorSharesOf: a venda e o custo vão para o setor de cada etapa (01/
     totalValue,
     productItem: { sectorId },
   });
+  // Setor, venda e custo de cada parte; o material e o terceirizado têm os
+  // casos deles mais abaixo
+  // Só os setores: o que não tem setor (`''`) entra nos totais gerais
+  const plain = (shares: { sectorId: string; value: number; cost: number }[]) =>
+    shares
+      .filter((share) => share.sectorId)
+      .map(({ sectorId, value, cost }) => ({ sectorId, value, cost }));
   const sorted = (
     shares: { sectorId: string; value: number; cost: number }[],
-  ) => [...shares].sort((a, b) => a.sectorId.localeCompare(b.sectorId));
+  ) => plain(shares).sort((a, b) => a.sectorId.localeCompare(b.sectorId));
 
   it('produto com composição: reparte pelas etapas, a venda no peso dela e o custo de cada uma', () => {
     // Placa de ACM vendida pela Serralheria por R$ 1.000, com etapas da
@@ -847,60 +854,74 @@ describe('sectorSharesOf: a venda e o custo vão para o setor de cada etapa (01/
   it('terceirizado avulso: com setor escolhido vai para ele; sem setor, fica com o resto do item', () => {
     // O avulso lançado como item: o valor e o custo ficam na linha
     expect(
-      sectorSharesOf({
-        finalValue: 15000,
-        items: [],
-        lines: [{ kind: 'LOOSE', price: 15000, cost: 10000, sectorId: 'inst' }],
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 15000,
+          items: [],
+          lines: [
+            { kind: 'LOOSE', price: 15000, cost: 10000, sectorId: 'inst' },
+          ],
+        }),
+      ),
     ).toEqual([{ sectorId: 'inst', value: 15000, cost: 10000 }]);
     // Sem setor (lançado antes de 01/01/2027): não entra em setor nenhum
     expect(
-      sectorSharesOf({
-        finalValue: 15000,
-        items: [],
-        lines: [{ kind: 'LOOSE', price: 15000, cost: 10000 }],
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 15000,
+          items: [],
+          lines: [{ kind: 'LOOSE', price: 15000, cost: 10000 }],
+        }),
+      ),
     ).toEqual([]);
     // Dentro de um item de produto, sem setor próprio: com o setor do item
     expect(
-      sectorSharesOf({
-        finalValue: 50000,
-        items: [charge(30000, 'imp')],
-        product: { sectorId: 'imp' },
-        lines: [{ kind: 'LOOSE', price: 20000, cost: 12000 }],
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 50000,
+          items: [charge(30000, 'imp')],
+          product: { sectorId: 'imp' },
+          lines: [{ kind: 'LOOSE', price: 20000, cost: 12000 }],
+        }),
+      ),
     ).toEqual([{ sectorId: 'imp', value: 50000, cost: 12000 }]);
   });
 
   it('terceirizado e material de venda direta: o custo gravado fica no setor do cadastro', () => {
     expect(
-      sectorSharesOf({
-        finalValue: 16000,
-        ownCost: 10000,
-        items: [charge(16000, null)],
-        product: { sectorId: 'serr' },
-        snapshot: null,
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 16000,
+          ownCost: 10000,
+          items: [charge(16000, null)],
+          product: { sectorId: 'serr' },
+          snapshot: null,
+        }),
+      ),
     ).toEqual([{ sectorId: 'serr', value: 16000, cost: 10000 }]);
     expect(
-      sectorSharesOf({
-        finalValue: 4000,
-        ownCost: 2000,
-        items: [],
-        material: { sectorId: 'almox' },
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 4000,
+          ownCost: 2000,
+          items: [],
+          material: { sectorId: 'almox' },
+        }),
+      ),
     ).toEqual([{ sectorId: 'almox', value: 4000, cost: 2000 }]);
   });
 
   it('sem composição e várias cobranças: a venda segue a regra das linhas de cobrança', () => {
     // Produto sem retrato: o setor do produto, sem custo
     expect(
-      sectorSharesOf({
-        finalValue: 5000,
-        items: [charge(5000, null)],
-        product: { sectorId: 'imp' },
-        snapshot: null,
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 5000,
+          items: [charge(5000, null)],
+          product: { sectorId: 'imp' },
+          snapshot: null,
+        }),
+      ),
     ).toEqual([{ sectorId: 'imp', value: 5000, cost: 0 }]);
     // Várias cobranças: a empresa já repartiu a venda por setor; o custo
     // continua sendo o de cada etapa
@@ -922,20 +943,217 @@ describe('sectorSharesOf: a venda e o custo vão para o setor de cada etapa (01/
 
   it('item montado na hora: pelas etapas; a etapa sem setor não recebe venda', () => {
     expect(
-      sectorSharesOf({
-        finalValue: 10000,
-        items: [],
-        snapshot: {
-          data: { stages: [stage('imp', 500, 200), stage(null, 500, 100)] },
-        },
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 10000,
+          items: [],
+          snapshot: {
+            data: { stages: [stage('imp', 500, 200), stage(null, 500, 100)] },
+          },
+        }),
+      ),
     ).toEqual([{ sectorId: 'imp', value: 10000, cost: 200 }]);
     expect(
-      sectorSharesOf({
-        finalValue: 10000,
-        items: [],
-        snapshot: { data: { stages: [stage('imp', 0)] } },
-      }),
+      plain(
+        sectorSharesOf({
+          finalValue: 10000,
+          items: [],
+          snapshot: { data: { stages: [stage('imp', 0)] } },
+        }),
+      ),
     ).toEqual([]);
+  });
+
+  // Como no legado (Maicol, 01/01/2027): o material é custo variável e tem
+  // margem; o que paga o equipamento e o custo do setor é o que foi cobrado
+  // pelo trabalho dele. Por isso cada setor sai com as partes separadas
+  describe('material e terceirizado à parte do trabalho do setor', () => {
+    const line = (kind: string, sale: number | null, cost: number) => ({
+      kind,
+      sale,
+      cost,
+    });
+    const find = (shares: ReturnType<typeof sectorSharesOf>, id: string) =>
+      shares.find((share) => share.sectorId === id);
+
+    it('a etapa reparte a venda e o custo pelo tipo de cada recurso', () => {
+      // Impressão: R$ 600 de máquina e R$ 400 de lona; vendido pela soma
+      const [impressao] = sectorSharesOf({
+        finalValue: 100000,
+        items: [charge(100000, 'imp')],
+        product: { sectorId: 'imp' },
+        snapshot: {
+          data: {
+            stages: [
+              {
+                sectorId: 'imp',
+                sale: 100000,
+                cost: 45000,
+                lines: [
+                  line('MACHINE', 60000, 20000),
+                  line('MATERIAL', 40000, 25000),
+                ],
+              },
+            ],
+          },
+        },
+      });
+      expect(impressao).toEqual({
+        sectorId: 'imp',
+        value: 100000,
+        cost: 45000,
+        // O que foi cobrado só pela impressão é o que sobra: R$ 600
+        material: { value: 40000, cost: 25000 },
+        outsourced: { value: 0, cost: 0 },
+      });
+    });
+
+    it('com preço fixo, o material leva a mesma proporção da venda', () => {
+      // As linhas somam R$ 1.000 (40% de material); o item saiu por R$ 500
+      const [impressao] = sectorSharesOf({
+        finalValue: 50000,
+        items: [charge(50000, 'imp')],
+        product: { sectorId: 'imp' },
+        snapshot: {
+          data: {
+            stages: [
+              {
+                sectorId: 'imp',
+                sale: 100000,
+                cost: 45000,
+                lines: [
+                  line('LABOR', 60000, 20000),
+                  line('MATERIAL', 40000, 25000),
+                ],
+              },
+            ],
+          },
+        },
+      });
+      expect(impressao).toMatchObject({
+        value: 50000,
+        material: { value: 20000, cost: 25000 },
+      });
+    });
+
+    it('material de venda direta é todo material; produto terceirizado, todo terceirizado', () => {
+      expect(
+        sectorSharesOf({
+          finalValue: 4000,
+          ownCost: 2000,
+          materialId: 'm-1',
+          items: [],
+          material: { sectorId: 'almox' },
+        }),
+      ).toEqual([
+        {
+          sectorId: 'almox',
+          value: 4000,
+          cost: 2000,
+          material: { value: 4000, cost: 2000 },
+          outsourced: { value: 0, cost: 0 },
+        },
+      ]);
+      expect(
+        sectorSharesOf({
+          finalValue: 16000,
+          ownCost: 10000,
+          items: [charge(16000, null)],
+          product: { sectorId: 'serr', isOutsourced: true },
+        }),
+      ).toEqual([
+        {
+          sectorId: 'serr',
+          value: 16000,
+          cost: 10000,
+          material: { value: 0, cost: 0 },
+          outsourced: { value: 16000, cost: 10000 },
+        },
+      ]);
+    });
+
+    it('produto sem composição conta como trabalho do setor', () => {
+      expect(
+        sectorSharesOf({
+          finalValue: 5000,
+          items: [charge(5000, null)],
+          product: { sectorId: 'imp' },
+        }),
+      ).toEqual([
+        {
+          sectorId: 'imp',
+          value: 5000,
+          cost: 0,
+          material: { value: 0, cost: 0 },
+          outsourced: { value: 0, cost: 0 },
+        },
+      ]);
+    });
+
+    it('o processo de preço tabelado reparte pelo custo dos recursos dele', () => {
+      // Plastificação de R$ 100 feita na Produção: R$ 30 de máquina e R$ 10
+      // de material no custo, sem venda por recurso
+      const shares = sectorSharesOf({
+        finalValue: 60000,
+        items: [charge(50000, 'imp')],
+        product: { sectorId: 'imp' },
+        lines: [
+          {
+            kind: 'PROCESS',
+            price: 10000,
+            cost: 4000,
+            process: { sectorId: 'prod' },
+            resolved: [
+              line('MACHINE', null, 3000),
+              line('MATERIAL', null, 1000),
+            ],
+          },
+        ],
+      });
+      expect(find(shares, 'prod')).toEqual({
+        sectorId: 'prod',
+        value: 10000,
+        cost: 4000,
+        material: { value: 2500, cost: 1000 },
+        outsourced: { value: 0, cost: 0 },
+      });
+      expect(find(shares, 'imp')).toMatchObject({ value: 50000, cost: 0 });
+    });
+
+    it('terceirizado avulso é terceirizado no setor dele; sem setor, fica fora dos setores', () => {
+      expect(
+        sectorSharesOf({
+          finalValue: 15000,
+          items: [],
+          lines: [
+            { kind: 'LOOSE', price: 15000, cost: 10000, sectorId: 'inst' },
+          ],
+        }),
+      ).toEqual([
+        {
+          sectorId: 'inst',
+          value: 15000,
+          cost: 10000,
+          material: { value: 0, cost: 0 },
+          outsourced: { value: 15000, cost: 10000 },
+        },
+      ]);
+      // Sem setor: entra só nos totais gerais, como terceirizado
+      expect(
+        sectorSharesOf({
+          finalValue: 15000,
+          items: [],
+          lines: [{ kind: 'LOOSE', price: 15000, cost: 10000 }],
+        }),
+      ).toEqual([
+        {
+          sectorId: '',
+          value: 15000,
+          cost: 10000,
+          material: { value: 0, cost: 0 },
+          outsourced: { value: 15000, cost: 10000 },
+        },
+      ]);
+    });
   });
 });

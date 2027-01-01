@@ -57,9 +57,14 @@ import { ReceivableService } from '../../core/financial/receivable/receivable.se
 import { startOfMonth, format, differenceInHours } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
+  KindTotals,
+  SALE_KINDS,
+  SaleKind,
+  kindTotalsOf,
   snapshotStages,
   soldItemCost,
   soldItemOf,
+  splitByKind,
 } from '../../core/sale/quotation/item-origin';
 
 // Origin colors for chart - known origins get fixed colors
@@ -283,11 +288,13 @@ export type SectorShareItem = {
   totalValue?: number | null;
   /** O custo do item sem composição, gravado na aprovação */
   ownCost?: number | null;
+  /** O material de venda direta */
+  materialId?: string | null;
   items: {
     totalValue: number | null;
     productItem?: { sectorId: string | null } | null;
   }[];
-  product?: { sectorId: string | null } | null;
+  product?: { sectorId: string | null; isOutsourced?: boolean | null } | null;
   material?: { sectorId: string | null } | null;
   snapshot?: { data: unknown } | null;
   lines?: {
@@ -302,6 +309,21 @@ export type SectorShareItem = {
   }[];
 };
 
+/** A venda e o custo de uma parte. */
+export type SectorPortion = { value: number; cost: number };
+
+/**
+ * A parte de um setor num item vendido: o total e, dentro dele, o que é
+ * material e o que é terceirizado. O resto é o trabalho do setor (máquina e
+ * mão de obra). O setor vazio (`''`) junta o que não tem setor: entra nos
+ * totais gerais, em nenhum setor.
+ */
+export type SectorShare = SectorPortion & {
+  sectorId: string;
+  material: SectorPortion;
+  outsourced: SectorPortion;
+};
+
 /**
  * A venda e o custo do item repartidos pelos setores (Maicol, 01/01/2027).
  * O setor do produto diz onde ele é vendido; o resultado vai para o setor de
@@ -313,7 +335,7 @@ export type SectorShareItem = {
  * - A linha acrescentada dentro do item vai para o setor dela: o processo,
  *   para o setor do processo; o item pronto, para os setores das etapas dele
  *   (sem composição, para o setor do produto dele); o terceirizado avulso,
- *   para o setor escolhido nele.
+ *   para o setor escolhido nele ou, sem escolha, o do produto do item.
  * - O resto do item vai pelas etapas do retrato (ORC-10), no peso da venda
  *   de cada etapa: vale para o item montado na hora e para o produto com a
  *   composição liberada.
@@ -325,17 +347,69 @@ export type SectorShareItem = {
  * item sem composição (terceirizado e material), no setor do cadastro; o da
  * linha acrescentada, no setor dela. O que não tem setor próprio fica no
  * setor do produto.
+ *
+ * Em cada setor a venda e o custo saem separados por natureza, como no
+ * legado: o material e o terceirizado à parte do trabalho do setor, pelo
+ * tipo de cada recurso da etapa. O que não se sabe do que é feito (o produto
+ * sem composição) conta como trabalho do setor.
  */
-export function sectorSharesOf(
-  qp: SectorShareItem,
-): { sectorId: string; value: number; cost: number }[] {
-  const shares = new Map<string, { value: number; cost: number }>();
-  const at = (sectorId: string) => {
-    let row = shares.get(sectorId);
-    if (!row) shares.set(sectorId, (row = { value: 0, cost: 0 }));
-    return row;
+export function sectorSharesOf(qp: SectorShareItem): SectorShare[] {
+  const shares = new Map<string, SectorShare>();
+  const add = (
+    sectorId: string | null | undefined,
+    kind: SaleKind,
+    value: number,
+    cost: number,
+  ) => {
+    if (!value && !cost) return;
+    const id = sectorId ?? '';
+    let row = shares.get(id);
+    if (!row) {
+      row = {
+        sectorId: id,
+        value: 0,
+        cost: 0,
+        material: { value: 0, cost: 0 },
+        outsourced: { value: 0, cost: 0 },
+      };
+      shares.set(id, row);
+    }
+    row.value += value;
+    row.cost += cost;
+    const part =
+      kind === 'MATERIAL'
+        ? row.material
+        : kind === 'OUTSOURCED'
+          ? row.outsourced
+          : null;
+    if (part) {
+      part.value += value;
+      part.cost += cost;
+    }
   };
+  /** Um valor, ou um custo, de um setor repartido por natureza. */
+  const addSplit = (
+    sectorId: string | null | undefined,
+    totals: KindTotals,
+    value: number,
+    cost: number,
+  ) => {
+    const values = splitByKind(value, totals, 'sale');
+    const costs = splitByKind(cost, totals, 'cost');
+    SALE_KINDS.forEach((kind) =>
+      add(sectorId, kind, values[kind], costs[kind]),
+    );
+  };
+
   const fallback = qp.product?.sectorId ?? qp.material?.sectorId ?? null;
+  // A natureza do item sem composição: o material de venda direta, o produto
+  // terceirizado ou, sem saber do que é feito, o trabalho do setor
+  const ownKind: SaleKind =
+    qp.materialId || qp.material
+      ? 'MATERIAL'
+      : qp.product?.isOutsourced
+        ? 'OUTSOURCED'
+        : 'WORK';
   // A venda pelo peso de cada etapa; falso quando nenhuma tem setor e venda
   const valueByStages = (amount: number, data: unknown) => {
     const stages = snapshotStages(data).filter(
@@ -343,54 +417,61 @@ export function sectorSharesOf(
     );
     const sale = stages.reduce((sum, stage) => sum + stage.sale, 0);
     if (!(sale > 0)) return false;
-    stages.forEach((stage) => {
-      at(stage.sectorId!).value += (amount * stage.sale) / sale;
-    });
+    stages.forEach((stage) =>
+      addSplit(stage.sectorId, stage.kinds, (amount * stage.sale) / sale, 0),
+    );
     return true;
   };
-  // O custo de cada etapa no setor dela; devolve quanto ficou sem setor
-  const costByStages = (data: unknown) =>
-    snapshotStages(data).reduce((left, stage) => {
-      if (!stage.sectorId) return left + stage.cost;
-      if (stage.cost) at(stage.sectorId).cost += stage.cost;
-      return left;
-    }, 0);
-  const costAt = (sectorId: string | null | undefined, cost: number) => {
-    if (sectorId && cost > 0) at(sectorId).cost += cost;
-  };
+  // O custo de cada etapa no setor dela (sem setor, no indicado)
+  const costByStages = (data: unknown, home: string | null) =>
+    snapshotStages(data).forEach((stage) =>
+      addSplit(stage.sectorId ?? home, stage.kinds, 0, stage.cost),
+    );
 
   let rest = qp.finalValue ?? qp.totalValue ?? 0;
   for (const line of qp.lines ?? []) {
-    const price = line.price ?? 0;
-    const cost = line.cost ?? 0;
+    const price = Math.max(0, line.price ?? 0);
+    const cost = Math.max(0, line.cost ?? 0);
     if (line.kind === 'PART') {
       const part = { stages: line.resolved };
       const home = line.product?.sectorId ?? fallback;
+      const staged = snapshotStages(part).filter((stage) => stage.sectorId);
+      // O item pronto com composição: as etapas dele, cada uma no setor
+      // dela; o que sobrar do custo da linha fica no setor do produto dele
       if (price > 0) {
         if (valueByStages(price, part)) rest -= price;
         else if (line.product?.sectorId) {
-          at(line.product.sectorId).value += price;
+          addSplit(home, kindTotalsOf(line.resolved), price, 0);
           rest -= price;
         }
       }
-      // As etapas do item pronto com setor levam o custo delas; o que
-      // sobrar do custo da linha fica no setor do produto dele
-      const staged = snapshotStages(part).filter((stage) => stage.sectorId);
-      staged.forEach((stage) => costAt(stage.sectorId, stage.cost));
-      costAt(home, cost - staged.reduce((sum, stage) => sum + stage.cost, 0));
+      if (staged.length) {
+        costByStages(part, home);
+        const inStages = snapshotStages(part).reduce(
+          (sum, stage) => sum + stage.cost,
+          0,
+        );
+        add(home, 'WORK', 0, Math.max(0, cost - inStages));
+      } else {
+        addSplit(home, kindTotalsOf(line.resolved), 0, cost);
+      }
       continue;
     }
-    const home =
-      line.kind === 'PROCESS'
-        ? line.process?.sectorId
-        : line.kind === 'LOOSE'
-          ? line.sectorId
-          : null;
+    if (line.kind === 'LOOSE') {
+      // O terceirizado avulso: no setor escolhido; sem ele, no do produto
+      // do item. O avulso lançado sozinho e sem setor não entra em nenhum
+      const home = line.sectorId ?? fallback;
+      add(home, 'OUTSOURCED', price, cost);
+      rest -= price;
+      continue;
+    }
+    const home = line.kind === 'PROCESS' ? line.process?.sectorId : null;
+    const kinds = kindTotalsOf(line.resolved);
     if (home && price > 0) {
-      at(home).value += price;
+      addSplit(home, kinds, price, 0);
       rest -= price;
     }
-    costAt(home ?? fallback, cost);
+    addSplit(home ?? fallback, kinds, 0, cost);
   }
   rest = Math.max(0, rest);
 
@@ -398,14 +479,31 @@ export function sectorSharesOf(
     (item) => (item.totalValue ?? 0) > 0,
   ).length;
   if (!(charged <= 1 && valueByStages(rest, qp.snapshot?.data))) {
-    for (const share of chargeShares(rest, qp.items, fallback)) {
-      at(share.sectorId).value += share.value;
+    // Com várias cobranças e composição, cada cobrança leva a proporção de
+    // natureza do item inteiro; sem composição, a natureza do item
+    const kinds = snapshotStages(qp.snapshot?.data).reduce<KindTotals | null>(
+      (total, stage) => {
+        const sum = total ?? kindTotalsOf(null);
+        SALE_KINDS.forEach((kind) => {
+          sum[kind].sale += stage.kinds[kind].sale;
+          sum[kind].cost += stage.kinds[kind].cost;
+        });
+        return sum;
+      },
+      null,
+    );
+    const shared = chargeShares(rest, qp.items, fallback);
+    for (const share of shared) {
+      if (kinds) addSplit(share.sectorId, kinds, share.value, 0);
+      else add(share.sectorId, ownKind, share.value, 0);
     }
+    // Sem setor nenhum: fica fora dos setores, só nos totais gerais
+    if (!shared.length) add(null, ownKind, rest, 0);
   }
-  costAt(fallback, costByStages(qp.snapshot?.data));
-  if (!qp.snapshot) costAt(fallback, qp.ownCost ?? 0);
+  costByStages(qp.snapshot?.data, fallback);
+  if (!qp.snapshot) add(fallback, ownKind, 0, qp.ownCost ?? 0);
 
-  return [...shares].map(([sectorId, row]) => ({ sectorId, ...row }));
+  return [...shares.values()];
 }
 
 /** Os relatórios com o custo das vendas: só com a trava do resultado. */
@@ -1850,10 +1948,19 @@ export class ReportService {
       // base de custos e a permissão do resultado da venda
       cost?: number;
       result?: number;
+      // A venda e o custo separados por natureza, como no legado: o
+      // trabalho do setor (máquina e mão de obra), o material e o
+      // terceirizado
+      work?: SectorPortion;
+      material?: SectorPortion;
+      outsourced?: SectorPortion;
     }[];
     generalTotal: number;
     generalCost?: number;
     generalResult?: number;
+    generalWork?: SectorPortion;
+    generalMaterial?: SectorPortion;
+    generalOutsourced?: SectorPortion;
   }> {
     const { startDate, endDate } = this.getDateRange(filters);
 
@@ -1882,6 +1989,8 @@ export class ReportService {
         product: {
           select: {
             sectorId: true,
+            // O produto terceirizado conta como terceirizado no setor dele
+            isOutsourced: true,
           },
         },
         // O material de venda direta entra no setor dele (PO, 14/10/2026)
@@ -1918,6 +2027,8 @@ export class ReportService {
         icon: string;
         value: number;
         cost: number;
+        material: SectorPortion;
+        outsourced: SectorPortion;
         isActive: boolean;
       }
     > = {};
@@ -1929,6 +2040,8 @@ export class ReportService {
         icon: sector.icon || '',
         value: 0,
         cost: 0,
+        material: { value: 0, cost: 0 },
+        outsourced: { value: 0, cost: 0 },
         isActive: sector.isActive,
       };
     });
@@ -1936,17 +2049,49 @@ export class ReportService {
     // Aggregate sales by sector
     let generalTotal = 0;
     let generalCost = 0;
+    // O material e o terceirizado de todas as vendas, com ou sem setor
+    const generalMaterial = { value: 0, cost: 0 };
+    const generalOutsourced = { value: 0, cost: 0 };
+    const sumInto = (total: SectorPortion, part: SectorPortion) => {
+      total.value += part.value;
+      total.cost += part.cost;
+    };
 
     orderProducts.forEach((qp) => {
       generalTotal += qp.finalValue ?? qp.totalValue ?? 0;
       generalCost += soldItemCost(qp) ?? 0;
       for (const share of sectorSharesOf(qp)) {
-        if (sectorTotals[share.sectorId]) {
-          sectorTotals[share.sectorId].value += share.value;
-          sectorTotals[share.sectorId].cost += share.cost;
-        }
+        sumInto(generalMaterial, share.material);
+        sumInto(generalOutsourced, share.outsourced);
+        const sector = sectorTotals[share.sectorId];
+        if (!sector) continue;
+        sector.value += share.value;
+        sector.cost += share.cost;
+        sumInto(sector.material, share.material);
+        sumInto(sector.outsourced, share.outsourced);
       }
     });
+
+    // O trabalho do setor é o que sobra depois do material e do terceirizado
+    const portions = (
+      value: number,
+      cost: number,
+      material: SectorPortion,
+      outsourced: SectorPortion,
+    ) => {
+      const round = (part: SectorPortion) => ({
+        value: Math.round(part.value),
+        cost: Math.round(part.cost),
+      });
+      return {
+        work: round({
+          value: Math.max(0, value - material.value - outsourced.value),
+          cost: Math.max(0, cost - material.cost - outsourced.cost),
+        }),
+        material: round(material),
+        outsourced: round(outsourced),
+      };
+    };
 
     // O setor inativo só aparece quando teve venda no período
     // Na ordem que a empresa arrumou na tela de Setores (a da consulta)
@@ -1958,25 +2103,32 @@ export class ReportService {
           sector.value !== 0 ||
           (withCost && sector.cost !== 0),
       )
-      .map(({ cost, ...sector }) =>
+      .map(({ cost, material, outsourced, ...sector }) =>
         withCost
           ? {
               ...sector,
               cost: Math.round(cost),
               result: Math.round(sector.value - cost),
+              ...portions(sector.value, cost, material, outsourced),
             }
           : sector,
       );
 
+    if (!withCost) return { sectors, generalTotal };
+    const general = portions(
+      generalTotal,
+      generalCost,
+      generalMaterial,
+      generalOutsourced,
+    );
     return {
       sectors,
       generalTotal,
-      ...(withCost
-        ? {
-            generalCost: Math.round(generalCost),
-            generalResult: Math.round(generalTotal - generalCost),
-          }
-        : {}),
+      generalCost: Math.round(generalCost),
+      generalResult: Math.round(generalTotal - generalCost),
+      generalWork: general.work,
+      generalMaterial: general.material,
+      generalOutsourced: general.outsourced,
     };
   }
 
@@ -2018,14 +2170,7 @@ export class ReportService {
           linkedin: company?.linkedin,
         },
       },
-      sectors: sectorData.sectors,
-      generalTotal: sectorData.generalTotal,
-      ...(sectorData.generalCost !== undefined
-        ? {
-            generalCost: sectorData.generalCost,
-            generalResult: sectorData.generalResult,
-          }
-        : {}),
+      ...sectorData,
     };
   }
 

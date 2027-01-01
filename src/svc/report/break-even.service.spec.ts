@@ -145,8 +145,22 @@ describe('BreakEvenService', () => {
       const reports = {
         getSectorResults: jest.fn().mockResolvedValue({
           sectors: [
-            { id: 'imp', value: 1_000_000 },
-            { id: 'cri', value: 50_000.4 },
+            // R$ 14.000 vendidos: R$ 10.000 pelo trabalho do setor, R$ 3.500
+            // de material e R$ 500 de terceirizado
+            {
+              id: 'imp',
+              value: 1_400_000,
+              work: { value: 1_000_000, cost: 400_000 },
+              material: { value: 350_000, cost: 200_000 },
+              outsourced: { value: 50_000, cost: 30_000 },
+            },
+            {
+              id: 'cri',
+              value: 50_000,
+              work: { value: 50_000, cost: 0 },
+              material: { value: 0, cost: 0 },
+              outsourced: { value: 0, cost: 0 },
+            },
           ],
         }),
       };
@@ -178,10 +192,11 @@ describe('BreakEvenService', () => {
       });
 
       // As vendas do setor são da empresa inteira, só com o período
-      expect(reports.getSectorResults).toHaveBeenCalledWith('c1', {
-        startDate: '2026-11-01',
-        endDate: '2026-11-30',
-      });
+      expect(reports.getSectorResults).toHaveBeenCalledWith(
+        'c1',
+        { startDate: '2026-11-01', endDate: '2026-11-30' },
+        { withCost: true },
+      );
       expect(result).toMatchObject({
         referenceMonth: '2026-11',
         months: 1,
@@ -205,7 +220,13 @@ describe('BreakEvenService', () => {
         percentage: 80,
         receivedCost: 800_000,
         totalCost: 1_530_000,
+        // O ponto compara com o que o setor cobrou pelo próprio trabalho: o
+        // material e o terceirizado ficam à parte
         sold: 1_000_000,
+        soldTotal: 1_400_000,
+        work: { value: 1_000_000, cost: 400_000 },
+        material: { value: 350_000, cost: 200_000 },
+        outsourced: { value: 50_000, cost: 30_000 },
       });
       expect(impressao.breakEven).toMatchObject({
         status: 'OK',

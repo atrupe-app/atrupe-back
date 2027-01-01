@@ -58,7 +58,10 @@ export class BreakEvenService {
    * recebido com o percentual, o total e quanto o setor precisa vender para
    * pagá-lo, ao lado do que vendeu no período. No PRO o ponto é "pelas
    * vendas" (orientação de 23/09/2026) e a conta é a mesma do ponto da
-   * empresa. O setor administrativo não tem ponto: o custo dele é o que os
+   * empresa, mas contra o que o setor cobrou pelo próprio trabalho (máquina
+   * e mão de obra): o material e o terceirizado são custo variável da venda
+   * e saem à parte, como no legado ("os equipamentos e custos do setor nem
+   * sempre se pagam", Maicol, 01/01/2027). O setor administrativo não tem ponto: o custo dele é o que os
    * produtivos recebem no rateio. Só entra o setor com custo ou com venda.
    */
   async bySector(companyId: string, filters: SalesReportFilterDto) {
@@ -66,10 +69,14 @@ export class BreakEvenService {
     const [snapshot, charges, results] = await Promise.all([
       this.snapshots.load(companyId),
       this.pricing.chargesOf(companyId),
-      this.reports.getSectorResults(companyId, { startDate, endDate }),
+      this.reports.getSectorResults(
+        companyId,
+        { startDate, endDate },
+        { withCost: true },
+      ),
     ]);
-    const soldBySector = new Map(
-      results.sectors.map((sector) => [sector.id, sector.value]),
+    const salesBySector = new Map(
+      results.sectors.map((sector) => [sector.id, sector]),
     );
     const period = periodOf(startDate, endDate);
     const chargesTotal = chargesTotalOf(charges);
@@ -82,7 +89,13 @@ export class BreakEvenService {
       isDistributing: snapshot.costs.isDistributing,
       sectors: snapshot.costs.sectors
         .map((sector) => {
-          const sold = Math.round(soldBySector.get(sector.id) ?? 0);
+          const sales = salesBySector.get(sector.id);
+          const none = { value: 0, cost: 0 };
+          const work = sales?.work ?? none;
+          // O que o setor cobrou pelo próprio trabalho: é o que paga o
+          // equipamento e o custo do setor. O material e o terceirizado
+          // são custo variável da venda e ficam à parte
+          const sold = work.value;
           return {
             id: sector.id,
             name: sector.name,
@@ -96,6 +109,10 @@ export class BreakEvenService {
             receivedCost: sector.receivedCost,
             totalCost: sector.totalCost,
             sold,
+            work,
+            material: sales?.material ?? none,
+            outsourced: sales?.outsourced ?? none,
+            soldTotal: Math.round(sales?.value ?? 0),
             breakEven:
               sector.nature === 'PRODUCTIVE'
                 ? breakEvenOf({
@@ -107,7 +124,9 @@ export class BreakEvenService {
                 : null,
           };
         })
-        .filter((sector) => (sector.totalCost ?? 0) > 0 || sector.sold > 0),
+        .filter(
+          (sector) => (sector.totalCost ?? 0) > 0 || sector.soldTotal > 0,
+        ),
     };
   }
 }

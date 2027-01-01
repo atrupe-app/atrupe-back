@@ -58,13 +58,82 @@ export const materialItemName = (
 };
 
 /**
- * As etapas do retrato do item (ORC-10, ORC-11): o setor, a venda e o custo
- * de cada uma, para a agenda e o resultado por setor. O retrato antigo, sem
- * o id do setor, devolve o setor nulo.
+ * O que foi vendido, por natureza (Maicol, 01/01/2027): o trabalho do setor
+ * (máquina e mão de obra), o material e o terceirizado. No resultado por
+ * setor eles aparecem separados, como no legado: "o material é um custo
+ * variável, e normalmente tem margem... mas os equipamentos e custos do
+ * setor nem sempre se pagam". O setor de impressão precisa ver o que foi
+ * cobrado só pela impressão.
  */
-export function snapshotStages(
-  data: unknown,
-): { sectorId: string | null; sale: number; cost: number }[] {
+export type SaleKind = 'WORK' | 'MATERIAL' | 'OUTSOURCED';
+
+export const SALE_KINDS: SaleKind[] = ['WORK', 'MATERIAL', 'OUTSOURCED'];
+
+export type KindTotals = Record<SaleKind, { sale: number; cost: number }>;
+
+/** O tipo do recurso da composição → a natureza da venda. */
+export const saleKindOf = (kind: unknown): SaleKind =>
+  kind === 'MATERIAL'
+    ? 'MATERIAL'
+    : kind === 'OUTSOURCED'
+      ? 'OUTSOURCED'
+      : 'WORK';
+
+/** A venda e o custo das linhas de uma etapa, ou de um processo, por natureza. */
+export function kindTotalsOf(lines: unknown): KindTotals {
+  const totals: KindTotals = {
+    WORK: { sale: 0, cost: 0 },
+    MATERIAL: { sale: 0, cost: 0 },
+    OUTSOURCED: { sale: 0, cost: 0 },
+  };
+  if (!Array.isArray(lines)) return totals;
+  for (const line of lines) {
+    const row = totals[saleKindOf(line?.kind)];
+    row.sale += Number(line?.sale) || 0;
+    row.cost += Number(line?.cost) || 0;
+  }
+  return totals;
+}
+
+/**
+ * Um valor repartido por natureza, no peso da venda de cada uma (`sale`) ou
+ * do custo (`cost`). Sem venda nas linhas, como no processo de preço
+ * tabelado, vale o peso do custo; sem nenhum dos dois, é tudo trabalho do
+ * setor: o que não se sabe do que é feito não vira material.
+ */
+export function splitByKind(
+  amount: number,
+  totals: KindTotals,
+  by: 'sale' | 'cost' = 'sale',
+): Record<SaleKind, number> {
+  const weigh = (field: 'sale' | 'cost') =>
+    SALE_KINDS.map((kind) => Math.max(0, totals[kind][field]));
+  let weights = weigh(by);
+  let sum = weights.reduce((total, weight) => total + weight, 0);
+  if (!(sum > 0) && by === 'sale') {
+    weights = weigh('cost');
+    sum = weights.reduce((total, weight) => total + weight, 0);
+  }
+  if (!(sum > 0)) return { WORK: amount, MATERIAL: 0, OUTSOURCED: 0 };
+  return {
+    WORK: (amount * weights[0]) / sum,
+    MATERIAL: (amount * weights[1]) / sum,
+    OUTSOURCED: (amount * weights[2]) / sum,
+  };
+}
+
+/**
+ * As etapas do retrato do item (ORC-10, ORC-11): o setor, a venda e o custo
+ * de cada uma, e quanto disso é de cada natureza, para a agenda e o
+ * resultado por setor. O retrato antigo, sem o id do setor, devolve o setor
+ * nulo.
+ */
+export function snapshotStages(data: unknown): {
+  sectorId: string | null;
+  sale: number;
+  cost: number;
+  kinds: KindTotals;
+}[] {
   const stages = (data as { stages?: unknown } | null)?.stages;
   if (!Array.isArray(stages)) return [];
   return stages.map((stage) => ({
@@ -74,6 +143,7 @@ export function snapshotStages(
         : null,
     sale: Number(stage?.sale) || 0,
     cost: Number(stage?.cost) || 0,
+    kinds: kindTotalsOf(stage?.lines),
   }));
 }
 

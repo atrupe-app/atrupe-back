@@ -717,7 +717,16 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
           snapshot: {
             data: {
               stages: [
-                { sectorId: 'serr', sale: 60000, cost: 30000 },
+                {
+                  sectorId: 'serr',
+                  sale: 60000,
+                  cost: 30000,
+                  // Metade da venda da etapa é chapa de ACM
+                  lines: [
+                    { kind: 'LABOR', sale: 30000, cost: 10000 },
+                    { kind: 'MATERIAL', sale: 30000, cost: 20000 },
+                  ],
+                },
                 { sectorId: 'cnc', sale: 40000, cost: 15000 },
               ],
             },
@@ -745,6 +754,22 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
         generalTotal: 115000,
         generalCost: 55000,
         generalResult: 60000,
+        // O material e o terceirizado de todas as vendas, com ou sem setor
+        generalWork: { value: 70000, cost: 25000 },
+        generalMaterial: { value: 30000, cost: 20000 },
+        generalOutsourced: { value: 15000, cost: 10000 },
+      });
+      // Como no legado: o material à parte do trabalho do setor
+      expect(withCost.sectors[0]).toMatchObject({
+        name: 'Serralheria',
+        work: { value: 30000, cost: 10000 },
+        material: { value: 30000, cost: 20000 },
+        outsourced: { value: 0, cost: 0 },
+      });
+      expect(withCost.sectors[1]).toMatchObject({
+        name: 'CNC',
+        work: { value: 40000, cost: 15000 },
+        material: { value: 0, cost: 0 },
       });
 
       // Sem a trava, o relatório de sempre: só o valor vendido
