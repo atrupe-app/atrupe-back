@@ -36,6 +36,10 @@ import {
   todayKey,
 } from '../utils/calendar-day';
 import { isCanceledInstallment } from '../utils/canceled-installment';
+import {
+  CURRENT_INSTALLMENT_SELECT,
+  currentInstallmentView,
+} from '../utils/current-installment';
 import { installmentValueOf, receiptValueOf } from '../utils/installment-value';
 import { wholeCents, wholeCentsOrSame } from '../utils/whole-cents';
 import {
@@ -551,19 +555,8 @@ export class ReceivableService {
             nature: { select: { id: true, description: true } },
             subCategory: { select: { id: true, description: true } },
             installments: {
-              select: {
-                id: true,
-                installmentNumber: true,
-                status: true,
-                paymentCondition: {
-                  select: { id: true, name: true },
-                },
-                amount: true,
-                paidAmount: true,
-                additionalFee: true,
-                dueDate: true,
-                paidDate: true,
-              },
+              // Com a forma, a conta e a data do recebimento, como no Fluxo
+              select: CURRENT_INSTALLMENT_SELECT,
               orderBy: { dueDate: 'desc' },
             },
           },
@@ -631,22 +624,18 @@ export class ReceivableService {
             const currentInst = inst.receivable?.installments?.find(
               (i) => i.id === inst.id,
             );
+            // A mesma parcela que o Fluxo manda (current-installment.ts). A
+            // lista montava a sua, sem a forma de pagamento nem a conta
             return currentInst
-              ? {
-                  id: currentInst.id,
-                  installmentNumber: currentInst.installmentNumber || 1,
-                  status: isCanceledInstallment(
+              ? currentInstallmentView(
+                  currentInst,
+                  isCanceledInstallment(
                     currentInst.status,
                     inst.receivable?.status,
                   )
                     ? 'CANCELED'
                     : this.getActualStatus(currentInst),
-                  value: currentInst.amount || 0,
-                  additionalFee: currentInst.additionalFee || 0,
-                  dueDate: currentInst.dueDate || null,
-                  paidValue: currentInst.paidAmount || 0,
-                  paymentDate: currentInst.paidDate || null,
-                }
+                )
               : null;
           })(),
         };
