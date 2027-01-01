@@ -30,6 +30,10 @@ import {
 import { minimumCharge } from './item-price';
 import { itemValue, recalculateQuotationTotal } from './quotation-totals';
 import {
+  wholeCents,
+  wholeCentsOrSame,
+} from '../../financial/utils/whole-cents';
+import {
   AddMaterialItemDto,
   UpdateMaterialItemDto,
 } from './dto/material-item.dto';
@@ -55,6 +59,25 @@ export const SUPPLIER_NOT_OF_PRODUCT =
   'Este fornecedor não está no cadastro do produto terceirizado. Escolha um dos fornecedores do produto, ou acrescente este no cadastro do produto.';
 const asJson = (value: unknown) =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+
+/**
+ * Os valores que a tela manda para o item, em centavos inteiros
+ * (01/01/2027): o preço por m² vezes a medida chega com fração (R$
+ * 91,354437) e era gravado assim. O preço por unidade (`unitCost`) fica com
+ * a fração dele; o total da linha e o do item, não.
+ */
+export function wholeItemValues(data: {
+  totalValue?: number | null;
+  finalValue?: number | null;
+  items?: { salePrice?: number | null; totalValue?: number | null }[];
+}) {
+  data.totalValue = wholeCentsOrSame(data.totalValue);
+  data.finalValue = wholeCentsOrSame(data.finalValue);
+  for (const line of data.items ?? []) {
+    line.salePrice = wholeCentsOrSame(line.salePrice);
+    line.totalValue = wholeCentsOrSame(line.totalValue);
+  }
+}
 
 type ItemMeasureSource = {
   width?: number | null;
@@ -520,6 +543,8 @@ export class QuotationItemsService {
       this.applyCompositionPrice(data, product.items, composed?.price ?? null);
       // Abaixo do mínimo, o item vale o mínimo, mesmo que a tela não mande
       this.applyMinimumCharge(data, product);
+      // O que vai ser gravado é centavo inteiro
+      wholeItemValues(data);
       // A locação no item (área 14): início, fim pelos dias do período
       const rental = await rentalItemData(
         this.prisma,
@@ -695,6 +720,8 @@ export class QuotationItemsService {
       ) {
         throw new NotFoundException('Item não encontrado no produto.');
       }
+      // O que vai ser gravado é centavo inteiro
+      wholeItemValues(data);
 
       // A O.S. aprovada não se altera (GP-51, 23/11/2026): quantidade,
       // medida, valor e composição ficam como foram vendidos, senão a O.S. e
@@ -1006,9 +1033,8 @@ export class QuotationItemsService {
           where: { quotationProductId: productId },
         });
 
-        const productTotalValue = updatedItems.reduce(
-          (acc, item) => acc + (item.totalValue || 0),
-          0,
+        const productTotalValue = wholeCents(
+          updatedItems.reduce((acc, item) => acc + (item.totalValue || 0), 0),
         );
 
         const productFinalValue = calculateFinalValue(
@@ -1057,7 +1083,7 @@ export class QuotationItemsService {
         });
         for (const item of items) {
           const newQuantity = data.quantity * item.originalQuantity;
-          const newTotalValue = item.salePrice * newQuantity;
+          const newTotalValue = wholeCents(item.salePrice * newQuantity);
 
           await this.prisma.quotationProductItem.update({
             where: { id: item.id },
@@ -1073,9 +1099,8 @@ export class QuotationItemsService {
           where: { quotationProductId: productId },
         });
 
-        const productTotalValue = updatedItems.reduce(
-          (acc, item) => acc + (item.totalValue || 0),
-          0,
+        const productTotalValue = wholeCents(
+          updatedItems.reduce((acc, item) => acc + (item.totalValue || 0), 0),
         );
 
         const productFinalValue = calculateFinalValue(
@@ -1159,8 +1184,10 @@ export class QuotationItemsService {
           imageUrl: originalQuotationProduct.imageUrl,
           imageSize: originalQuotationProduct.imageSize,
           notes: originalQuotationProduct.notes,
-          totalValue: originalQuotationProduct.totalValue,
-          finalValue: originalQuotationProduct.finalValue,
+          // A cópia nasce em centavos inteiros, mesmo quando o original foi
+          // gravado com fração
+          totalValue: wholeCentsOrSame(originalQuotationProduct.totalValue),
+          finalValue: wholeCentsOrSame(originalQuotationProduct.finalValue),
           discount: originalQuotationProduct.discount,
           discountType: originalQuotationProduct.discountType,
           allowEditDescription: originalQuotationProduct.allowEditDescription,
@@ -1208,10 +1235,10 @@ export class QuotationItemsService {
       distance: item.distance,
       duration: item.duration,
       unitCost: item.unitCost,
-      salePrice: item.salePrice,
+      salePrice: wholeCentsOrSame(item.salePrice),
       quantity: item.quantity,
       originalQuantity: item.originalQuantity,
-      totalValue: item.totalValue,
+      totalValue: wholeCentsOrSame(item.totalValue),
     }));
 
     await this.prisma.quotationProductItem.createMany({
@@ -1303,9 +1330,11 @@ export class QuotationItemsService {
 
     if (!quotationProduct) return;
 
-    const totalValue = quotationProduct.items.reduce(
-      (acc, item) => acc + (item.totalValue || 0),
-      0,
+    const totalValue = wholeCents(
+      quotationProduct.items.reduce(
+        (acc, item) => acc + (item.totalValue || 0),
+        0,
+      ),
     );
 
     const finalValue = itemFinalValue(

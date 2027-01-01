@@ -20,6 +20,7 @@ import {
 } from '../utils/calendar-day';
 import { isCanceledInstallment } from '../utils/canceled-installment';
 import { installmentValueOf, receiptValueOf } from '../utils/installment-value';
+import { wholeCents, wholeCentsOrSame } from '../utils/whole-cents';
 import {
   installmentListWhere,
   titleCompanyWhere,
@@ -1017,12 +1018,15 @@ export class ReceivableService {
     const {
       paymentConditionId,
       bankAccountId,
-      amount,
       paidDate,
-      difference,
       differenceNatureId,
       differenceCategoryId,
     } = payInstallmentDto;
+    // O recebido é centavo inteiro (01/01/2027): a parcela gravada com
+    // fração (R$ 91,354437) baixa pelos R$ 91,35 que a tela mostra, e a
+    // sobra de R$ 0,004 não é diferença a lançar
+    const amount = wholeCents(payInstallmentDto.amount);
+    const difference = wholeCentsOrSame(payInstallmentDto.difference);
 
     // Buscar parcela e título associado para validar natureza e categoria
     const installmentData = await this.prisma.receivableInstallment.findFirst({

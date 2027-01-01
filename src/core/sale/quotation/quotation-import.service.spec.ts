@@ -183,5 +183,87 @@ describe('QuotationImportService', () => {
       expect(result.imported).toBe(1);
       expect(prismaMock.quotation.create).toHaveBeenCalled();
     });
+
+    // 01/01/2027: "valor × 100" deixava casas quebradas (1,15 virava
+    // 114,99999999999999) e um valor com mais de duas casas entrava com fração
+    // de centavo. Só o custo unitário da linha segue como veio.
+    it('grava os valores do sistema antigo em centavos inteiros', async () => {
+      prismaMock.employee.findFirst.mockResolvedValue({ id: 'admin-1' });
+      prismaMock.paymentMethod.findMany.mockResolvedValue([{ id: 'pm-1' }]);
+      prismaMock.saleSeries.findFirst.mockResolvedValue({
+        id: 'serie-1',
+        proposalValidity: 10,
+      });
+      prismaMock.paymentCondition.findFirst.mockResolvedValue({ id: 'pc-1' });
+      (fs.openSync as jest.Mock).mockReturnValue(1);
+      (fs.readSync as jest.Mock).mockReturnValue(10);
+      (fs.closeSync as jest.Mock).mockImplementation(() => {});
+
+      const row = {
+        venda_serie: 'S1',
+        cliente_nome: 'Cliente A',
+        cadastro_dt: '2023-01-01T00:00:00Z',
+        venda_numero: '101',
+        venda_valor_total: '92.50',
+        confsubstatus_descr: 'Digitação',
+        fkidtipoentrega: '1',
+        entrega_custo: '1.15',
+        entrega_valor: '2.30',
+        venda_valor_final: '92.504437',
+        venda_valor_desconto: '1.15',
+        vendaitem_referencia: 'Banner',
+        vendaitem_valor_item: '91.354437',
+        vendaitem_valor_desconto: '1.15',
+        vendaitem_valor_final: '90.204437',
+        vendaitem_valor_total: '91.354437',
+        vendaitem_custo_total: '40.123456',
+        vendaitem_quantidade: '1',
+        vendaitem_un_com: 'UN',
+      };
+      const pipeMock: any = { on: jest.fn().mockReturnThis() };
+      pipeMock.on.mockImplementation(
+        (event: string, cb: (...args: any[]) => void) => {
+          if (event === 'data') setTimeout(() => cb(row), 0);
+          if (event === 'end') setTimeout(() => cb(), 10);
+          return pipeMock;
+        },
+      );
+      (fs.createReadStream as jest.Mock).mockReturnValue({
+        pipe: jest.fn().mockReturnValue(pipeMock),
+      });
+      (fastCsv.parse as jest.Mock).mockReturnValue({});
+      prismaMock.quotation.create.mockResolvedValue({
+        id: 'quote-2',
+        dueDate: new Date(),
+      });
+      prismaMock.quotationPayment.create.mockResolvedValue({ id: 'payment-2' });
+      prismaMock.product.findFirst.mockResolvedValue({
+        id: 'prod-1',
+        items: [{ id: 'item-1' }],
+      });
+      prismaMock.quotationProduct.create.mockResolvedValue({ id: 'qprod-2' });
+
+      await service.importQuotationsFromCsv('dummy.csv', 'company-1');
+
+      const sent = (mock: jest.Mock) => mock.mock.calls.at(-1)[0].data;
+      expect(sent(prismaMock.quotation.create).totalValue).toBe(9250);
+      const payment = sent(prismaMock.quotationPayment.create);
+      expect(payment.totalValue).toBe(9250);
+      expect(payment.finalValue).toBe(9135);
+      expect(payment.discountValue).toBe(115);
+      expect(payment.discountTotal).toBe(115);
+      const item = sent(prismaMock.quotationProduct.create);
+      expect(item.totalValue).toBe(9135);
+      expect(item.discount).toBe(115);
+      expect(item.finalValue).toBe(9020);
+      const delivery = sent(prismaMock.deliveryInfo.create);
+      expect(delivery.cost).toBe(115);
+      expect(delivery.value).toBe(230);
+      expect(sent(prismaMock.quotationInstallment.create).value).toBe(9135);
+      const line = sent(prismaMock.quotationProductItem.create);
+      expect(line.salePrice).toBe(9135);
+      expect(line.totalValue).toBe(9135);
+      expect(line.unitCost).toBeCloseTo(4012.3456, 6);
+    });
   });
 });

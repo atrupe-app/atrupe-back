@@ -1682,6 +1682,72 @@ describe('ReceivableService', () => {
         }),
       });
     });
+
+    it('centavo inteiro: a parcela gravada com fração baixa pelo valor da tela, sem diferença (01/01/2027)', async () => {
+      // A venda por m² gravada com R$ 91,354437: a tela mostra R$ 91,35.
+      // Antes, digitar os mesmos R$ 91,35 abria um "saldo" de R$ 0,004 e a
+      // baixa pedia natureza e categoria para ele
+      prisma.receivableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        installmentNumber: 1,
+        amount: 9135.4437,
+        receivableId: mockReceivableId,
+        receivable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+          companyId: mockCompanyId,
+        },
+      });
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        incomeType: 'PROVISION',
+      });
+      const validateDifference = jest.spyOn(
+        (service as any).baseService,
+        'validatePaymentDifference',
+      );
+      const update = jest.fn().mockResolvedValue({
+        id: mockInstallmentId,
+        receivableId: mockReceivableId,
+      });
+      const createPayable = jest.fn();
+      prisma.$transaction.mockImplementationOnce(async (callback) =>
+        callback({
+          receivableInstallment: { update },
+          receivable: { findUnique: jest.fn() },
+          payable: { create: createPayable },
+        }),
+      );
+      jest
+        .spyOn(service as any, 'updateReceivableStatus')
+        .mockResolvedValue(undefined);
+      prisma.receivableInstallment.findUnique.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PROVISIONED',
+        installmentNumber: 1,
+        amount: 9135.4437,
+        paidAmount: 9135,
+        bankAccount: null,
+        paymentCondition: null,
+      });
+
+      await service.payInstallment(mockInstallmentId, {
+        ...payDto,
+        amount: 9135.4437,
+        difference: -0.4437,
+      } as any);
+
+      expect(update).toHaveBeenCalledWith({
+        where: { id: mockInstallmentId },
+        data: expect.objectContaining({
+          paidAmount: 9135,
+          status: 'PROVISIONED',
+        }),
+      });
+      expect(validateDifference).not.toHaveBeenCalled();
+      expect(createPayable).not.toHaveBeenCalled();
+    });
   });
 
   describe('compensateInstallment', () => {

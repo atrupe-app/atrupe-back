@@ -30,7 +30,12 @@ import { PENDING_PAYMENT_LOCKED } from './quotation-workflow.service';
 import { copyItemLines } from './quotation-lines.service';
 import { renewedRental } from '../../rental/rental-item';
 import { saleCompanyWhere } from '../../financial/utils/installment-list-filter';
-import { itemValue } from './quotation-totals';
+import { itemValue, recalculateQuotationTotal } from './quotation-totals';
+import { calculateFinalValue } from './quotation.utils';
+import {
+  wholeCents,
+  wholeCentsOrSame,
+} from '../../financial/utils/whole-cents';
 import { assertBelongsToCompany } from 'src/shared/tenant/company-scope';
 import { followDeliveryInTx } from '../../production/production-follow';
 import {
@@ -1363,6 +1368,8 @@ export class QuotationCrudService {
         } else {
           calculatedSalePrice = item.salePrice ?? 0;
         }
+        // O preço de hoje vezes a medida dá fração: a linha é centavo inteiro
+        calculatedSalePrice = wholeCents(calculatedSalePrice);
 
         calculatedItems.push({ item, currentItem, calculatedSalePrice });
       }
@@ -1391,15 +1398,12 @@ export class QuotationCrudService {
             ? Math.round(currentUnitPrice * product.quantity)
             : product.totalValue;
 
-        if (product.discount && product.discountType === 'PERCENT') {
-          newProductFinalValue =
-            newProductTotalValue -
-            (newProductTotalValue * product.discount) / 100;
-        } else if (product.discount && product.discountType === 'VALUE') {
-          newProductFinalValue = newProductTotalValue - product.discount;
-        } else {
-          newProductFinalValue = newProductTotalValue;
-        }
+        // A mesma conta do item (`calculateFinalValue`), em centavos inteiros
+        newProductFinalValue = calculateFinalValue(
+          newProductTotalValue,
+          product.discount,
+          product.discountType,
+        );
       }
 
       const productDto: DuplicateQuotationProductDto = {
@@ -1408,8 +1412,10 @@ export class QuotationCrudService {
         technicalDescription: product.technicalDescription,
         imageUrl: product.imageUrl,
         notes: product.notes,
-        totalValue: newProductTotalValue,
-        finalValue: newProductFinalValue,
+        // A cópia é uma venda nova: centavos inteiros, mesmo quando o
+        // original foi gravado com fração
+        totalValue: wholeCentsOrSame(newProductTotalValue),
+        finalValue: wholeCentsOrSame(newProductFinalValue),
         discount: product.discount,
         discountType: product.discountType,
         allowEditDescription: product.allowEditDescription,
@@ -1563,26 +1569,7 @@ export class QuotationCrudService {
    * Recalcula o valor total do orçamento somando finalValues dos produtos
    */
   async recalculateQuotationTotalValue(quotationId: string) {
-    const quotationProducts = await this.prisma.quotationProduct.findMany({
-      where: { quotationId },
-      include: {
-        items: true,
-      },
-    });
-
-    const totalValue = quotationProducts.reduce((total, product) => {
-      return total + product.finalValue;
-    }, 0);
-
-    await this.prisma.quotation.update({
-      where: { id: quotationId },
-      data: { totalValue },
-    });
-    await this.prisma.quotationPayment.update({
-      where: {
-        quotationId: quotationId,
-      },
-      data: { totalValue },
-    });
+    // A mesma conta dos itens, em centavos inteiros
+    await recalculateQuotationTotal(this.prisma, quotationId);
   }
 }

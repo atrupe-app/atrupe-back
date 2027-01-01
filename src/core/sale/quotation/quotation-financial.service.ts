@@ -8,6 +8,10 @@ import {
   QuotationDeliveryInfo,
   QuotationInstallment,
 } from './quotation-financial.types';
+import {
+  wholeCents,
+  wholeInstallments,
+} from '../../financial/utils/whole-cents';
 
 /**
  * QuotationFinancialService
@@ -39,10 +43,13 @@ export class QuotationFinancialService {
     const releasesQuotation = !!options.releasesQuotation;
     const quotationInstallments =
       quotation.quotationPayment.quotationInstallment;
-    const downPayment = quotation.quotationPayment.downPayment;
+    // O financeiro nasce em centavos inteiros (01/01/2027), mesmo quando a
+    // venda foi gravada com fração (preço por m², desconto ou comissão em %)
+    const downPayment = wholeCents(quotation.quotationPayment.downPayment);
     const downPaymentDueDate = quotation.quotationPayment.downPaymentDueDate;
-    const downPaymentadditionalFee =
-      quotation.quotationPayment.downPaymentAdditionalFee;
+    const downPaymentadditionalFee = wholeCents(
+      quotation.quotationPayment.downPaymentAdditionalFee,
+    );
     const paymentCondition =
       quotation?.quotationPayment?.downPaymentConditionId ?? null;
     const noInstallments =
@@ -113,6 +120,34 @@ export class QuotationFinancialService {
         (inst: QuotationInstallment) => ({
           ...inst,
           value: inst.value * ratio,
+        }),
+      );
+    }
+
+    // As parcelas em centavos inteiros. Com as parcelas em dia com a venda
+    // (a diferença de até 1 centavo é só de arredondamento), elas fecham com
+    // o total da venda arredondado menos a entrada: a soma do que nasce no
+    // financeiro é o valor da venda. Fora disso (parcelas com acréscimo e
+    // desatualizadas), fecham com a soma delas mesmas
+    if (effectiveInstallments.length) {
+      const baseSum = effectiveInstallments.reduce(
+        (sum: number, inst: QuotationInstallment) => sum + inst.value,
+        0,
+      );
+      const inSync =
+        expectedTotal > 0 && Math.abs(baseSum - expectedTotal) <= 1;
+      const saleTotal = wholeCents(
+        quotation.totalValue + deliveryValue - discountTotal + commissionTotal,
+      );
+      const values = wholeInstallments(
+        effectiveInstallments.map((inst: QuotationInstallment) => inst.value),
+        inSync ? saleTotal - downPayment : undefined,
+      );
+      effectiveInstallments = effectiveInstallments.map(
+        (inst: QuotationInstallment, index: number) => ({
+          ...inst,
+          value: values[index],
+          additionalFee: wholeCents(inst.additionalFee),
         }),
       );
     }
@@ -372,14 +407,24 @@ export class QuotationFinancialService {
     });
     const defaultBankAccountId = defaultBankAccount?.id || null;
 
+    // A comissão em % dá fração de centavo: a conta a pagar nasce em
+    // centavos inteiros, e as parcelas dela fecham com o total
+    const totalCommission = wholeCents(commission.totalCommission);
+    const saleInstallments =
+      quotation.quotationPayment.quotationInstallment ?? [];
+    const commissionParts = wholeInstallments(
+      saleInstallments.map(() => totalCommission / saleInstallments.length),
+      totalCommission,
+    );
+
     // Criar conta a pagar da comissão
     const payableCommission = await prisma.payable.create({
       data: {
         referenceDate: new Date(),
         description: `Comissão da venda ${quotation.quotationNumber}-${quotation.series.code} - ${quotation.description || ''}`,
         notes: quotation.quotationPayment.description || '',
-        totalAmount: commission.totalCommission || 0,
-        totalValue: commission.totalCommission || 0,
+        totalAmount: totalCommission,
+        totalValue: totalCommission,
         mainAdditionalFee: 0,
         installmentQty:
           commission.transferMethod === 'PAYMENT_BASED'
@@ -408,7 +453,7 @@ export class QuotationFinancialService {
             payableId: payableCommission.id,
             installmentNumber: 1,
             dueDate: add(new Date(), { days: 30 }),
-            amount: commission.totalCommission || 0,
+            amount: totalCommission,
             additionalFee: 0,
             paymentConditionId: null,
             bankAccountId: defaultBankAccountId,
@@ -423,9 +468,7 @@ export class QuotationFinancialService {
               payableId: payableCommission.id,
               installmentNumber: index + 1,
               dueDate: installment.dueDate,
-              amount:
-                commission.totalCommission /
-                quotation.quotationPayment.quotationInstallment.length,
+              amount: commissionParts[index],
               additionalFee: 0,
               paymentConditionId: null,
               bankAccountId: defaultBankAccountId,
