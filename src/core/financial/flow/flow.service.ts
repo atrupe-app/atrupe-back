@@ -24,19 +24,24 @@ import {
 import { FinancialFlowFilterDTO } from './dto/filter.dto';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import { pendencyOf } from '../receivable/receivable.service';
+import { isCanceledInstallment } from '../utils/canceled-installment';
 
 const EXPORT_LIMIT = '10000';
 
 /**
  * O previsto de uma parcela no fluxo: o valor mais o acréscimo; a parcela
- * cancelada não é esperada.
+ * cancelada não é esperada, nem a que ficou em aberto num título cancelado
+ * (canceled-installment.ts).
  */
-export const flowExpectedOf = (installment: {
-  status?: string | null;
-  amount?: number | null;
-  additionalFee?: number | null;
-}) =>
-  installment.status === 'CANCELED'
+export const flowExpectedOf = (
+  installment: {
+    status?: string | null;
+    amount?: number | null;
+    additionalFee?: number | null;
+  },
+  titleStatus?: string | null,
+) =>
+  isCanceledInstallment(installment.status, titleStatus)
     ? 0
     : (installment.amount || 0) + (installment.additionalFee || 0);
 
@@ -187,9 +192,34 @@ export class FlowService {
 
         filtersPayables.status = 'PENDING';
         andPayables.push(overdue);
+      } else if (status === 'CANCELED') {
+        // Junto com a que ficou em aberto num título cancelado
+        andReceivables.push({
+          OR: [
+            { status },
+            {
+              status: { in: ['PENDING', 'OVERDUE'] },
+              receivable: { status: 'CANCELED' },
+            },
+          ],
+        });
+        andPayables.push({
+          OR: [
+            { status },
+            {
+              status: { in: ['PENDING', 'OVERDUE'] },
+              payable: { status: 'CANCELED' },
+            },
+          ],
+        });
       } else {
         filtersReceivables.status = status;
         filtersPayables.status = status;
+      }
+      // Em aberto ou atrasada, só a de título que não foi cancelado
+      if (status === 'OVERDUE' || status === 'PENDING') {
+        andReceivables.push({ receivable: { status: { not: 'CANCELED' } } });
+        andPayables.push({ payable: { status: { not: 'CANCELED' } } });
       }
     }
 
@@ -237,7 +267,10 @@ export class FlowService {
 
     return installments.reduce(
       (acc, inst) => {
-        const isCanceled = inst.status === 'CANCELED';
+        const isCanceled = isCanceledInstallment(
+          inst.status,
+          inst.receivable?.status ?? inst.payable?.status,
+        );
         const expected = isCanceled
           ? 0
           : (inst.amount ?? 0) + (inst.additionalFee ?? 0);
@@ -283,8 +316,14 @@ export class FlowService {
       this.buildFlowFilters(filter);
 
     const [receivableDetails, payableDetails] = await Promise.all([
-      this.prisma.receivableInstallment.findMany({ where: filtersReceivables }),
-      this.prisma.payableInstallment.findMany({ where: filtersPayables }),
+      this.prisma.receivableInstallment.findMany({
+        where: filtersReceivables,
+        include: { receivable: { select: { status: true } } },
+      }),
+      this.prisma.payableInstallment.findMany({
+        where: filtersPayables,
+        include: { payable: { select: { status: true } } },
+      }),
     ]);
 
     return {
@@ -518,7 +557,7 @@ export class FlowService {
         // Só o desta parcela: cada parcela é uma linha, e o total do dia
         // soma as linhas. Somar aqui as outras parcelas do título no mesmo
         // dia dobrava o total (venda do balcão com duas formas)
-        expectedRevenue: flowExpectedOf(inst),
+        expectedRevenue: flowExpectedOf(inst, inst.receivable.status),
         realizedRevenue: inst.paidAmount || 0,
       }),
     };
@@ -568,7 +607,7 @@ export class FlowService {
       currentInstallment: this.mapCurrentInstallment(inst.payable, inst.id),
       ...(showValues === 'on' && {
         // Só o desta parcela, como no a receber
-        expectedExpense: flowExpectedOf(inst),
+        expectedExpense: flowExpectedOf(inst, inst.payable.status),
         realizedExpense: inst.paidAmount || 0,
       }),
     };
@@ -583,7 +622,9 @@ export class FlowService {
     return {
       id: currentInst.id,
       installmentNumber: currentInst.installmentNumber || 1,
-      status: this.getActualStatus(currentInst),
+      status: isCanceledInstallment(currentInst.status, entity.status)
+        ? 'CANCELED'
+        : this.getActualStatus(currentInst),
       paymentCondition: currentInst.paymentCondition
         ? {
             id: currentInst.paymentCondition.id,
