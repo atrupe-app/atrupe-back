@@ -96,6 +96,10 @@ function getOriginColor(name: string, index: number): string {
   return ORIGIN_COLORS[name] || FALLBACK_COLORS[index % FALLBACK_COLORS.length];
 }
 
+// dd/MM/aaaa em ordem de calendário: o texto puro ordena pelo dia do mês
+const dayOrder = (date?: string | null) =>
+  (date || '').split('/').reverse().join('-');
+
 // Pedidos da tabela e do PDF/Excel de vendas, com o necessário para Nº da
 // O.S., cidade do cliente e data de entrega.
 const SALES_ORDER_INCLUDE = {
@@ -4556,12 +4560,12 @@ export class ReportService {
     switch (filters.orderBy) {
       case 'saleDate':
         records.sort((a, b) =>
-          (a.saleDate || '').localeCompare(b.saleDate || ''),
+          dayOrder(a.saleDate).localeCompare(dayOrder(b.saleDate)),
         );
         break;
       case 'receivedDate':
         records.sort((a, b) =>
-          (a.receivedDate || '').localeCompare(b.receivedDate || ''),
+          dayOrder(a.receivedDate).localeCompare(dayOrder(b.receivedDate)),
         );
         break;
       case 'valueDesc':
@@ -4803,7 +4807,8 @@ export class ReportService {
         status: true,
         createdAt: true,
         approvedAt: true,
-        totalValue: true,
+        ...this.quotationValueSelect,
+        order: { select: { status: true } },
         contactSource: { select: { id: true, name: true } },
         seller: { select: { id: true, name: true } },
       },
@@ -4831,9 +4836,10 @@ export class ReportService {
           days: [],
         };
         entry.quotations += 1;
-        if (row.status === 'APPROVED') {
+        // A venda cancelada não é venda fechada
+        if (row.status === 'APPROVED' && row.order?.status !== 'CANCELED') {
           entry.approved += 1;
-          entry.value += Math.round(row.totalValue || 0);
+          entry.value += Math.round(this.computeQuotationCompositeValue(row));
           if (row.approvedAt) {
             entry.days.push(
               (row.approvedAt.getTime() - row.createdAt.getTime()) / 86400000,
@@ -4881,12 +4887,13 @@ export class ReportService {
         companyId,
         isActive: true,
         status: 'APPROVED',
+        // A venda cancelada não é compra
+        NOT: { order: { status: 'CANCELED' } },
         clientId: { not: null },
         ...(sellerId ? { sellerId } : {}),
       },
       _max: { approvedAt: true },
       _count: { _all: true },
-      _sum: { totalValue: true },
     });
     const inactive = last.filter(
       (row) => row._max.approvedAt && row._max.approvedAt < limit,
@@ -4903,6 +4910,7 @@ export class ReportService {
           companyId,
           isActive: true,
           status: 'APPROVED',
+          NOT: { order: { status: 'CANCELED' } },
           clientId: { in: ids },
         },
         orderBy: { approvedAt: 'desc' },
@@ -4910,7 +4918,7 @@ export class ReportService {
           id: true,
           clientId: true,
           approvedAt: true,
-          totalValue: true,
+          ...this.quotationValueSelect,
           description: true,
           quotationNumber: true,
           series: { select: { code: true } },
@@ -4918,7 +4926,15 @@ export class ReportService {
       }),
     ]);
     const lastByClient = new Map<string, (typeof lastSales)[number]>();
+    const totalByClient = new Map<string, number>();
     for (const sale of lastSales) {
+      if (sale.clientId) {
+        totalByClient.set(
+          sale.clientId,
+          (totalByClient.get(sale.clientId) ?? 0) +
+            this.computeQuotationCompositeValue(sale),
+        );
+      }
       if (sale.clientId && !lastByClient.has(sale.clientId)) {
         lastByClient.set(sale.clientId, sale);
       }
@@ -4935,7 +4951,7 @@ export class ReportService {
             name: client.name,
             phone: client.mobile || client.phone || null,
             purchases: row._count._all,
-            total: Math.round(row._sum.totalValue || 0),
+            total: Math.round(totalByClient.get(client.id) ?? 0),
             lastPurchaseAt: row._max.approvedAt?.toISOString() ?? null,
             daysSince: row._max.approvedAt
               ? Math.floor((now - row._max.approvedAt.getTime()) / 86400000)
@@ -4945,7 +4961,7 @@ export class ReportService {
                   id: sale.id,
                   reference: `${sale.quotationNumber ?? ''}-${sale.series?.code ?? ''}`,
                   description: sale.description,
-                  value: Math.round(sale.totalValue || 0),
+                  value: Math.round(this.computeQuotationCompositeValue(sale)),
                 }
               : null,
           };

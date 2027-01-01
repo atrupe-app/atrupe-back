@@ -398,6 +398,83 @@ describe('ReceivableService', () => {
       expect(result.data[0].expectedRevenue).toBe(80);
     });
 
+    /**
+     * A conta vencida cancelada antes de 01/01/2027 ficou com o título
+     * cancelado e a parcela em aberto no banco. A lista trata essa parcela
+     * como cancelada, como os totais do fluxo (canceled-installment.ts).
+     */
+    it('a parcela que ficou em aberto num título cancelado aparece como cancelada, no filtro "Cancelado"', async () => {
+      const day = new Date('2020-03-10T03:00:00.000Z');
+      const row = {
+        id: 'antiga',
+        status: 'PENDING',
+        amount: 70,
+        additionalFee: 0,
+        dueDate: day,
+        paidDate: null,
+      };
+      prisma.receivableInstallment.findMany
+        .mockResolvedValueOnce([
+          { id: 'antiga', dueDate: day, paidDate: null, provisionDate: null },
+        ])
+        .mockResolvedValueOnce([
+          {
+            ...row,
+            receivable: {
+              id: 'titulo',
+              status: 'CANCELED',
+              installments: [{ ...row, installmentNumber: 1 }],
+            },
+          },
+        ]);
+
+      const result = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+        status: 'CANCELED',
+      } as any);
+
+      const line = result.data[0].transactions[0];
+      // Pela data ela seria "Atrasado"
+      expect(line.currentInstallment.status).toBe('CANCELED');
+      expect(result.data[0].expectedRevenue).toBe(0);
+      const where =
+        prisma.receivableInstallment.findMany.mock.calls[0][0].where;
+      expect(where.status).toBeUndefined();
+      expect(where.AND).toContainEqual({
+        OR: [
+          { status: 'CANCELED' },
+          {
+            status: { in: ['PENDING', 'OVERDUE'] },
+            receivable: { status: 'CANCELED' },
+          },
+        ],
+      });
+    });
+
+    it.each(['PENDING', 'OVERDUE'])(
+      'o filtro %s deixa de fora a parcela de título cancelado',
+      async (status) => {
+        prisma.receivableInstallment.findMany.mockResolvedValue([]);
+
+        await service.findAll({
+          companyId: mockCompanyId,
+          page: '1',
+          limit: '10',
+          status,
+        } as any);
+
+        const where =
+          prisma.receivableInstallment.findMany.mock.calls[0][0].where;
+        expect(where.status).toBe('PENDING');
+        expect(where.receivable).toMatchObject({
+          companyId: mockCompanyId,
+          status: { not: 'CANCELED' },
+        });
+      },
+    );
+
     it('deve rejeitar listagem se companyId não for fornecido', async () => {
       await expect(service.findAll({} as any)).rejects.toThrow(
         BadRequestException,
@@ -645,6 +722,46 @@ describe('ReceivableService', () => {
       const txArgs = prisma.$transaction.mock.calls[0][0];
       // First item is the installment update, last is the receivable update
       expect(txArgs.length).toBe(2); // 1 PENDING installment + 1 receivable update
+    });
+
+    it('cancela também a parcela já vencida (antes ela seguia em aberto no banco)', async () => {
+      // A parcela vencida é PENDING no banco e volta do `findOne` como
+      // OVERDUE. Olhando só PENDING, o título era cancelado e a parcela
+      // continuava contando como vencida no fluxo (achado de 01/01/2027)
+      prisma.receivable.findUnique.mockResolvedValue({
+        id: mockReceivableId,
+        status: 'PENDING',
+        quotationId: null,
+        financialType: null,
+        installments: [
+          { id: 'vencida', status: 'PENDING', dueDate: new Date('2020-01-10') },
+          {
+            id: 'a-vencer',
+            status: 'PENDING',
+            dueDate: new Date('2090-01-10'),
+          },
+        ],
+        client: {},
+        nature: {},
+        subCategory: null,
+      });
+      prisma.$transaction.mockResolvedValue(undefined);
+
+      await service.cancel(
+        mockReceivableId,
+        cancelDto as any,
+        mockUserId,
+        mockUserName,
+      );
+
+      for (const id of ['vencida', 'a-vencer']) {
+        expect(prisma.receivableInstallment.update).toHaveBeenCalledWith({
+          where: { id },
+          data: { status: 'CANCELED' },
+        });
+      }
+      // As duas parcelas e o título
+      expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(3);
     });
 
     it('recusa cancelar titulo com parcela ja recebida', async () => {

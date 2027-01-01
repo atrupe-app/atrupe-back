@@ -18,6 +18,7 @@ import {
   calendarDayParts,
   todayKey,
 } from '../utils/calendar-day';
+import { isCanceledInstallment } from '../utils/canceled-installment';
 import { installmentValueOf, receiptValueOf } from '../utils/installment-value';
 import {
   installmentListWhere,
@@ -441,8 +442,29 @@ export class ReceivableService {
             {}),
           ...beforeCalendarDayWhere('dueDate', todayKey()).dueDate,
         };
+      } else if (status === 'CANCELED') {
+        // Junto com a que ficou em aberto num título cancelado
+        // (canceled-installment.ts)
+        filters.AND = [
+          ...((filters.AND as Prisma.ReceivableInstallmentWhereInput[]) ?? []),
+          {
+            OR: [
+              { status: 'CANCELED' },
+              {
+                status: { in: ['PENDING', 'OVERDUE'] },
+                receivable: { status: 'CANCELED' },
+              },
+            ],
+          },
+        ];
       } else {
         filters.status = status as any;
+      }
+      // Em aberto ou atrasada, só a de título que não foi cancelado
+      if (status === 'OVERDUE' || status === 'PENDING') {
+        Object.assign(filters.receivable as Prisma.ReceivableWhereInput, {
+          status: { not: 'CANCELED' },
+        });
       }
     }
 
@@ -591,7 +613,12 @@ export class ReceivableService {
               ? {
                   id: currentInst.id,
                   installmentNumber: currentInst.installmentNumber || 1,
-                  status: this.getActualStatus(currentInst),
+                  status: isCanceledInstallment(
+                    currentInst.status,
+                    inst.receivable?.status,
+                  )
+                    ? 'CANCELED'
+                    : this.getActualStatus(currentInst),
                   value: currentInst.amount || 0,
                   additionalFee: currentInst.additionalFee || 0,
                   dueDate: currentInst.dueDate || null,
@@ -821,9 +848,15 @@ export class ReceivableService {
         );
       }
 
-      // Atualiza o status de todas as parcelas com status "PENDING" para "CANCELED"
+      // Cancela as parcelas em aberto. O `findOne` devolve a vencida como
+      // OVERDUE: olhando só PENDING, ela seguia em aberto no banco com o
+      // título já cancelado, e continuava nos totais do fluxo
       const updates = receivable.installments
-        .filter((installment) => installment.status === 'PENDING')
+        .filter(
+          (installment) =>
+            installment.status === 'PENDING' ||
+            installment.status === 'OVERDUE',
+        )
         .map((installment) =>
           this.prisma.receivableInstallment.update({
             where: { id: installment.id },
