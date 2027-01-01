@@ -144,6 +144,137 @@ describe('QuotationResultService', () => {
     expect(cartao).toMatchObject({ cost: 0, costKnown: false });
   });
 
+  describe('item sem composição com custo no cadastro (01/01/2027)', () => {
+    const sale = (status: string, approvedAt: Date | null, ownCost = {}) => ({
+      companyId: 'c-1',
+      totalValue: 20000,
+      status,
+      createdAt: computedAt,
+      approvedAt,
+      seller: null,
+      quotationPayment: { finalValue: 20000 },
+      quotationProduct: [
+        {
+          id: 'item-t',
+          description: 'Letreiro de terceiro',
+          finalValue: 16000,
+          linesTotal: 0,
+          quantity: 1,
+          ownCost: null,
+          supplier: { name: 'Fornecedor A' },
+          product: {
+            name: 'Letreiro',
+            isOutsourced: true,
+            outsourcedCost: 5000,
+            sector: { name: 'Serralheria' },
+            suppliers: [{ name: 'Fornecedor B' }],
+          },
+          items: [{ unitKind: 'UNITY', quantity: 2 }],
+          snapshot: null,
+          lines: [],
+          ...ownCost,
+        },
+        {
+          id: 'item-m',
+          description: 'ACM 3 mm · Branco',
+          finalValue: 4000,
+          linesTotal: 0,
+          quantity: 2,
+          ownCost: null,
+          materialId: 'm-1',
+          material: {
+            name: 'ACM 3 mm',
+            cost: 1000,
+            unit: 'M2',
+            sector: { name: 'Almoxarifado' },
+          },
+          materialVariation: { cost: 1200 },
+          items: [],
+          snapshot: null,
+          lines: [],
+        },
+      ],
+    });
+
+    it('em digitação: o terceirizado e o material entram com o custo de hoje', async () => {
+      prisma.quotation.findUnique.mockResolvedValue(sale('OPEN', null));
+      const res = await service.result('q-1');
+
+      const [third, material] = res.items;
+      expect(third).toMatchObject({
+        total: 16000,
+        cost: 10000,
+        margin: 37.5,
+        costKnown: true,
+      });
+      expect(third.lines).toEqual([
+        expect.objectContaining({
+          kind: 'STAGE',
+          name: 'Serralheria',
+          cost: 10000,
+          resolved: [
+            expect.objectContaining({
+              kind: 'OUTSOURCED',
+              // O fornecedor escolhido no item vale antes do primeiro do produto
+              name: 'Fornecedor A',
+              quantity: 2,
+              unit: 'un',
+              unitCost: 5000,
+              cost: 10000,
+              sale: 16000,
+            }),
+          ],
+        }),
+      ]);
+      // A variação vendida tem custo próprio: 2 × R$ 12,00
+      expect(material).toMatchObject({
+        total: 4000,
+        cost: 2400,
+        margin: 40,
+        costKnown: true,
+      });
+      expect(material.lines[0]).toMatchObject({
+        name: 'Almoxarifado',
+        resolved: [
+          expect.objectContaining({
+            kind: 'MATERIAL',
+            name: 'ACM 3 mm',
+            quantity: 2,
+            unit: 'm²',
+            cost: 2400,
+          }),
+        ],
+      });
+      expect(res.productionCost).toBe(12400);
+    });
+
+    it('aprovada: vale o custo gravado na aprovação, não o de hoje', async () => {
+      prisma.quotation.findUnique.mockResolvedValue(
+        sale('APPROVED', computedAt, { ownCost: 7000 }),
+      );
+      const res = await service.result('q-1');
+
+      // O cadastro hoje daria 10000; a venda foi aprovada com 7000
+      expect(res.items[0]).toMatchObject({ cost: 7000, costKnown: true });
+      expect(res.items[0].lines[0].resolved[0]).toMatchObject({
+        cost: 7000,
+        unitCost: 3500,
+      });
+    });
+
+    it('aprovada antes de existir o custo gravado: continua sem custo', async () => {
+      prisma.quotation.findUnique.mockResolvedValue(
+        sale('APPROVED', computedAt),
+      );
+      const res = await service.result('q-1');
+
+      expect(res.items.map((item) => [item.cost, item.costKnown])).toEqual([
+        [0, false],
+        [0, false],
+      ]);
+    });
+  });
+
   it('entrega, comissão do orçamento e cobrança saem do resultado (20/11/2026)', async () => {
     const quotation = await prisma.quotation.findUnique();
     prisma.quotation.findUnique.mockResolvedValue({

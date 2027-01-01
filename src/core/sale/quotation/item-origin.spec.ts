@@ -1,8 +1,12 @@
 import {
   itemProductName,
   itemValuesOf,
+  kindTotalsOf,
   materialItemName,
+  snapshotStages,
+  soldItemCost,
   soldItemOf,
+  splitByKind,
 } from './item-origin';
 
 describe('item sem produto (Fase 4.4 e 4.5)', () => {
@@ -80,5 +84,105 @@ describe('item sem produto (Fase 4.4 e 4.5)', () => {
       name: 'Placa',
       type: 'Item montado',
     });
+  });
+});
+
+describe('o custo gravado do item vendido (01/01/2027)', () => {
+  const snapshot = {
+    data: {
+      stages: [
+        { sectorId: 's-1', sale: 7000, cost: 3000 },
+        { sectorId: null, sale: 0, cost: 500 },
+      ],
+    },
+  };
+
+  it('as etapas do retrato dizem o setor, a venda e o custo', () => {
+    expect(snapshotStages(snapshot.data)).toMatchObject([
+      { sectorId: 's-1', sale: 7000, cost: 3000 },
+      { sectorId: null, sale: 0, cost: 500 },
+    ]);
+    // O retrato antigo, sem custo por etapa, não quebra a conta
+    expect(snapshotStages({ stages: [{ sale: 100 }] })).toMatchObject([
+      { sectorId: null, sale: 100, cost: 0 },
+    ]);
+  });
+
+  // No resultado por setor, o material e o terceirizado saem separados do
+  // trabalho do setor (máquina e mão de obra), como no legado
+  it('cada etapa diz quanto é trabalho do setor, material e terceirizado', () => {
+    const [stage] = snapshotStages({
+      stages: [
+        {
+          sectorId: 's-1',
+          sale: 10000,
+          cost: 4500,
+          lines: [
+            { kind: 'MACHINE', sale: 4000, cost: 1000 },
+            { kind: 'LABOR', sale: 2000, cost: 1000 },
+            { kind: 'MATERIAL', sale: 3000, cost: 2000 },
+            { kind: 'OUTSOURCED', sale: 1000, cost: 500 },
+          ],
+        },
+      ],
+    });
+    expect(stage.kinds).toEqual({
+      WORK: { sale: 6000, cost: 2000 },
+      MATERIAL: { sale: 3000, cost: 2000 },
+      OUTSOURCED: { sale: 1000, cost: 500 },
+    });
+    // O item foi vendido por R$ 50: a mesma proporção da venda de cada parte
+    expect(splitByKind(5000, stage.kinds)).toEqual({
+      WORK: 3000,
+      MATERIAL: 1500,
+      OUTSOURCED: 500,
+    });
+    // O custo, na proporção do custo de cada parte
+    expect(splitByKind(4500, stage.kinds, 'cost')).toEqual({
+      WORK: 2000,
+      MATERIAL: 2000,
+      OUTSOURCED: 500,
+    });
+  });
+
+  it('sem venda nas linhas reparte pelo custo; sem nada, é trabalho do setor', () => {
+    // O processo de preço tabelado: as linhas só têm custo
+    const tabled = kindTotalsOf([
+      { kind: 'MACHINE', cost: 300 },
+      { kind: 'MATERIAL', cost: 100 },
+    ]);
+    expect(splitByKind(1000, tabled)).toEqual({
+      WORK: 750,
+      MATERIAL: 250,
+      OUTSOURCED: 0,
+    });
+    // O que não se sabe do que é feito não vira material
+    expect(splitByKind(1000, kindTotalsOf(null))).toEqual({
+      WORK: 1000,
+      MATERIAL: 0,
+      OUTSOURCED: 0,
+    });
+  });
+
+  it('soma as etapas do retrato e as linhas acrescentadas', () => {
+    expect(
+      soldItemCost({ snapshot, lines: [{ cost: 1200 }, { cost: null }] }),
+    ).toBe(4700);
+  });
+
+  it('sem composição, vale o custo gravado do terceirizado ou do material', () => {
+    expect(soldItemCost({ ownCost: 10000, lines: [] })).toBe(10000);
+    expect(soldItemCost({ ownCost: 10000, lines: [{ cost: 300 }] })).toBe(
+      10300,
+    );
+    // Com composição, o custo é o do retrato: o próprio não soma por cima
+    expect(soldItemCost({ ownCost: 10000, snapshot })).toBe(3500);
+  });
+
+  it('sem retrato, sem custo próprio e sem linha: não é conhecido', () => {
+    expect(soldItemCost({})).toBeNull();
+    expect(
+      soldItemCost({ ownCost: null, snapshot: null, lines: [] }),
+    ).toBeNull();
   });
 });

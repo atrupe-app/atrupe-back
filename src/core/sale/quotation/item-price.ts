@@ -28,7 +28,7 @@ export const COMMERCIAL_UNIT: Record<string, string> = {
   DURATION: 'h',
 };
 
-const UNIT_LABEL: Record<string, string> = {
+export const UNIT_LABEL: Record<string, string> = {
   UNITY: 'un',
   AREA: 'm²',
   LENGTH: 'm',

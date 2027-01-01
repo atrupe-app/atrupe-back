@@ -36,8 +36,8 @@ import {
   BASE_PRICE_ITEM_SELECT,
   basePriceContext,
   discountOverBase,
-  soldMeasureOf,
 } from './item-base-price';
+import { ownCostOf } from './item-own-cost';
 import { PlanControlService } from '../../plan/plan-control.service';
 import { atMiddayUtc } from '../../import/import-references';
 import { companyWithoutKeys } from 'src/shared/company/company-keys';
@@ -1202,7 +1202,14 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
   ): Promise<ApprovalReprocessResult['failed']> {
     const steps: [string, () => Promise<void>][] = [
       // O retrato antes da agenda: no PRO as etapas saem da composição
-      ['snapshots', () => this.ensureSnapshots(quotationId)],
+      [
+        'snapshots',
+        async () => {
+          // O custo do item sem composição faz parte do retrato da venda
+          await this.freezeOwnCosts(quotationId);
+          await this.ensureSnapshots(quotationId);
+        },
+      ],
       ['productionStages', () => this.ensureProductionStages(quotationId)],
       ['outsourcedPayables', () => this.ensureOutsourcedPayables(quotationId)],
       // Depois do retrato: as tarefas nascem dele (ELITE, Fase 6)
@@ -1292,6 +1299,55 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
       }
     }
     if (errors.length) throw new Error(errors.join('; '));
+  }
+
+  /**
+   * O custo dos itens sem composição que têm custo no cadastro (produto
+   * terceirizado e material de venda direta), gravado na aprovação
+   * (01/01/2027): daí em diante não muda com o cadastro, como o retrato. Só
+   * o que ainda não tem valor: rodar de novo não refaz o que já foi gravado.
+   */
+  private async freezeOwnCosts(quotationId: string): Promise<void> {
+    const items = await this.prisma.quotationProduct.findMany({
+      where: {
+        quotationId,
+        ownCost: null,
+        snapshot: { is: null },
+        OR: [
+          { product: { isOutsourced: true } },
+          { materialId: { not: null } },
+        ],
+      },
+      select: {
+        id: true,
+        quantity: true,
+        materialId: true,
+        product: { select: { isOutsourced: true, outsourcedCost: true } },
+        material: { select: { cost: true, unit: true } },
+        materialVariation: { select: { cost: true } },
+        items: {
+          select: {
+            unitKind: true,
+            quantity: true,
+            width: true,
+            height: true,
+            length: true,
+            volume: true,
+            weight: true,
+            distance: true,
+            duration: true,
+          },
+        },
+      },
+    });
+    for (const item of items) {
+      const own = ownCostOf(item);
+      if (!own) continue;
+      await this.prisma.quotationProduct.update({
+        where: { id: item.id },
+        data: { ownCost: own.cost },
+      });
+    }
   }
 
   /**
@@ -1445,6 +1501,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
           description: true,
           quantity: true,
           finalValue: true,
+          ownCost: true,
           // O fornecedor escolhido no item (12/11/2026)
           supplier: { select: { id: true, name: true } },
           product: {
@@ -1484,17 +1541,24 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     }));
     const fromProducts = products
       .map((item) => {
-        const unitCost = item.product?.outsourcedCost ?? 0;
-        // A medida vendida já leva a quantidade (a da linha, e a do item no
-        // produto de várias linhas); sem linha, a quantidade do item
-        const measure = item.items?.length
-          ? soldMeasureOf(item)
-          : item.quantity || 1;
+        // O gravado na aprovação; em digitação, o de hoje, pela mesma conta
+        // do resultado da venda (item-own-cost)
+        const cost =
+          item.ownCost ??
+          ownCostOf({
+            quantity: item.quantity,
+            items: item.items,
+            product: {
+              isOutsourced: true,
+              outsourcedCost: item.product?.outsourcedCost,
+            },
+          })?.cost ??
+          0;
         // O escolhido no item; sem escolha, o primeiro do produto
         const supplier = item.supplier ?? (item.product?.suppliers ?? [])[0];
         return {
           name: item.description || item.product?.name || 'Terceirizado',
-          cost: Math.round(unitCost * measure),
+          cost,
           price: (item.finalValue ?? 0) as number | null,
           supplierId: supplier?.id ?? null,
           supplierName: supplier?.name ?? null,
