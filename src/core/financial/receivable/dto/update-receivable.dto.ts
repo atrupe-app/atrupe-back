@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsOptional,
   IsString,
   IsUUID,
@@ -109,6 +110,18 @@ export class PayInstallmentDto {
   @IsOptional()
   @IsUUID()
   feeSupplierId?: string;
+
+  // O cartão parcelado (Maicol, 01/01/2027): o cliente passa o cartão uma
+  // vez, e a baixa leva junto as outras parcelas em aberto do título. Com
+  // isto, `amount` é a soma delas e `deposited`, o total que caiu na conta.
+  @ApiProperty({
+    description:
+      'Baixar de uma vez todas as parcelas em aberto do título desta parcela',
+    required: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  allOpen?: boolean;
 
   @ApiProperty({
     description: 'Data do pagamento',
