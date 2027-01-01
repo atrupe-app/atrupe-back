@@ -149,6 +149,15 @@ type SalesOrderRow = Prisma.OrderGetPayload<{
   include: typeof SALES_ORDER_INCLUDE;
 }>;
 
+// A ordem das parcelas nos relatórios: só os campos que a parcela a receber
+// e a parcela a pagar têm em comum, para servir às duas consultas.
+type FinancialOrderBy = Partial<
+  Record<
+    'id' | 'createdAt' | 'amount' | 'paidDate' | 'dueDate',
+    Prisma.SortOrder
+  >
+>;
+
 /**
  * Data de entrega da O.S.: a da agenda quando existe agendamento (reagendar
  * pela Agenda de Entrega só altera ela) e, sem agendamento, a previsão do
@@ -650,10 +659,21 @@ export class ReportService {
     };
   }
 
-  private getSalesOrderBy(orderBy?: SalesReportFilterDto['orderBy']): any {
-    if (orderBy === 'valueDesc') return { quotation: { totalValue: 'desc' } };
-    if (orderBy === 'valueAsc') return { quotation: { totalValue: 'asc' } };
-    return { quotation: { approvedAt: 'desc' } };
+  /**
+   * A ordem das vendas no banco. Termina sempre no `id`: com datas ou
+   * valores iguais o banco devolvia as linhas em qualquer ordem, e ao trocar
+   * de página uma venda repetia e outra faltava.
+   */
+  private getSalesOrderBy(
+    orderBy?: SalesReportFilterDto['orderBy'],
+  ): Prisma.OrderOrderByWithRelationInput[] {
+    const first: Prisma.OrderOrderByWithRelationInput =
+      orderBy === 'valueDesc'
+        ? { quotation: { totalValue: 'desc' } }
+        : orderBy === 'valueAsc'
+          ? { quotation: { totalValue: 'asc' } }
+          : { quotation: { approvedAt: 'desc' } };
+    return [first, { id: 'asc' }];
   }
 
   /**
@@ -3460,19 +3480,28 @@ export class ReportService {
     }
   }
 
-  private getFinancialOrderBy(orderBy?: string): any {
-    switch (orderBy) {
-      case 'saleDate':
-        return { createdAt: 'desc' };
-      case 'valueDesc':
-        return { amount: 'desc' };
-      case 'valueAsc':
-        return { amount: 'asc' };
-      case 'receivedDate':
-        return { paidDate: 'desc' };
-      default:
-        return { dueDate: 'desc' };
-    }
+  /**
+   * A ordem das parcelas no banco. Termina sempre no `id`: o vencimento, o
+   * valor e a data de pagamento se repetem (e a parcela em aberto nem tem
+   * data de pagamento), o banco devolvia os empates em qualquer ordem, e ao
+   * trocar de página uma linha repetia e outra faltava.
+   */
+  private getFinancialOrderBy(orderBy?: string): FinancialOrderBy[] {
+    const first = ((): FinancialOrderBy => {
+      switch (orderBy) {
+        case 'saleDate':
+          return { createdAt: 'desc' };
+        case 'valueDesc':
+          return { amount: 'desc' };
+        case 'valueAsc':
+          return { amount: 'asc' };
+        case 'receivedDate':
+          return { paidDate: 'desc' };
+        default:
+          return { dueDate: 'desc' };
+      }
+    })();
+    return [first, { id: 'asc' }];
   }
 
   // ============== CASH FLOW PDF/EXPORT ==============
@@ -4873,33 +4902,41 @@ export class ReportService {
           };
         });
 
-    // Sort
-    switch (filters.orderBy) {
-      case 'saleDate':
-        records.sort((a, b) =>
-          dayOrder(a.saleDate).localeCompare(dayOrder(b.saleDate)),
-        );
-        break;
-      case 'receivedDate':
-        records.sort((a, b) =>
-          dayOrder(a.receivedDate).localeCompare(dayOrder(b.receivedDate)),
-        );
-        break;
-      case 'valueDesc':
-        records.sort((a, b) =>
-          received
-            ? b.receivedValue - a.receivedValue
-            : b.saleValue - a.saleValue,
-        );
-        break;
-      case 'valueAsc':
-        records.sort((a, b) =>
-          received
-            ? a.receivedValue - b.receivedValue
-            : a.saleValue - b.saleValue,
-        );
-        break;
-    }
+    // A ordem é sempre completa (01/01/2027). As vendas do mesmo dia, ou do
+    // mesmo valor, saíam na ordem em que o banco as devolvia, que muda de um
+    // pedido para o outro: ao trocar de página, uma venda podia repetir e
+    // outra faltar. Sem ordem pedida (o PDF), vale a da tela: a data que o
+    // modo filtra
+    type CommissionRecord = (typeof records)[number];
+    const byDay =
+      (key: 'saleDate' | 'receivedDate') =>
+      (a: CommissionRecord, b: CommissionRecord) =>
+        dayOrder(a[key]).localeCompare(dayOrder(b[key]));
+    const valueOf = (record: CommissionRecord) =>
+      received ? record.receivedValue : record.saleValue;
+    const comparators = {
+      saleDate: byDay('saleDate'),
+      receivedDate: byDay('receivedDate'),
+      valueDesc: (a: CommissionRecord, b: CommissionRecord) =>
+        valueOf(b) - valueOf(a),
+      valueAsc: (a: CommissionRecord, b: CommissionRecord) =>
+        valueOf(a) - valueOf(b),
+    };
+    const chosen =
+      (filters.orderBy && comparators[filters.orderBy]) ||
+      comparators[received ? 'receivedDate' : 'saleDate'];
+    records.sort(
+      (a, b) =>
+        chosen(a, b) ||
+        // O desempate, sempre o mesmo: a data da venda, a do recebimento, o
+        // número da venda e, por fim, o registro
+        byDay('saleDate')(a, b) ||
+        byDay('receivedDate')(a, b) ||
+        a.description.localeCompare(b.description, 'pt-BR', {
+          numeric: true,
+        }) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
 
     const totalCount = records.length;
 

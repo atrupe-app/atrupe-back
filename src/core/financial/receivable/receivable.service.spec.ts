@@ -4,6 +4,7 @@ import { INSTALLMENT_NOT_PROVISIONED } from '../utils/title-status.util';
 import { PrismaService } from 'nestjs-prisma';
 import { FinancialHistoryService } from '../history/history.service';
 import { BaseTransactionService } from '../utils/base-transaction.service';
+import { CURRENT_INSTALLMENT_SELECT } from '../utils/current-installment';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 
 const mockCompanyId = 'company-uuid-123';
@@ -476,6 +477,88 @@ describe('ReceivableService', () => {
         });
       },
     );
+
+    /**
+     * A lista montava a parcela da linha sem a forma de pagamento, a conta e
+     * o dia do recebimento: a coluna "Forma de pagamento" saía vazia, a baixa
+     * abria sem a forma e o Compensar abria sem a conta (achado de
+     * 01/01/2027). Agora é a mesma parcela que o Fluxo manda.
+     */
+    it('a linha leva a forma de pagamento, a conta e o dia do recebimento, como no Fluxo', async () => {
+      const day = new Date('2099-03-10T03:00:00.000Z');
+      const received = new Date('2099-03-01T15:00:00.000Z');
+      const row = {
+        id: 'cartao-2',
+        status: 'PROVISIONED',
+        amount: 25000,
+        additionalFee: 0,
+        dueDate: day,
+        paidDate: null,
+      };
+      prisma.receivableInstallment.findMany
+        .mockResolvedValueOnce([
+          {
+            id: 'cartao-2',
+            dueDate: day,
+            paidDate: null,
+            provisionDate: received,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            ...row,
+            receivable: {
+              id: 'titulo',
+              status: 'PENDING',
+              installments: [
+                {
+                  ...row,
+                  installmentNumber: 2,
+                  paidAmount: 25000,
+                  provisionDate: received,
+                  paymentCondition: {
+                    id: 'pc-credito',
+                    name: 'Cartão de crédito',
+                  },
+                  bankAccount: {
+                    id: 'conta-1',
+                    name: 'Operadora',
+                    bank: { id: 'banco-1', name: 'Banco' },
+                  },
+                },
+              ],
+            },
+          },
+        ]);
+
+      const result = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+      });
+
+      expect(result.data[0].transactions[0].currentInstallment).toEqual({
+        id: 'cartao-2',
+        installmentNumber: 2,
+        status: 'PROVISIONED',
+        paymentCondition: { id: 'pc-credito', name: 'Cartão de crédito' },
+        bankAccount: { id: 'conta-1', name: 'Operadora' },
+        bank: { id: 'banco-1', name: 'Banco' },
+        value: 25000,
+        additionalFee: 0,
+        dueDate: day,
+        paidValue: 25000,
+        // Provisionada: o dia do recebimento, e ainda sem compensação
+        paymentDate: received,
+        compensateDate: null,
+        current: true,
+      });
+      // A consulta pede a forma, a conta e o dia do recebimento
+      expect(
+        prisma.receivableInstallment.findMany.mock.calls[1][0].select.receivable
+          .select.installments.select,
+      ).toBe(CURRENT_INSTALLMENT_SELECT);
+    });
 
     it('deve rejeitar listagem se companyId não for fornecido', async () => {
       await expect(service.findAll({} as any)).rejects.toThrow(

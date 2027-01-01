@@ -25,6 +25,7 @@ import { FinancialFlowFilterDTO } from './dto/filter.dto';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import { pendencyOf } from '../receivable/receivable.service';
 import { isCanceledInstallment } from '../utils/canceled-installment';
+import { currentInstallmentView } from '../utils/current-installment';
 
 const EXPORT_LIMIT = '10000';
 
@@ -619,44 +620,14 @@ export class FlowService {
     );
     if (!currentInst) return null;
 
-    return {
-      id: currentInst.id,
-      installmentNumber: currentInst.installmentNumber || 1,
-      status: isCanceledInstallment(currentInst.status, entity.status)
+    // A mesma parcela que as listas de Contas a receber e de Contas a pagar
+    // mandam (current-installment.ts)
+    return currentInstallmentView(
+      currentInst,
+      isCanceledInstallment(currentInst.status, entity.status)
         ? 'CANCELED'
         : this.getActualStatus(currentInst),
-      paymentCondition: currentInst.paymentCondition
-        ? {
-            id: currentInst.paymentCondition.id,
-            name: currentInst.paymentCondition.name,
-          }
-        : null,
-      bankAccount: currentInst.bankAccount
-        ? {
-            id: currentInst.bankAccount.id,
-            name: currentInst.bankAccount.name,
-          }
-        : null,
-      bank: currentInst.bankAccount
-        ? {
-            id: currentInst.bankAccount?.bank?.id,
-            name: currentInst.bankAccount?.bank?.name,
-          }
-        : null,
-      value: currentInst.amount || 0,
-      additionalFee: currentInst.additionalFee || 0,
-      dueDate: currentInst.dueDate,
-      paidValue: currentInst.paidAmount || 0,
-      paymentDate: currentInst.provisionDate
-        ? new Date(currentInst.provisionDate)
-        : currentInst.paidDate
-          ? new Date(currentInst.paidDate)
-          : null,
-      compensateDate: currentInst.paidDate
-        ? new Date(currentInst.paidDate)
-        : null,
-      current: true,
-    };
+    );
   }
 
   async getReceivableDetails(id: string) {

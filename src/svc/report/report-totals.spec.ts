@@ -70,6 +70,64 @@ const table = (rows: any[]) => ({
   ),
 });
 
+/**
+ * A ordem que o banco devolve: pelas colunas pedidas, com o vazio valendo
+ * mais que qualquer valor. No empate as linhas ficam como estiverem
+ * guardadas, e essa ordem o banco não garante.
+ */
+function databaseOrder(orderBy: any) {
+  const keys = [orderBy ?? []].flat().map((entry) => {
+    const path: string[] = [];
+    let value: any = entry;
+    while (value && typeof value === 'object') {
+      const [key, next] = Object.entries(value)[0];
+      path.push(key);
+      value = next;
+    }
+    return { path, sign: value === 'desc' ? -1 : 1 };
+  });
+  const read = (row: any, path: string[]) => {
+    const value = path.reduce((current, key) => current?.[key], row) ?? null;
+    return value instanceof Date ? value.getTime() : value;
+  };
+  return (a: any, b: any) => {
+    for (const { path, sign } of keys) {
+      const left = read(a, path);
+      const right = read(b, path);
+      if (left === right) continue;
+      if (left === null || right === null) return left === null ? sign : -sign;
+      return left < right ? -sign : sign;
+    }
+    return 0;
+  };
+}
+
+/** Como `table`, e ainda ordena e corta a página como o banco. */
+const orderedTable = (rows: any[]) => ({
+  findMany: jest.fn((args: any = {}) => {
+    const found = rows
+      .filter((row) => matches(row, args.where))
+      .sort(databaseOrder(args.orderBy));
+    const start = args.skip ?? 0;
+    return Promise.resolve(
+      found.slice(
+        start,
+        args.take === undefined ? undefined : start + args.take,
+      ),
+    );
+  }),
+  count: jest.fn((args: any = {}) =>
+    Promise.resolve(rows.filter((row) => matches(row, args.where)).length),
+  ),
+});
+
+/** A mesma tabela guardada pelo banco em três ordens diferentes. */
+const storedInThreeOrders = <T>(rows: T[]): T[][] => [
+  rows,
+  [...rows].reverse(),
+  [rows[2], rows[0], rows[4], rows[1], rows[3]],
+];
+
 const at = (value: string) => new Date(value);
 
 describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
@@ -479,6 +537,147 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
     });
   });
 
+  /**
+   * As tabelas do relatório financeiro e do fluxo de caixa ordenavam só pela
+   * coluna escolhida (vencimento, valor, data do pagamento). Essas colunas
+   * se repetem, e a parcela em aberto nem tem data de pagamento: o banco
+   * devolvia os empates em qualquer ordem, e ao trocar de página uma linha
+   * repetia e outra faltava. Achado de 01/01/2027, com até 141 linhas
+   * repetidas em 963.
+   */
+  describe('as tabelas com páginas trazem cada linha uma vez só', () => {
+    const numbers = [31, 7, 112, 18, 4];
+    // Cinco parcelas a receber iguais, cada uma de um cliente
+    const toReceive = numbers.map((number) =>
+      installment(`receber-${number}`, 100, '2026-12-20', {
+        receivable: title({
+          clientId: `cli-${number}`,
+          client: { id: `cli-${number}`, name: 'Cliente' },
+        }),
+      }),
+    );
+    // E cinco a pagar iguais, cada uma de um fornecedor
+    const toPay = numbers.map((number) => ({
+      id: `pagar-${number}`,
+      amount: 100,
+      additionalFee: 0,
+      paidAmount: null,
+      status: 'PENDING',
+      dueDate: at('2026-12-20T03:00:00Z'),
+      paidDate: null,
+      provisionDate: null,
+      installmentNumber: 1,
+      payable: {
+        companyId: 'c1',
+        status: 'PENDING',
+        description: 'Compra',
+        supplierId: `forn-${number}`,
+        supplier: { id: `forn-${number}`, name: 'Fornecedor' },
+        clientId: null,
+        client: null,
+      },
+    }));
+    const once = (values: string[]) => [...values].sort();
+    const idsOf = (rows: { id: string }[]) => once(rows.map((row) => row.id));
+    const keysOf = (result: any) =>
+      result.grouped
+        ? result.groups.map((group: any) => group.clientId)
+        : result.records.map((record: any) => record.id);
+    // As três páginas, cada uma pedida com o banco guardando em outra ordem
+    const pagesOf = (
+      ask: (service: ReportService, page: number) => Promise<any>,
+    ) => {
+      const receivableOrders = storedInThreeOrders(toReceive);
+      const payableOrders = storedInThreeOrders(toPay);
+      return Promise.all(
+        receivableOrders.map(async (rows, index) => {
+          const { service, prisma } = build();
+          prisma.receivableInstallment = orderedTable(rows);
+          prisma.payableInstallment = orderedTable(payableOrders[index]);
+          return keysOf(await ask(service, index + 1));
+        }),
+      );
+    };
+    const financial =
+      (limit: number, filters: Record<string, unknown>) =>
+      (service: ReportService, page: number) =>
+        service.getFinancialTable('c1', {
+          ...december,
+          ...filters,
+          page,
+          limit,
+        } as any);
+    const cashFlow =
+      (limit: number, filters: Record<string, unknown>) =>
+      (service: ReportService, page: number) =>
+        service.getCashFlowTable('c1', {
+          ...december,
+          ...filters,
+          page,
+          limit,
+        } as any);
+    const orders = [
+      'dueDate',
+      'saleDate',
+      'receivedDate',
+      'valueDesc',
+      'valueAsc',
+    ];
+
+    it.each(orders)(
+      'relatório financeiro, receitas, ordenado por %s',
+      async (orderBy) => {
+        const pages = await pagesOf(
+          financial(2, { tab: 'receitas', groupBy: 'none', orderBy }),
+        );
+        expect(once(pages.flat())).toEqual(idsOf(toReceive));
+      },
+    );
+
+    it.each(orders)(
+      'relatório financeiro, despesas, ordenado por %s',
+      async (orderBy) => {
+        const pages = await pagesOf(
+          financial(2, { tab: 'despesas', groupBy: 'none', orderBy }),
+        );
+        expect(once(pages.flat())).toEqual(idsOf(toPay));
+      },
+    );
+
+    it('relatório financeiro agrupado: cada cliente e cada fornecedor numa página só', async () => {
+      const clients = await pagesOf(
+        financial(2, { tab: 'receitas', groupBy: 'client' }),
+      );
+      expect(once(clients.flat())).toEqual(
+        once(numbers.map((number) => `cli-${number}`)),
+      );
+      const suppliers = await pagesOf(
+        financial(2, { tab: 'despesas', groupBy: 'client' }),
+      );
+      expect(once(suppliers.flat())).toEqual(
+        once(numbers.map((number) => `forn-${number}`)),
+      );
+    });
+
+    it.each(['dueDate', 'valueDesc', 'valueAsc', 'clientName'])(
+      'fluxo de caixa, ordenado por %s',
+      async (orderBy) => {
+        // Dez linhas (cinco a receber e cinco a pagar) em páginas de quatro
+        const pages = await pagesOf(cashFlow(4, { groupBy: 'none', orderBy }));
+        expect(once(pages.flat())).toEqual(
+          once([...toReceive, ...toPay].map((row) => row.id)),
+        );
+      },
+    );
+
+    it('fluxo de caixa agrupado por cliente: cada um numa página só', async () => {
+      const pages = await pagesOf(cashFlow(4, { groupBy: 'client' }));
+      expect(once(pages.flat())).toEqual(
+        once(numbers.flatMap((number) => [`cli-${number}`, `forn-${number}`])),
+      );
+    });
+  });
+
   describe('comissões e vendas', () => {
     const order = (
       id: string,
@@ -615,6 +814,152 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
         '02/12/2026',
         '05/12/2026',
       ]);
+    });
+
+    /**
+     * O banco não garante a ordem em que devolve as vendas, e a tabela só
+     * ordenava pela coluna escolhida: as vendas do mesmo dia (ou do mesmo
+     * valor) podiam vir em outra ordem na página seguinte, e uma venda
+     * repetia enquanto outra faltava (achado de 01/01/2027).
+     */
+    describe('a ordem da tabela de comissões é sempre a mesma', () => {
+      // Cinco vendas no mesmo dia e do mesmo valor
+      const sales = [31, 7, 112, 18, 4].map((number) =>
+        order(
+          `venda-${number}`,
+          '2026-12-10T13:00:00Z',
+          {},
+          { quotationNumber: number },
+        ),
+      );
+      const idsOf = async (rows: any[], filters: Record<string, unknown>) => {
+        const { service } = build(rows);
+        const tableData: any = await service.getCommissionTable('c1', {
+          ...december,
+          commissionType: 'sold_value',
+          ...filters,
+        } as any);
+        return (
+          tableData.grouped ? tableData.groups[0].records : tableData.records
+        ).map((record: any) => record.id);
+      };
+      // O desempate é o número da venda: 4, 7, 18, 31 e 112
+      const inOrder = [
+        'q-venda-4',
+        'q-venda-7',
+        'q-venda-18',
+        'q-venda-31',
+        'q-venda-112',
+      ];
+      // O mesmo pedido, com o banco devolvendo em outra ordem a cada vez
+      const shuffles = [
+        sales,
+        [...sales].reverse(),
+        [sales[2], sales[0], sales[4], sales[1], sales[3]],
+      ];
+
+      it.each(['saleDate', 'receivedDate', 'valueDesc', 'valueAsc'])(
+        'ordenada por %s: as três páginas trazem cada venda uma vez só',
+        async (orderBy) => {
+          const pages = await Promise.all(
+            shuffles.map((rows, index) =>
+              idsOf(rows, {
+                groupBy: 'none',
+                orderBy,
+                page: index + 1,
+                limit: 2,
+              }),
+            ),
+          );
+          expect(pages.flat()).toEqual(inOrder);
+        },
+      );
+
+      it('sem ordem pedida (o PDF), vale a da tela: pela data da venda', async () => {
+        const rows = [
+          order('dia-12', '2026-12-12T13:00:00Z', {}, { quotationNumber: 1 }),
+          ...sales,
+          order('dia-03', '2026-12-03T13:00:00Z', {}, { quotationNumber: 99 }),
+        ];
+        const expected = ['q-dia-03', ...inOrder, 'q-dia-12'];
+        expect(await idsOf(rows, { groupBy: 'vendedor', limit: 9999 })).toEqual(
+          expected,
+        );
+        expect(
+          await idsOf([...rows].reverse(), {
+            groupBy: 'vendedor',
+            limit: 9999,
+          }),
+        ).toEqual(expected);
+      });
+    });
+
+    /**
+     * A tabela de vendas tinha o mesmo defeito: ordenava só pela data de
+     * aprovação (ou pelo valor), e as vendas aprovadas no mesmo instante
+     * repetiam e faltavam entre as páginas. Achado de 01/01/2027, com 3
+     * vendas repetidas e 3 faltando em 283 linhas.
+     */
+    describe('a tabela de vendas traz cada venda uma vez só', () => {
+      // Cinco vendas aprovadas no mesmo instante e do mesmo valor, cada uma
+      // de um cliente e de um vendedor
+      const sales = [31, 7, 112, 18, 4].map((number) =>
+        order(
+          `venda-${number}`,
+          '2026-12-10T13:00:00Z',
+          {},
+          {
+            quotationNumber: number,
+            clientId: `cli-${number}`,
+            client: { id: `cli-${number}`, name: 'Cliente', address: [] },
+            sellerId: `vend-${number}`,
+            seller: { id: `vend-${number}`, name: 'Vendedor' },
+          },
+        ),
+      );
+      const pagesOf = (filters: Record<string, unknown>) =>
+        Promise.all(
+          storedInThreeOrders(sales).map(async (rows, index) => {
+            const { service, prisma } = build();
+            prisma.order = orderedTable(rows);
+            const result: any = await service.getSalesTableData('c1', {
+              ...december,
+              ...filters,
+              page: index + 1,
+              limit: 2,
+            } as any);
+            return result.grouped
+              ? result.groups.map(
+                  (group: any) => group.clientId ?? group.sellerId,
+                )
+              : result.records.map((record: any) => record.id);
+          }),
+        );
+      const once = (values: string[]) => [...values].sort();
+
+      it.each(['approvedDate', 'deliveryDate', 'valueDesc', 'valueAsc'])(
+        'sem agrupar, ordenada por %s',
+        async (orderBy) => {
+          const pages = await pagesOf({ groupBy: 'none', orderBy });
+          expect(once(pages.flat())).toEqual(
+            once(sales.map((sale) => sale.id)),
+          );
+        },
+      );
+
+      it('agrupada por cliente: cada cliente numa página só', async () => {
+        const pages = await pagesOf({ groupBy: 'client' });
+        expect(once(pages.flat())).toEqual(
+          once(sales.map((sale) => sale.quotation.clientId as string)),
+        );
+      });
+
+      it('agrupada por vendedor: cada vendedor numa página só', async () => {
+        const pages = await pagesOf({ groupBy: 'seller' });
+        expect(once(pages.flat())).toEqual(
+          once(sales.map((sale) => sale.quotation.sellerId as string)),
+        );
+      });
     });
 
     /**

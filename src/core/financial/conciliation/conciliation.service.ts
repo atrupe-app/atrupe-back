@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
@@ -42,6 +43,7 @@ import {
 } from './dto/conciliation.dto';
 import { PayableService } from '../payable/payable.service';
 import { ReceivableService } from '../receivable/receivable.service';
+import { FinancialHistoryService } from '../history/history.service';
 import { PlanControlService } from '../../plan/plan-control.service';
 
 import { rankByName, usefulMemoKey } from './conciliation-name';
@@ -150,6 +152,8 @@ const signed = (type: TransactionType, amount: number) =>
  */
 @Injectable()
 export class ConciliationService {
+  private readonly logger = new Logger(ConciliationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cashDay: CashDayService,
@@ -441,6 +445,87 @@ export class ConciliationService {
       });
     }
     return created.id;
+  }
+
+  /**
+   * O que vem depois de a conciliação realizar a parcela provisionada
+   * (01/01/2027): o título passa a Pago quando esta era a última parcela, e
+   * o histórico guarda quem conciliou. Antes o título seguia Pendente e o
+   * histórico parava na baixa, como se ninguém tivesse compensado. Nada aqui
+   * desfaz a conciliação, que já está gravada.
+   */
+  private async afterRealized(
+    kind: 'receivable' | 'payable',
+    installmentId: string,
+    actor: CashActor,
+  ) {
+    try {
+      const history = this.moduleRef.get(FinancialHistoryService, {
+        strict: false,
+      });
+      const select = {
+        installmentNumber: true,
+        amount: true,
+        paidAmount: true,
+        paidDate: true,
+        bankAccount: { select: { name: true } },
+      };
+      if (kind === 'receivable') {
+        const row = await this.prisma.receivableInstallment.findUnique({
+          where: { id: installmentId },
+          select: { ...select, receivableId: true },
+        });
+        if (!row) return;
+        await this.moduleRef
+          .get(ReceivableService, { strict: false })
+          .updateReceivableStatus(row.receivableId);
+        if (!actor.id) return;
+        await history.createReceivableHistory({
+          receivableId: row.receivableId,
+          action: 'COMPENSATE',
+          description: history.getConciliationDescription(
+            row.installmentNumber,
+          ),
+          metadata: {
+            installmentNumber: row.installmentNumber,
+            bankAccountName: row.bankAccount?.name,
+            paidAmount: row.paidAmount ?? row.amount,
+            paidDate: row.paidDate,
+            conciliation: true,
+          },
+          createdBy: actor.id,
+          createdByName: actor.name,
+        });
+        return;
+      }
+      const row = await this.prisma.payableInstallment.findUnique({
+        where: { id: installmentId },
+        select: { ...select, payableId: true },
+      });
+      if (!row) return;
+      await this.moduleRef
+        .get(PayableService, { strict: false })
+        .updatePayableStatus(row.payableId);
+      if (!actor.id) return;
+      await history.createPayableHistory({
+        payableId: row.payableId,
+        action: 'COMPENSATE',
+        description: history.getConciliationDescription(row.installmentNumber),
+        metadata: {
+          installmentNumber: row.installmentNumber,
+          bankAccountName: row.bankAccount?.name,
+          paidAmount: row.paidAmount ?? row.amount,
+          paidDate: row.paidDate,
+          conciliation: true,
+        },
+        createdBy: actor.id,
+        createdByName: actor.name,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Parcela ${installmentId} realizada pela conciliação, mas o registro depois dela falhou: ${error?.message}`,
+      );
+    }
   }
 
   /**
@@ -1410,6 +1495,13 @@ export class ConciliationService {
       await releaseHeldSales(this.moduleRef, this.prisma, [
         line.receivableInstallmentId,
       ]);
+      await this.afterRealized(
+        'receivable',
+        line.receivableInstallmentId,
+        actor,
+      );
+    } else if (line.payableInstallmentId) {
+      await this.afterRealized('payable', line.payableInstallmentId, actor);
     }
     await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);
@@ -1576,6 +1668,9 @@ export class ConciliationService {
     });
     if (target.kind === 'receivable') {
       await releaseHeldSales(this.moduleRef, this.prisma, [target.id]);
+    }
+    if (target.kind !== 'transaction') {
+      await this.afterRealized(target.kind, target.id, actor);
     }
     await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);

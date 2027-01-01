@@ -3,6 +3,7 @@ import { PayableService } from './payable.service';
 import { PrismaService } from 'nestjs-prisma';
 import { FinancialHistoryService } from '../history/history.service';
 import { BaseTransactionService } from '../utils/base-transaction.service';
+import { CURRENT_INSTALLMENT_SELECT } from '../utils/current-installment';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   INSTALLMENT_NOT_OPEN,
@@ -402,6 +403,88 @@ describe('PayableService', () => {
    * cancelado e a parcela em aberto no banco. A lista trata essa parcela
    * como cancelada, como os totais do fluxo (canceled-installment.ts).
    */
+  /**
+   * A lista montava a parcela da linha sem a forma de pagamento, a conta e o
+   * dia do pagamento: a coluna "Forma de pagamento" saía vazia, a baixa abria
+   * sem a forma e o Compensar abria sem a conta (achado de 01/01/2027). Agora
+   * é a mesma parcela que o Fluxo manda.
+   */
+  describe('findAll: a parcela da linha', () => {
+    it('leva a forma de pagamento, a conta e o dia do pagamento, como no Fluxo', async () => {
+      const day = new Date('2099-03-10T03:00:00.000Z');
+      const paid = new Date('2099-03-01T15:00:00.000Z');
+      const compensated = new Date('2099-03-04T12:00:00.000Z');
+      const row = {
+        id: 'cheque-1',
+        status: 'PAID',
+        amount: 40000,
+        additionalFee: 0,
+        dueDate: day,
+        paidDate: compensated,
+      };
+      prisma.payableInstallment.findMany
+        .mockResolvedValueOnce([
+          {
+            id: 'cheque-1',
+            dueDate: day,
+            paidDate: compensated,
+            provisionDate: paid,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            ...row,
+            payable: {
+              id: 'titulo',
+              status: 'PAID',
+              installments: [
+                {
+                  ...row,
+                  installmentNumber: 1,
+                  paidAmount: 40000,
+                  provisionDate: paid,
+                  paymentCondition: { id: 'pc-cheque', name: 'Cheque' },
+                  bankAccount: {
+                    id: 'conta-1',
+                    name: 'Conta corrente',
+                    bank: { id: 'banco-1', name: 'Banco' },
+                  },
+                },
+              ],
+            },
+          },
+        ]);
+
+      const result: any = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+      } as any);
+
+      expect(result.data[0].transactions[0].currentInstallment).toEqual({
+        id: 'cheque-1',
+        installmentNumber: 1,
+        status: 'PAID',
+        paymentCondition: { id: 'pc-cheque', name: 'Cheque' },
+        bankAccount: { id: 'conta-1', name: 'Conta corrente' },
+        bank: { id: 'banco-1', name: 'Banco' },
+        value: 40000,
+        additionalFee: 0,
+        dueDate: day,
+        paidValue: 40000,
+        // O dia do pagamento e o dia em que compensou na conta
+        paymentDate: paid,
+        compensateDate: compensated,
+        current: true,
+      });
+      // A consulta pede a forma, a conta e o dia do pagamento
+      expect(
+        prisma.payableInstallment.findMany.mock.calls[1][0].select.payable
+          .select.installments.select,
+      ).toBe(CURRENT_INSTALLMENT_SELECT);
+    });
+  });
+
   describe('findAll: a parcela em aberto de um título cancelado', () => {
     it('aparece como cancelada, no filtro "Cancelado"', async () => {
       const day = new Date('2020-03-10T03:00:00.000Z');
