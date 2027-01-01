@@ -162,6 +162,10 @@ export class FinancialHistoryService {
     return `Parcela ${installmentNumber} paga`;
   }
 
+  getCompensateDescription(installmentNumber: number): string {
+    return `Parcela ${installmentNumber} compensada`;
+  }
+
   getUndoPaymentDescription(installmentNumber: number): string {
     return `Pagamento da parcela ${installmentNumber} desfeito`;
   }

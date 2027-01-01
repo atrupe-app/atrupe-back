@@ -90,6 +90,8 @@ import {
   resolveStatusAfterUndo,
   resolveTitleStatus,
   parcelasComPagamento,
+  INSTALLMENT_NOT_OPEN,
+  INSTALLMENT_NOT_PROVISIONED,
 } from '../utils/title-status.util';
 
 /**
@@ -128,9 +130,7 @@ export const HOLD_RELEASE_ADMIN_ONLY =
 export const HOLD_RECEIVABLE_ONLY =
   'Este título não libera nenhuma venda pendente: a liberação sem pagamento é só nos títulos marcados ⚠️ Pendência.';
 
-/** A parcela que outra baixa pegou antes (a tela estava desatualizada). */
-export const INSTALLMENT_NOT_OPEN =
-  'Esta parcela não está mais em aberto. Atualize a tela e tente de novo.';
+export { INSTALLMENT_NOT_OPEN };
 
 @Injectable()
 export class ReceivableService {
@@ -1183,25 +1183,22 @@ export class ReceivableService {
           data['paidDate'] = new Date(paidDate);
         }
 
-        // Na baixa de todas as parcelas, só quem pega a parcela ainda em
-        // aberto a baixa: dois cliques ao mesmo tempo não lançam em dobro
-        if (options.batch) {
-          const claimed = await tx.receivableInstallment.updateMany({
-            where: { id: installmentId, status: 'PENDING' },
-            data: data as Prisma.ReceivableInstallmentUncheckedUpdateManyInput,
-          });
-          if (!claimed.count) {
-            throw new BadRequestException(INSTALLMENT_NOT_OPEN);
-          }
+        // Só quem pega a parcela como a leu a baixa: dois pedidos ao mesmo
+        // tempo (duas pessoas, duas abas) não lançam em dobro na conta. Na
+        // baixa de todas as parcelas, só a que ainda está em aberto
+        const claimed = await tx.receivableInstallment.updateMany({
+          where: {
+            id: installmentId,
+            status: options.batch ? 'PENDING' : installmentData.status,
+          },
+          data: data as Prisma.ReceivableInstallmentUncheckedUpdateManyInput,
+        });
+        if (!claimed.count) {
+          throw new BadRequestException(INSTALLMENT_NOT_OPEN);
         }
-        const installment = options.batch
-          ? await tx.receivableInstallment.findUniqueOrThrow({
-              where: { id: installmentId },
-            })
-          : await tx.receivableInstallment.update({
-              where: { id: installmentId },
-              data,
-            });
+        const installment = await tx.receivableInstallment.findUniqueOrThrow({
+          where: { id: installmentId },
+        });
 
         // Criar lançamento para diferença se necessário
         if (difference && difference !== 0) {
@@ -1413,15 +1410,19 @@ export class ReceivableService {
       // Chama compensateInstallment após atualizar a parcela. A taxa da
       // operadora informada na baixa sai junto, pela mesma regra
       if (bankAccountData.incomeType !== 'PROVISION') {
-        await this.compensateInstallment(installmentId, {
-          paidDate,
-          ...(cardFee
-            ? {
-                amount: payInstallmentDto.deposited,
-                feeSupplierId: cardFee.supplierId,
-              }
-            : {}),
-        });
+        await this.compensateInstallment(
+          installmentId,
+          {
+            paidDate,
+            ...(cardFee
+              ? {
+                  amount: payInstallmentDto.deposited,
+                  feeSupplierId: cardFee.supplierId,
+                }
+              : {}),
+          },
+          { afterBaixa: true },
+        );
       }
 
       // Buscar dados completos da parcela atualizada para retornar
@@ -1739,11 +1740,15 @@ export class ReceivableService {
   async compensateInstallment(
     installmentId: string,
     compensateDto: CompensateDto,
+    // `afterBaixa`: a baixa na conta que não provisiona já deixou a parcela
+    // paga e chama aqui só para lançar na conta. Sem ele é o "Compensar" da
+    // tela, feito por `userId`
+    options: { afterBaixa?: boolean; userId?: string; userName?: string } = {},
   ): Promise<void> {
     const { paidDate } = compensateDto;
     const paidDateFormatted = add(new Date(paidDate), { days: 0 });
 
-    await this.prisma.$transaction(async (tx) => {
+    const done = await this.prisma.$transaction(async (tx) => {
       const installment = await tx.receivableInstallment.findFirst({
         where: { id: installmentId },
         include: {
@@ -1751,6 +1756,7 @@ export class ReceivableService {
           paymentCondition: {
             select: { id: true, name: true, feeSupplierId: true },
           },
+          bankAccount: { select: { name: true } },
         },
       });
       if (!installment) {
@@ -1787,6 +1793,21 @@ export class ReceivableService {
         throw new BadRequestException(
           'Conta bancária não definida na parcela.',
         );
+      }
+
+      // O "Compensar" só pega a parcela ainda provisionada (01/01/2027).
+      // Antes ele não olhava a situação: compensar de novo a parcela já
+      // compensada (tela desatualizada, ou a conciliação e a opção "Compensar
+      // sozinho na data" terem passado antes) lançava o valor outra vez na
+      // conta. Quem chega depois encontra a parcela paga e é recusado
+      if (!options.afterBaixa) {
+        const claimed = await tx.receivableInstallment.updateMany({
+          where: { id: installmentId, status: 'PROVISIONED' },
+          data: { status: 'PAID', paidDate: new Date(paidDate) },
+        });
+        if (!claimed.count) {
+          throw new BadRequestException(INSTALLMENT_NOT_PROVISIONED);
+        }
       }
 
       // Busca o caixa aberto
@@ -1857,9 +1878,49 @@ export class ReceivableService {
           paidDate: new Date(paidDate),
         },
       });
+
+      return {
+        receivableId: installment.receivableId,
+        installmentNumber: installment.installmentNumber,
+        paidAmount: amount,
+        bankAccountName: installment.bankAccount?.name,
+        fee: fee?.amount ?? 0,
+      };
     });
     // A compensação do título "⚠️ Pendência" libera a venda (PA-6)
     await releaseHeldSales(this.moduleRef, this.prisma, [installmentId]);
+
+    // Compensada pela tela (01/01/2027): o título passa a Pago quando esta
+    // era a última parcela, e o histórico guarda quem compensou. Na baixa,
+    // quem chama já faz as duas coisas. Nada aqui desfaz a compensação, que
+    // já está gravada
+    if (!options.afterBaixa) {
+      try {
+        await this.updateReceivableStatus(done.receivableId);
+        if (options.userId) {
+          await this.historyService.createReceivableHistory({
+            receivableId: done.receivableId,
+            action: 'COMPENSATE',
+            description: this.historyService.getCompensateDescription(
+              done.installmentNumber,
+            ),
+            metadata: {
+              installmentNumber: done.installmentNumber,
+              bankAccountName: done.bankAccountName,
+              paidAmount: done.paidAmount,
+              paidDate,
+              fee: done.fee,
+            },
+            createdBy: options.userId,
+            createdByName: options.userName,
+          });
+        }
+      } catch (error) {
+        this.logger.error(
+          `Parcela ${installmentId} compensada, mas o registro depois dela falhou: ${error?.message}`,
+        );
+      }
+    }
   }
 
   async undoPaymentInstallment(
