@@ -13,6 +13,7 @@ import {
   dayOf,
   toReais,
 } from '../cash-control/cash-ledger';
+import { calendarDayKey } from '../utils/calendar-day';
 import { CashDayService } from '../cash-control/cash-day.service';
 import { differenceKindOf, differenceSuggestionOf } from './difference-kind';
 import { attachPaidTitle } from '../cash-control/paid-title';
@@ -308,7 +309,7 @@ export class ConciliationService {
       ...receivables.map((row) => ({
         kind: 'receivable' as const,
         id: row.id,
-        day: dayOf(row.provisionDate ?? row.dueDate),
+        day: calendarDayKey(row.provisionDate ?? row.dueDate),
         amount: Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.receivable?.description ?? ''}`,
         ...partyOf(row.receivable?.client, null),
@@ -316,7 +317,7 @@ export class ConciliationService {
       ...payables.map((row) => ({
         kind: 'payable' as const,
         id: row.id,
-        day: dayOf(row.provisionDate ?? row.dueDate),
+        day: calendarDayKey(row.provisionDate ?? row.dueDate),
         amount: -Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.payable?.description ?? ''}`,
         ...partyOf(null, row.payable?.supplier),
@@ -2061,7 +2062,7 @@ export class ConciliationService {
         description: row.description,
         party: row.party,
         installment: row.installment,
-        dueDate: dayOf(row.dueDate),
+        dueDate: calendarDayKey(row.dueDate),
         amount: row.amount,
         difference: value - row.amount,
         differenceLabel:
