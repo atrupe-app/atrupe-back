@@ -37,6 +37,7 @@ import { CompensateDto } from '../receivable/dto/create-receivable.dto';
 import { FinancialHistoryService } from '../history/history.service';
 import { FinancialNotesUtil } from '../utils/financial-notes.util';
 import { installmentValueOf } from '../utils/installment-value';
+import { wholeCents, wholeCentsOrSame } from '../utils/whole-cents';
 import { BaseTransactionService } from '../utils/base-transaction.service';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import {
@@ -44,6 +45,7 @@ import {
   undoBaixaExtras,
 } from '../utils/baixa-extras';
 import { beforeCalendarDayWhere, todayKey } from '../utils/calendar-day';
+import { isCanceledInstallment } from '../utils/canceled-installment';
 import {
   assertFinancialRefsOfCompany,
   FinancialRefs,
@@ -357,8 +359,29 @@ export class PayableService {
               {}),
             ...beforeCalendarDayWhere('dueDate', todayKey()).dueDate,
           };
+        } else if (status === 'CANCELED') {
+          // Junto com a que ficou em aberto num título cancelado
+          // (canceled-installment.ts)
+          filters.AND = [
+            ...((filters.AND as Prisma.PayableInstallmentWhereInput[]) ?? []),
+            {
+              OR: [
+                { status: 'CANCELED' },
+                {
+                  status: { in: ['PENDING', 'OVERDUE'] },
+                  payable: { status: 'CANCELED' },
+                },
+              ],
+            },
+          ];
         } else {
           filters.status = status as any;
+        }
+        // Em aberto ou atrasada, só a de título que não foi cancelado
+        if (status === 'OVERDUE' || status === 'PENDING') {
+          Object.assign(filters.payable as Prisma.PayableWhereInput, {
+            status: { not: 'CANCELED' },
+          });
         }
       }
 
@@ -506,7 +529,12 @@ export class PayableService {
                 ? {
                     id: currentInst.id,
                     installmentNumber: currentInst.installmentNumber || 1,
-                    status: this.getActualStatus(currentInst),
+                    status: isCanceledInstallment(
+                      currentInst.status,
+                      inst.payable?.status,
+                    )
+                      ? 'CANCELED'
+                      : this.getActualStatus(currentInst),
                     value: currentInst.amount || 0,
                     additionalFee: currentInst.additionalFee || 0,
                     dueDate: currentInst.dueDate || null,
@@ -722,9 +750,14 @@ export class PayableService {
       );
     }
 
-    // Atualiza o status de todas as parcelas com status "PENDING" para "CANCELED"
+    // Cancela as parcelas em aberto. O `findOne` devolve a vencida como
+    // OVERDUE: olhando só PENDING, ela seguia em aberto no banco com o
+    // título já cancelado, e continuava nos totais do fluxo
     const updates = payable.installments
-      .filter((installment) => installment.status === 'PENDING')
+      .filter(
+        (installment) =>
+          installment.status === 'PENDING' || installment.status === 'OVERDUE',
+      )
       .map((installment) =>
         this.prisma.payableInstallment.update({
           where: { id: installment.id },
@@ -868,7 +901,11 @@ export class PayableService {
       differenceNatureId,
       differenceCategoryId,
     } = payInstallmentDto;
-    let { amount, difference } = payInstallmentDto;
+    // O pago é centavo inteiro (01/01/2027): a parcela gravada com fração
+    // baixa pelo valor que a tela mostra, e a sobra de menos de um centavo
+    // não é diferença a lançar
+    let amount = wholeCents(payInstallmentDto.amount);
+    let difference = wholeCentsOrSame(payInstallmentDto.difference);
 
     // Buscar parcela e título associado para validar natureza e categoria
     const installmentData = await this.prisma.payableInstallment.findFirst({

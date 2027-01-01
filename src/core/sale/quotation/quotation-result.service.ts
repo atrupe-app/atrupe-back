@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'nestjs-prisma';
 import * as jspdf from 'jspdf';
 import { PricingParametersService } from '../../pricing/pricing-parameters.service';
+import { ownCostOf } from './item-own-cost';
 
 /** Um recurso do retrato (ORC-10): estimado e, depois, realizado (ORC-9). */
 type ResultResource = {
@@ -190,7 +191,48 @@ export class QuotationResultService {
             id: true,
             description: true,
             finalValue: true,
-            product: { select: { name: true } },
+            linesTotal: true,
+            quantity: true,
+            // O custo do item sem composição (terceirizado e material de
+            // venda direta): o gravado na aprovação ou, antes dela, o de hoje
+            ownCost: true,
+            materialId: true,
+            supplier: { select: { name: true } },
+            product: {
+              select: {
+                name: true,
+                isOutsourced: true,
+                outsourcedCost: true,
+                sector: { select: { name: true } },
+                suppliers: {
+                  take: 1,
+                  orderBy: { name: 'asc' },
+                  select: { name: true },
+                },
+              },
+            },
+            material: {
+              select: {
+                name: true,
+                cost: true,
+                unit: true,
+                sector: { select: { name: true } },
+              },
+            },
+            materialVariation: { select: { cost: true } },
+            items: {
+              select: {
+                unitKind: true,
+                quantity: true,
+                width: true,
+                height: true,
+                length: true,
+                volume: true,
+                weight: true,
+                distance: true,
+                duration: true,
+              },
+            },
             snapshot: { select: { data: true, computedAt: true } },
             lines: {
               orderBy: { createdAt: 'asc' },
@@ -211,6 +253,11 @@ export class QuotationResultService {
     });
     if (!quotation) throw new NotFoundException(QUOTATION_NOT_FOUND);
 
+    // A venda que nunca foi aprovada (em digitação, pendente, vencida ou
+    // recusada): nada foi gravado ainda, o custo do cadastro é o de hoje
+    const stillOpen =
+      !quotation.approvedAt &&
+      !['APPROVED', 'DONE', 'CLOSED'].includes(quotation.status);
     const items = quotation.quotationProduct.map((item) => {
       const snapshot = (item.snapshot?.data ?? null) as Raw | null;
       // As etapas da composição do item, como linhas sem preço próprio: o
@@ -254,19 +301,73 @@ export class QuotationResultService {
             : resourcesOf(line.resolved),
       }));
       const total = item.finalValue ?? 0;
-      const cost = [...stages, ...added].reduce(
-        (sum, line) => sum + line.cost,
-        0,
-      );
+      // O item sem composição que tem custo no cadastro (01/01/2027): o
+      // produto terceirizado e o material de venda direta. Com composição,
+      // vale o retrato. Da aprovação em diante só o valor gravado nela: a
+      // venda antiga, sem ele, continua sem custo em vez de ganhar o de hoje
+      const live = snapshot ? null : ownCostOf(item);
+      const ownCost = snapshot
+        ? null
+        : (item.ownCost ?? (stillOpen ? (live?.cost ?? null) : null));
+      const own =
+        ownCost === null
+          ? null
+          : {
+              kind: live?.kind ?? (item.materialId ? 'MATERIAL' : 'OUTSOURCED'),
+              quantity: live?.quantity ?? (item.quantity || 1),
+              unit: live?.unit ?? 'un',
+            };
+      const sectorName =
+        item.product?.sector?.name ?? item.material?.sector?.name ?? '';
+      const ownLine: ResultLine[] =
+        own && ownCost !== null
+          ? [
+              {
+                id: `own-${item.id}`,
+                kind: 'STAGE',
+                name: sectorName,
+                sector: sectorName,
+                price: null,
+                cost: ownCost,
+                resolvedAt: (
+                  quotation.approvedAt ?? quotation.createdAt
+                ).toISOString(),
+                resolved: [
+                  {
+                    kind: own.kind,
+                    name:
+                      own.kind === 'OUTSOURCED'
+                        ? (item.supplier?.name ??
+                          item.product?.suppliers?.[0]?.name ??
+                          item.product?.name ??
+                          '')
+                        : (item.material?.name ?? ''),
+                    unit: own.unit,
+                    quantity: own.quantity,
+                    unitCost: own.quantity > 0 ? ownCost / own.quantity : null,
+                    cost: ownCost,
+                    // O preço do item fora as linhas acrescentadas: a tela
+                    // reparte o valor do item pela venda de cada recurso
+                    sale: Math.max(0, total - (item.linesTotal ?? 0)),
+                    actualQuantity: null,
+                    actualCost: null,
+                  },
+                ],
+              },
+            ]
+          : [];
+      const lines = [...stages, ...ownLine, ...added];
+      const cost = lines.reduce((sum, line) => sum + line.cost, 0);
       return {
         itemId: item.id,
         name: item.description || item.product?.name || '',
         total,
         cost,
         margin: marginOf(total - cost, total),
-        // Item sem retrato nem linha: o custo dele não é conhecido
-        costKnown: !!snapshot || added.length > 0,
-        lines: [...stages, ...added],
+        // Item sem retrato, sem custo no cadastro e sem linha: o custo dele
+        // não é conhecido
+        costKnown: !!snapshot || lines.length > 0,
+        lines,
       };
     });
 

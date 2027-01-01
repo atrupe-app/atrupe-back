@@ -3117,6 +3117,10 @@ describe('NfeService', () => {
         prisma.productStRule.findMany.mockResolvedValue([]);
       });
 
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
       const comRegime = (
         emitCrt: number,
         extra: Record<string, unknown> = {},
@@ -3336,6 +3340,10 @@ describe('NfeService', () => {
       });
 
       it('envia IBS/CBS quando a Reforma esta ativa para o emissor', async () => {
+        // As alíquotas de IBS/CBS que o sistema conhece são as da fase de
+        // teste de 2026; de 2027 em diante a emissão com a Reforma ativa é
+        // barrada até as novas entrarem (`aliquotasVigentes`).
+        jest.useFakeTimers().setSystemTime(new Date('2026-09-08T12:00:00Z'));
         comRegime(3, { reformaTributariaAtiva: true });
         prisma.productFiscalData.findMany.mockResolvedValue([
           {

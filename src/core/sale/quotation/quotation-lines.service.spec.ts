@@ -55,6 +55,8 @@ describe('QuotationLinesService', () => {
       },
       product: { findFirst: jest.fn() },
       supplier: { findFirst: jest.fn() },
+      // O setor da venda do terceirizado avulso (01/01/2027)
+      companySector: { findFirst: jest.fn() },
     };
     processes = {
       lineQuote: jest.fn().mockResolvedValue({
@@ -800,6 +802,54 @@ describe('QuotationLinesService', () => {
       );
     });
 
+    it('grava o setor da venda escolhido, como no legado (01/01/2027)', async () => {
+      prisma.companySector.findFirst.mockResolvedValue({ id: 'setor-1' });
+
+      await service.addOutsourced(
+        quotationId,
+        { ...dto, sectorId: 'setor-1' } as any,
+        true,
+      );
+
+      // Só vale um setor da empresa do orçamento
+      expect(prisma.companySector.findFirst).toHaveBeenCalledWith({
+        where: { id: 'setor-1', companyId: 'c-1' },
+        select: { id: true },
+      });
+      expect(prisma.quotationProduct.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            lines: { create: expect.objectContaining({ sectorId: 'setor-1' }) },
+          }),
+        }),
+      );
+    });
+
+    it('recusa o setor que não é da empresa', async () => {
+      prisma.companySector.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.addOutsourced(
+          quotationId,
+          { ...dto, sectorId: 'de-outra-empresa' } as any,
+          true,
+        ),
+      ).rejects.toThrow(new NotFoundException('Setor não encontrado'));
+      expect(prisma.quotationProduct.create).not.toHaveBeenCalled();
+    });
+
+    it('a janela de editar recebe o setor gravado', async () => {
+      const item = outsourced();
+      prisma.quotationProduct.findFirst.mockResolvedValue({
+        ...item,
+        lines: [{ ...item.lines[0], sectorId: 'setor-1' }],
+      });
+
+      expect(
+        await service.outsourcedOf(quotationId, itemId, true),
+      ).toMatchObject({ sectorId: 'setor-1' });
+    });
+
     it('abre para editar com o valor por unidade; o custo só com valores', async () => {
       prisma.quotationProduct.findFirst.mockResolvedValue(outsourced());
       expect(await service.outsourcedOf(quotationId, itemId, true)).toEqual({
@@ -827,6 +877,8 @@ describe('QuotationLinesService', () => {
         data: {
           name: 'Instalação da fachada',
           sector: 'Terceirizado · Letras & Cia',
+          // Sem setor no pedido, a linha fica sem setor
+          sectorId: null,
           supplierId: 's-2',
           supplierName: 'Letras & Cia',
           price: 45000,

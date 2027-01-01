@@ -177,6 +177,126 @@ describe('FlowService', () => {
       expect(result.receivables.paidCount).toBe(1);
     });
 
+    /**
+     * A conta vencida cancelada antes de 01/01/2027 ficou com o título
+     * cancelado e a parcela em aberto no banco, e seguia somando em
+     * "A receber", "A pagar" e "Vencido" (canceled-installment.ts).
+     */
+    it('a parcela que ficou em aberto num título cancelado não é prevista, em aberto nem vencida', async () => {
+      const past = new Date();
+      past.setUTCDate(past.getUTCDate() - 10);
+      past.setUTCHours(0, 0, 0, 0);
+      const open = (
+        amount: number,
+        side: 'receivable' | 'payable',
+        titleStatus: string,
+      ) => ({
+        amount,
+        additionalFee: 0,
+        paidAmount: null,
+        status: 'PENDING',
+        dueDate: past,
+        [side]: { status: titleStatus },
+      });
+      prismaMock.receivableInstallment.findMany.mockResolvedValue([
+        open(300, 'receivable', 'CANCELED'),
+        open(700, 'receivable', 'PENDING'),
+      ]);
+      prismaMock.payableInstallment.findMany.mockResolvedValue([
+        open(400, 'payable', 'CANCELED'),
+        open(900, 'payable', 'PENDING'),
+      ]);
+
+      const result = await service.findAllTotals({
+        companyId: 'comp-1',
+        page: '1',
+        limit: '10',
+      });
+
+      expect(result.receivables).toMatchObject({
+        expected: 700,
+        open: 700,
+        overdue: 700,
+        overdueCount: 1,
+      });
+      expect(result.payables).toMatchObject({
+        expected: 900,
+        open: 900,
+        overdue: 900,
+        overdueCount: 1,
+      });
+      // O título vem junto, para a soma saber se ele foi cancelado
+      expect(
+        prismaMock.receivableInstallment.findMany.mock.calls[0][0].include,
+      ).toEqual({ receivable: { select: { status: true } } });
+      expect(
+        prismaMock.payableInstallment.findMany.mock.calls[0][0].include,
+      ).toEqual({ payable: { select: { status: true } } });
+    });
+
+    it('o filtro "Cancelado" traz também a parcela em aberto de título cancelado', async () => {
+      prismaMock.receivableInstallment.findMany.mockResolvedValue([]);
+      prismaMock.payableInstallment.findMany.mockResolvedValue([]);
+
+      await service.findAllTotals({
+        companyId: 'comp-1',
+        status: 'CANCELED',
+        page: '1',
+        limit: '10',
+      } as any);
+
+      const receivables =
+        prismaMock.receivableInstallment.findMany.mock.calls[0][0].where;
+      const payables =
+        prismaMock.payableInstallment.findMany.mock.calls[0][0].where;
+      expect(receivables.status).toBeUndefined();
+      expect(receivables.AND).toContainEqual({
+        OR: [
+          { status: 'CANCELED' },
+          {
+            status: { in: ['PENDING', 'OVERDUE'] },
+            receivable: { status: 'CANCELED' },
+          },
+        ],
+      });
+      expect(payables.AND).toContainEqual({
+        OR: [
+          { status: 'CANCELED' },
+          {
+            status: { in: ['PENDING', 'OVERDUE'] },
+            payable: { status: 'CANCELED' },
+          },
+        ],
+      });
+    });
+
+    it.each(['PENDING', 'OVERDUE'])(
+      'o filtro %s deixa de fora a parcela de título cancelado',
+      async (status) => {
+        prismaMock.receivableInstallment.findMany.mockResolvedValue([]);
+        prismaMock.payableInstallment.findMany.mockResolvedValue([]);
+
+        await service.findAllTotals({
+          companyId: 'comp-1',
+          status,
+          page: '1',
+          limit: '10',
+        } as any);
+
+        const receivables =
+          prismaMock.receivableInstallment.findMany.mock.calls[0][0].where;
+        const payables =
+          prismaMock.payableInstallment.findMany.mock.calls[0][0].where;
+        expect(receivables.status).toBe('PENDING');
+        expect(receivables.AND).toContainEqual({
+          receivable: { status: { not: 'CANCELED' } },
+        });
+        expect(payables.AND).toContainEqual({
+          payable: { status: { not: 'CANCELED' } },
+        });
+      },
+    );
+
     it('should correctly filter by clientId', async () => {
       prismaMock.receivableInstallment.findMany.mockResolvedValue([]);
       prismaMock.payableInstallment.findMany.mockResolvedValue([]);
@@ -328,6 +448,45 @@ describe('FlowService', () => {
       expect(
         result.data[0].transactions.map((row: any) => row.expectedRevenue),
       ).toEqual([6000, 4100, 0]);
+    });
+
+    it('a linha da parcela que ficou em aberto num título cancelado sai como cancelada e sem previsto', async () => {
+      const receivable: any = receivableRow('2026-12-10T03:00:00.000Z', {
+        id: 'i-receber',
+        amount: 5000,
+      });
+      receivable.receivable = {
+        ...receivable.receivable,
+        status: 'CANCELED',
+        installments: [{ ...receivable, receivable: undefined }],
+      };
+      const payable: any = payableRow('2026-12-10T03:00:00.000Z', {
+        id: 'i-pagar',
+        amount: 3000,
+      });
+      payable.payable = {
+        ...payable.payable,
+        status: 'CANCELED',
+        installments: [{ ...payable, payable: undefined }],
+      };
+      prismaMock.receivableInstallment.findMany.mockResolvedValue([receivable]);
+      prismaMock.payableInstallment.findMany.mockResolvedValue([payable]);
+
+      const result: any = await service.findAll({
+        companyId: 'comp-1',
+        dateType: 'dueDate',
+        page: '1',
+        limit: '10',
+        showValues: 'on',
+      });
+
+      expect(result.data[0].expectedRevenue).toBe(0);
+      expect(result.data[0].expectedExpense).toBe(0);
+      expect(
+        result.data[0].transactions.map(
+          (row: any) => row.currentInstallment.status,
+        ),
+      ).toEqual(['CANCELED', 'CANCELED']);
     });
 
     it('should group an installment with a time component on its own day', async () => {

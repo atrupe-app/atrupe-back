@@ -344,3 +344,276 @@ describe('AccountService — conta onde cai', () => {
     );
   });
 });
+
+/**
+ * "Compensar sozinho na data" (Maicol, 01/01/2027): a opção da regra que
+ * recebe e provisiona, em caixa ou banco. O servidor guarda quando ela foi
+ * ligada: só compensa sozinha a parcela cuja data é desse dia em diante.
+ */
+describe('AccountService — compensar sozinho na data', () => {
+  const allFound = () =>
+    jest.fn(async ({ where }: any) => where?.id?.in?.length ?? 0);
+  const rule = (over: Record<string, unknown> = {}) => ({
+    paymentConditionId: 'cond-cartao',
+    acceptIncomes: true,
+    incomeType: 'PROVISION',
+    acceptPayments: false,
+    paymentType: 'PAYSOFF',
+    ...over,
+  });
+
+  function buildCreate() {
+    const create = jest.fn().mockResolvedValue({ id: 'account-1' });
+    const prisma = {
+      paymentCondition: { count: allFound() },
+      company: { count: allFound() },
+      bank: { findFirst: jest.fn().mockResolvedValue({ id: 'bank-card' }) },
+      $transaction: jest.fn((fn) =>
+        fn({
+          bankAccount: { create },
+          bankAccountCashControl: { updateMany: jest.fn() },
+        }),
+      ),
+    };
+    const service = new AccountService(prisma as any, {} as any);
+    const created = () =>
+      create.mock.calls[0][0].data.bankAccountCashControl.createMany.data[0];
+    return { service, created };
+  }
+
+  it('conta nova com a opção ligada: grava a opção e o dia em que foi ligada', async () => {
+    const { service, created } = buildCreate();
+    const before = Date.now();
+    await service.create({
+      companyId: 'company-1',
+      name: 'Banco',
+      kind: 'BANK',
+      bankId: 'bank-1',
+      bankAccountCashControl: [rule({ autoCompensate: true })],
+    } as any);
+    expect(created().autoCompensate).toBe(true);
+    expect(created().autoCompensateSince.getTime()).toBeGreaterThanOrEqual(
+      before,
+    );
+  });
+
+  it('só vale na regra que provisiona o recebimento', async () => {
+    for (const over of [
+      { incomeType: 'PAYSOFF', autoCompensate: true },
+      { acceptIncomes: false, autoCompensate: true },
+      { autoCompensate: false },
+      {},
+    ]) {
+      const { service, created } = buildCreate();
+      await service.create({
+        companyId: 'company-1',
+        name: 'Banco',
+        kind: 'BANK',
+        bankId: 'bank-1',
+        bankAccountCashControl: [rule(over)],
+      } as any);
+      expect(created()).toMatchObject({
+        autoCompensate: false,
+        autoCompensateSince: null,
+      });
+    }
+  });
+
+  it('a operadora de cartão não compensa sozinha: ela se acerta pela liquidação', async () => {
+    const { service, created } = buildCreate();
+    await service.create({
+      companyId: 'company-1',
+      name: 'Cartões',
+      kind: 'CARD',
+      bankAccountCashControl: [rule({ autoCompensate: true })],
+    } as any);
+    expect(created()).toMatchObject({
+      autoCompensate: false,
+      autoCompensateSince: null,
+    });
+  });
+
+  function buildUpdate(
+    stored: Record<string, unknown>,
+    owner: Record<string, unknown> = {},
+  ) {
+    const ruleUpdate = jest.fn().mockResolvedValue({});
+    const createMany = jest.fn().mockResolvedValue({});
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const existing = {
+      id: 'rule-1',
+      paymentConditionId: 'cond-cartao',
+      ...stored,
+    };
+    const tx = {
+      bankAccount: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'account-1',
+          bankAccountCashControl: [existing],
+        }),
+        update: jest.fn().mockResolvedValue({ id: 'account-1' }),
+      },
+      bankAccountCashControl: {
+        findMany: jest.fn().mockResolvedValue([existing]),
+        update: ruleUpdate,
+        createMany,
+        updateMany,
+      },
+    };
+    const prisma = {
+      bankAccount: {
+        findUnique: jest.fn().mockResolvedValue({
+          companyId: 'company-1',
+          kind: 'BANK',
+          cashControl: false,
+          openingDate: null,
+          openingBalance: 0,
+          ...owner,
+        }),
+        findFirst: jest.fn().mockResolvedValue({ id: 'account-2' }),
+      },
+      paymentCondition: { count: allFound() },
+      company: { count: allFound() },
+      $transaction: jest.fn((fn) => fn(tx)),
+    };
+    const service = new AccountService(prisma as any, {} as any);
+    return { service, ruleUpdate, createMany, updateMany };
+  }
+
+  const since = new Date('2026-12-10T13:00:00.000Z');
+
+  it('ligar a opção numa regra que já existia marca o dia de hoje', async () => {
+    const { service, ruleUpdate } = buildUpdate({
+      autoCompensate: false,
+      autoCompensateSince: null,
+    });
+    const before = Date.now();
+    await service.update('account-1', {
+      bankAccountCashControl: [rule({ id: 'rule-1', autoCompensate: true })],
+    } as any);
+    const { data } = ruleUpdate.mock.calls[0][0];
+    expect(data.autoCompensate).toBe(true);
+    expect(data.autoCompensateSince.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('a regra que já estava ligada mantém o dia em que foi ligada', async () => {
+    const { service, ruleUpdate } = buildUpdate({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+    await service.update('account-1', {
+      bankAccountCashControl: [rule({ id: 'rule-1', autoCompensate: true })],
+    } as any);
+    expect(ruleUpdate.mock.calls[0][0].data).toMatchObject({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+  });
+
+  it('a tela antiga, que não manda o campo, não desliga a opção', async () => {
+    const { service, ruleUpdate } = buildUpdate({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+    await service.update('account-1', {
+      bankAccountCashControl: [rule({ id: 'rule-1' })],
+    } as any);
+    expect(ruleUpdate.mock.calls[0][0].data).toMatchObject({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+  });
+
+  it('corpo que traz só parte da regra: vale o que está gravado, e a opção fica', async () => {
+    // A regra gravada provisiona; o corpo não diz como ela recebe
+    const { service, ruleUpdate } = buildUpdate({
+      acceptIncomes: true,
+      incomeType: 'PROVISION',
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+    await service.update('account-1', {
+      bankAccountCashControl: [
+        { id: 'rule-1', paymentConditionId: 'cond-cartao', isDefault: true },
+      ],
+    } as any);
+    expect(ruleUpdate.mock.calls[0][0].data).toMatchObject({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+  });
+
+  it('corpo parcial numa regra gravada que compensa na baixa: a opção não liga', async () => {
+    const { service, ruleUpdate } = buildUpdate({
+      acceptIncomes: true,
+      incomeType: 'PAYSOFF',
+      autoCompensate: false,
+      autoCompensateSince: null,
+    });
+    await service.update('account-1', {
+      bankAccountCashControl: [
+        {
+          id: 'rule-1',
+          paymentConditionId: 'cond-cartao',
+          autoCompensate: true,
+        },
+      ],
+    } as any);
+    expect(ruleUpdate.mock.calls[0][0].data).toMatchObject({
+      autoCompensate: false,
+      autoCompensateSince: null,
+    });
+  });
+
+  it('desligar, ou deixar de provisionar, tira a opção e o dia', async () => {
+    for (const over of [
+      { autoCompensate: false },
+      { incomeType: 'PAYSOFF', autoCompensate: true },
+      { incomeType: 'PAYSOFF' },
+    ]) {
+      const { service, ruleUpdate } = buildUpdate({
+        autoCompensate: true,
+        autoCompensateSince: since,
+      });
+      await service.update('account-1', {
+        bankAccountCashControl: [rule({ id: 'rule-1', ...over })],
+      } as any);
+      expect(ruleUpdate.mock.calls[0][0].data).toMatchObject({
+        autoCompensate: false,
+        autoCompensateSince: null,
+      });
+    }
+  });
+
+  it('regra nova numa conta que já existe', async () => {
+    const { service, createMany } = buildUpdate({});
+    await service.update('account-1', {
+      bankAccountCashControl: [rule({ autoCompensate: true })],
+    } as any);
+    const [created] = createMany.mock.calls[0][0].data;
+    expect(created.autoCompensate).toBe(true);
+    expect(created.autoCompensateSince).toBeInstanceOf(Date);
+  });
+
+  it('a conta que vira operadora de cartão perde a opção em todas as regras', async () => {
+    const { service, updateMany } = buildUpdate({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+    await service.update('account-1', { kind: 'CARD' } as any);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { bankAccountId: 'account-1', autoCompensate: true },
+      data: { autoCompensate: false, autoCompensateSince: null },
+    });
+  });
+
+  it('a conta de banco que só muda de nome não mexe na opção', async () => {
+    const { service, updateMany, ruleUpdate } = buildUpdate({
+      autoCompensate: true,
+      autoCompensateSince: since,
+    });
+    await service.update('account-1', { name: 'Banco novo' } as any);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(ruleUpdate).not.toHaveBeenCalled();
+  });
+});

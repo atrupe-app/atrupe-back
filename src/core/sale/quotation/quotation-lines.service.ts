@@ -347,6 +347,16 @@ export class QuotationLinesService {
       select: { id: true, name: true },
     });
     if (!supplier) throw new NotFoundException('Fornecedor não encontrado');
+    // O setor da venda, um dos da empresa (01/01/2027)
+    let sectorId: string | null = null;
+    if (dto.sectorId) {
+      const sector = await this.prisma.companySector.findFirst({
+        where: { id: dto.sectorId, companyId },
+        select: { id: true },
+      });
+      if (!sector) throw new NotFoundException('Setor não encontrado');
+      sectorId = sector.id;
+    }
     const markup = await this.settings.outsourcedMarkupOf(companyId);
     const suggestedPrice = outsourcedPrice(dto.cost, markup);
     // O preço digitado só vale de quem vê valores; os outros gravam o sugerido
@@ -362,6 +372,7 @@ export class QuotationLinesService {
       line: {
         name: name!,
         sector: `Terceirizado · ${supplier.name}`,
+        sectorId,
         supplierId: supplier.id,
         supplierName: supplier.name,
         price: unitPrice * quantity,
@@ -387,6 +398,7 @@ export class QuotationLinesService {
         lines: {
           select: {
             id: true,
+            sectorId: true,
             supplierId: true,
             supplierName: true,
             price: true,
@@ -408,6 +420,7 @@ export class QuotationLinesService {
     const quantity = item.quantity || 1;
     return {
       name: item.description,
+      sectorId: line.sectorId,
       supplierId: line.supplierId,
       supplierName: line.supplierName,
       quantity,

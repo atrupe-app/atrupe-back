@@ -1165,7 +1165,21 @@ describe('NfseService', () => {
       expect(valores).not.toHaveProperty('IBSCBS');
     });
 
+    /**
+     * As alíquotas de IBS/CBS que o sistema conhece são as da fase de teste
+     * de 2026. De 2027 em diante a emissão com valores é barrada até as
+     * alíquotas novas entrarem (`aliquotasVigentes`), então os testes que
+     * conferem os valores enviados rodam com o relógio em 2026.
+     */
+    const naFaseDe2026 = () =>
+      jest.useFakeTimers().setSystemTime(new Date('2026-09-08T12:00:00Z'));
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
     it('envia os valores de IBS/CBS quando o emissor habilita', async () => {
+      naFaseDe2026();
       const configBase = await mockInvoicyService.getConfig();
       mockInvoicyService.getConfig.mockResolvedValue({
         ...configBase,
@@ -1202,6 +1216,7 @@ describe('NfseService', () => {
      * booleano único produziria a combinação errada.
      */
     it('separa IBS e CBS conforme o regime de apuração do Simples', async () => {
+      naFaseDe2026();
       const configBase = await mockInvoicyService.getConfig();
       mockInvoicyService.getConfig.mockResolvedValue({
         ...configBase,
@@ -1230,6 +1245,7 @@ describe('NfseService', () => {
     });
 
     it('usa os campos regulares quando o optante apura tudo pelo regime regular', async () => {
+      naFaseDe2026();
       const configBase = await mockInvoicyService.getConfig();
       mockInvoicyService.getConfig.mockResolvedValue({
         ...configBase,

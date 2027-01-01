@@ -595,6 +595,141 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
       expect(flat.pagination.totalRecords).toBe(2);
     });
 
+    it('comissões ordenadas pela data da venda seguem o calendário: 20/11 vem antes de 02/12', async () => {
+      // A data da linha é um texto dd/MM/aaaa: ordenando o texto, 02/12 e
+      // 05/12 vinham antes de 20/11 (achado de 01/01/2027)
+      const { service } = build([
+        order('dia-05-dez', '2026-12-05T13:00:00Z'),
+        order('dia-20-nov', '2026-11-20T13:00:00Z'),
+        order('dia-02-dez', '2026-12-02T13:00:00Z'),
+      ]);
+      const tableData: any = await service.getCommissionTable('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-12-31',
+        commissionType: 'sold_value',
+        groupBy: 'none',
+        orderBy: 'saleDate',
+      } as any);
+      expect(tableData.records.map((record: any) => record.saleDate)).toEqual([
+        '20/11/2026',
+        '02/12/2026',
+        '05/12/2026',
+      ]);
+    });
+
+    /**
+     * Conversão e Clientes inativos contavam a venda cancelada como venda e
+     * somavam o valor dos itens, sem o desconto: os números não batiam com
+     * o resumo de vendas da mesma tela (achado de 01/01/2027).
+     */
+    describe('a venda cancelada não é venda fechada nem compra', () => {
+      const sale = (id: string, overrides: Record<string, unknown> = {}) => ({
+        id,
+        companyId: 'c1',
+        isActive: true,
+        status: 'APPROVED',
+        clientId: 'cli-1',
+        sellerId: 'vend-1',
+        createdAt: at('2026-12-02T13:00:00Z'),
+        approvedAt: at('2026-12-04T13:00:00Z'),
+        totalValue: 1000,
+        deliveryInfo: { value: null },
+        quotationPayment: {
+          discountTotal: 100,
+          downPaymentAdditionalFee: 0,
+          commission: null,
+          quotationInstallment: [],
+        },
+        order: { status: 'IN_PRODUCTION' },
+        contactSource: { id: 'origem-1', name: 'Indicação' },
+        seller: { id: 'vend-1', name: 'Vendedor' },
+        description: 'Fachada',
+        quotationNumber: 7,
+        series: { code: 'VD' },
+        ...overrides,
+      });
+
+      it('conversão: só a venda de pé conta como aprovada, pelo valor com o desconto', async () => {
+        const { service, prisma } = build();
+        prisma.quotation = table([
+          sale('fechada'),
+          sale('cancelada', { order: { status: 'CANCELED' } }),
+          sale('em-aberto', {
+            status: 'PENDING',
+            approvedAt: null,
+            order: null,
+          }),
+        ]);
+        const result = await service.getConversion('c1', december as any);
+        for (const row of [result.byOrigin[0], result.bySeller[0]]) {
+          expect(row).toMatchObject({
+            quotations: 3,
+            approved: 1,
+            // 1.000 de itens − 100 de desconto, uma vez só
+            value: 900,
+            rate: 33.3,
+            averageDays: 2,
+          });
+        }
+      });
+
+      it('clientes inativos: a cancelada não conta como compra nem como última compra, e o total leva o desconto', async () => {
+        const { service, prisma } = build();
+        const sales = [
+          sale('de-junho', { approvedAt: at('2026-06-10T13:00:00Z') }),
+          sale('de-maio', { approvedAt: at('2026-05-10T13:00:00Z') }),
+          // Seria a última compra, mas foi cancelada
+          sale('cancelada-de-julho', {
+            approvedAt: at('2026-07-20T13:00:00Z'),
+            order: { status: 'CANCELED' },
+          }),
+          // Quem só teve venda cancelada nunca comprou: não entra
+          sale('unica-e-cancelada', {
+            clientId: 'cli-2',
+            approvedAt: at('2026-06-01T13:00:00Z'),
+            order: { status: 'CANCELED' },
+          }),
+        ];
+        prisma.quotation = {
+          ...table(sales),
+          groupBy: jest.fn((args: any) => {
+            const rows = sales.filter((row) => matches(row, args.where));
+            const clients = [...new Set(rows.map((row) => row.clientId))];
+            return Promise.resolve(
+              clients.map((clientId) => {
+                const own = rows.filter((row) => row.clientId === clientId);
+                return {
+                  clientId,
+                  _max: {
+                    approvedAt: new Date(
+                      Math.max(...own.map((row) => row.approvedAt.getTime())),
+                    ),
+                  },
+                  _count: { _all: own.length },
+                };
+              }),
+            );
+          }),
+        };
+        prisma.client = table([
+          { id: 'cli-1', name: 'Cliente', mobile: null, phone: null },
+          { id: 'cli-2', name: 'Outro', mobile: null, phone: null },
+        ]);
+
+        const result = await service.getInactiveClients('c1', 90);
+
+        expect(result.clients).toHaveLength(1);
+        expect(result.clients[0]).toMatchObject({
+          id: 'cli-1',
+          purchases: 2,
+          // Duas compras de 900 (1.000 − 100 de desconto)
+          total: 1800,
+          lastPurchaseAt: '2026-06-10T13:00:00.000Z',
+          lastQuotation: { id: 'de-junho', value: 900 },
+        });
+      });
+    });
+
     /**
      * Os dias e os meses dos gráficos de vendas são os de Brasília, os
      * mesmos do filtro (achado 22): pelo relógio do servidor, o gráfico por
@@ -692,6 +827,96 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
         } as any);
         expect(result.records[0].approvedDate).toBe('30/06/2026');
       });
+    });
+
+    it('resultado por setor: com a trava, o custo e o que sobra de cada setor (01/01/2027)', async () => {
+      const { service, prisma } = build(orders);
+      const sector = (id: string, name: string, isActive = true) => ({
+        id,
+        name,
+        icon: null,
+        color: null,
+        isActive,
+      });
+      prisma.companySector.findMany.mockResolvedValue([
+        sector('serr', 'Serralheria'),
+        sector('cnc', 'CNC'),
+        sector('inat', 'Inativo', false),
+      ]);
+      prisma.quotationProduct.findMany.mockResolvedValue([
+        // Vendido pela Serralheria, com uma etapa da CNC
+        {
+          finalValue: 100000,
+          items: [{ totalValue: 100000, productItem: { sectorId: 'serr' } }],
+          product: { sectorId: 'serr' },
+          snapshot: {
+            data: {
+              stages: [
+                {
+                  sectorId: 'serr',
+                  sale: 60000,
+                  cost: 30000,
+                  // Metade da venda da etapa é chapa de ACM
+                  lines: [
+                    { kind: 'LABOR', sale: 30000, cost: 10000 },
+                    { kind: 'MATERIAL', sale: 30000, cost: 20000 },
+                  ],
+                },
+                { sectorId: 'cnc', sale: 40000, cost: 15000 },
+              ],
+            },
+          },
+          lines: [],
+        },
+        // Terceirizado avulso sem setor: entra no total, em nenhum setor
+        {
+          finalValue: 15000,
+          items: [],
+          lines: [{ kind: 'LOOSE', price: 15000, cost: 10000 }],
+        },
+      ]);
+
+      const withCost = await service.getSectorResults('c1', december as any, {
+        withCost: true,
+      });
+      expect(
+        withCost.sectors.map((s) => [s.name, s.value, s.cost, s.result]),
+      ).toEqual([
+        ['Serralheria', 60000, 30000, 30000],
+        ['CNC', 40000, 15000, 25000],
+      ]);
+      expect(withCost).toMatchObject({
+        generalTotal: 115000,
+        generalCost: 55000,
+        generalResult: 60000,
+        // O material e o terceirizado de todas as vendas, com ou sem setor
+        generalWork: { value: 70000, cost: 25000 },
+        generalMaterial: { value: 30000, cost: 20000 },
+        generalOutsourced: { value: 15000, cost: 10000 },
+      });
+      // Como no legado: o material à parte do trabalho do setor
+      expect(withCost.sectors[0]).toMatchObject({
+        name: 'Serralheria',
+        work: { value: 30000, cost: 10000 },
+        material: { value: 30000, cost: 20000 },
+        outsourced: { value: 0, cost: 0 },
+      });
+      expect(withCost.sectors[1]).toMatchObject({
+        name: 'CNC',
+        work: { value: 40000, cost: 15000 },
+        material: { value: 0, cost: 0 },
+      });
+
+      // Sem a trava, o relatório de sempre: só o valor vendido
+      const plain = await service.getSectorResults('c1', december as any);
+      expect(plain.sectors[0]).toEqual({
+        id: 'serr',
+        name: 'Serralheria',
+        icon: '',
+        value: 60000,
+        isActive: true,
+      });
+      expect(plain).not.toHaveProperty('generalCost');
     });
 
     it('resultado por setor: só a venda que não foi cancelada', async () => {

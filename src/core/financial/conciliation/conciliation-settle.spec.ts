@@ -581,6 +581,50 @@ describe('ConciliationService.openInstallments', () => {
     expect(result.items[0]).toMatchObject({ amount: 10300, difference: 0 });
   });
 
+  /**
+   * O vencimento é um dia de calendário (calendar-day.ts). A despesa fixa
+   * lançada em lote, a folha e a fatura do cartão gravam a data sem hora
+   * (meia-noite UTC), e pelo fuso de Brasília ela saía um dia antes.
+   */
+  it('o vencimento gravado sem hora sai no próprio dia, e não na véspera', async () => {
+    const row = (id: string, dueDate: string) => ({
+      id,
+      amount: 5000,
+      dueDate: new Date(dueDate),
+      installmentNumber: 1,
+      payable: { description: id, installmentQty: 1, supplier: null },
+    });
+    const prisma: any = {
+      bankStatementLine: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'l1',
+          bankAccountId: 'a',
+          date: new Date('2026-12-14T00:00:00Z'),
+          amount: -5000,
+        }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      payableInstallment: {
+        findMany: jest.fn().mockResolvedValue([
+          // Despesa fixa lançada em lote: meia-noite UTC
+          row('sem-hora', '2026-12-14T00:00:00.000Z'),
+          // Conta criada pela tela: meia-noite de Brasília
+          row('pela-tela', '2026-12-14T03:00:00.000Z'),
+          // Conta criada pela tela às 22h de Brasília do dia 14
+          row('de-noite', '2026-12-15T01:00:00.000Z'),
+        ]),
+      },
+      subCategory: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const service = new ConciliationService(prisma, {} as any, {} as any);
+    const result = await service.openInstallments('c1', 'l1');
+    const dueOf = (id: string) =>
+      result.items.find((item) => item.id === id)?.dueDate;
+    expect(dueOf('sem-hora')).toBe('2026-12-14');
+    expect(dueOf('pela-tela')).toBe('2026-12-14');
+    expect(dueOf('de-noite')).toBe('2026-12-14');
+  });
+
   it('a busca por valor filtra pelo valor exato', async () => {
     const prisma: any = {
       bankStatementLine: {

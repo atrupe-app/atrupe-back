@@ -7,7 +7,24 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { resolveCardFee } from './card-fee';
+import {
+  DEPOSIT_ABOVE_RECEIVED,
+  DEPOSIT_REQUIRED,
+  cardFeeDescription,
+  postCardFee,
+  resolveCardFee,
+  splitFee,
+} from './card-fee';
+import {
+  autoCompensateCovers,
+  autoCompensateDay,
+  autoCompensateSinceBR,
+} from './auto-compensate-day';
+import {
+  allSettledNote,
+  autoNotCoveredNote,
+  autoProvisionedNote,
+} from './settlement-notes';
 import {
   differenceDescriptionOf,
   undoBaixaExtras,
@@ -18,7 +35,9 @@ import {
   calendarDayParts,
   todayKey,
 } from '../utils/calendar-day';
+import { isCanceledInstallment } from '../utils/canceled-installment';
 import { installmentValueOf, receiptValueOf } from '../utils/installment-value';
+import { wholeCents, wholeCentsOrSame } from '../utils/whole-cents';
 import {
   installmentListWhere,
   titleCompanyWhere,
@@ -108,6 +127,10 @@ export const HOLD_RELEASE_ADMIN_ONLY =
   'Só quem tem a permissão "Liberar sem pagamento" libera a venda sem o pagamento antecipado. Peça ao administrador, ou faça a baixa do título quando o cliente pagar.';
 export const HOLD_RECEIVABLE_ONLY =
   'Este título não libera nenhuma venda pendente: a liberação sem pagamento é só nos títulos marcados ⚠️ Pendência.';
+
+/** A parcela que outra baixa pegou antes (a tela estava desatualizada). */
+export const INSTALLMENT_NOT_OPEN =
+  'Esta parcela não está mais em aberto. Atualize a tela e tente de novo.';
 
 @Injectable()
 export class ReceivableService {
@@ -441,8 +464,29 @@ export class ReceivableService {
             {}),
           ...beforeCalendarDayWhere('dueDate', todayKey()).dueDate,
         };
+      } else if (status === 'CANCELED') {
+        // Junto com a que ficou em aberto num título cancelado
+        // (canceled-installment.ts)
+        filters.AND = [
+          ...((filters.AND as Prisma.ReceivableInstallmentWhereInput[]) ?? []),
+          {
+            OR: [
+              { status: 'CANCELED' },
+              {
+                status: { in: ['PENDING', 'OVERDUE'] },
+                receivable: { status: 'CANCELED' },
+              },
+            ],
+          },
+        ];
       } else {
         filters.status = status as any;
+      }
+      // Em aberto ou atrasada, só a de título que não foi cancelado
+      if (status === 'OVERDUE' || status === 'PENDING') {
+        Object.assign(filters.receivable as Prisma.ReceivableWhereInput, {
+          status: { not: 'CANCELED' },
+        });
       }
     }
 
@@ -591,7 +635,12 @@ export class ReceivableService {
               ? {
                   id: currentInst.id,
                   installmentNumber: currentInst.installmentNumber || 1,
-                  status: this.getActualStatus(currentInst),
+                  status: isCanceledInstallment(
+                    currentInst.status,
+                    inst.receivable?.status,
+                  )
+                    ? 'CANCELED'
+                    : this.getActualStatus(currentInst),
                   value: currentInst.amount || 0,
                   additionalFee: currentInst.additionalFee || 0,
                   dueDate: currentInst.dueDate || null,
@@ -821,9 +870,15 @@ export class ReceivableService {
         );
       }
 
-      // Atualiza o status de todas as parcelas com status "PENDING" para "CANCELED"
+      // Cancela as parcelas em aberto. O `findOne` devolve a vencida como
+      // OVERDUE: olhando só PENDING, ela seguia em aberto no banco com o
+      // título já cancelado, e continuava nos totais do fluxo
       const updates = receivable.installments
-        .filter((installment) => installment.status === 'PENDING')
+        .filter(
+          (installment) =>
+            installment.status === 'PENDING' ||
+            installment.status === 'OVERDUE',
+        )
         .map((installment) =>
           this.prisma.receivableInstallment.update({
             where: { id: installment.id },
@@ -980,16 +1035,22 @@ export class ReceivableService {
     payInstallmentDto: PayInstallmentDto,
     userId?: string,
     userName?: string,
+    // `batch`: a parcela faz parte da baixa de todas as parcelas do título,
+    // que escreve uma nota só para o conjunto
+    options: { batch?: boolean } = {},
   ) {
     const {
       paymentConditionId,
       bankAccountId,
-      amount,
       paidDate,
-      difference,
       differenceNatureId,
       differenceCategoryId,
     } = payInstallmentDto;
+    // O recebido é centavo inteiro (01/01/2027): a parcela gravada com
+    // fração (R$ 91,354437) baixa pelos R$ 91,35 que a tela mostra, e a
+    // sobra de R$ 0,004 não é diferença a lançar
+    const amount = wholeCents(payInstallmentDto.amount);
+    const difference = wholeCentsOrSame(payInstallmentDto.difference);
 
     // Buscar parcela e título associado para validar natureza e categoria
     const installmentData = await this.prisma.receivableInstallment.findFirst({
@@ -1122,10 +1183,25 @@ export class ReceivableService {
           data['paidDate'] = new Date(paidDate);
         }
 
-        const installment = await tx.receivableInstallment.update({
-          where: { id: installmentId },
-          data,
-        });
+        // Na baixa de todas as parcelas, só quem pega a parcela ainda em
+        // aberto a baixa: dois cliques ao mesmo tempo não lançam em dobro
+        if (options.batch) {
+          const claimed = await tx.receivableInstallment.updateMany({
+            where: { id: installmentId, status: 'PENDING' },
+            data: data as Prisma.ReceivableInstallmentUncheckedUpdateManyInput,
+          });
+          if (!claimed.count) {
+            throw new BadRequestException(INSTALLMENT_NOT_OPEN);
+          }
+        }
+        const installment = options.batch
+          ? await tx.receivableInstallment.findUniqueOrThrow({
+              where: { id: installmentId },
+            })
+          : await tx.receivableInstallment.update({
+              where: { id: installmentId },
+              data,
+            });
 
         // Criar lançamento para diferença se necessário
         if (difference && difference !== 0) {
@@ -1396,6 +1472,35 @@ export class ReceivableService {
       // A baixa do título "⚠️ Pendência" libera a venda (PA-6)
       await releaseHeldSales(this.moduleRef, this.prisma, [installmentId]);
 
+      // A provisionada que vai virar paga sozinha na data (01/01/2027): o
+      // que o sistema fará sozinho fica explicado nas Observações do título.
+      // A que tem data de antes de a opção ser ligada não entra, e a nota
+      // diz isso
+      if (
+        !options.batch &&
+        bankAccountData.incomeType === 'PROVISION' &&
+        bankAccountData.autoCompensate
+      ) {
+        const explained = {
+          installmentNumber: updatedInstallment.installmentNumber,
+          method: updatedInstallment.paymentCondition?.name ?? '',
+          account: updatedInstallment.bankAccount?.name ?? '',
+        };
+        await this.appendTitleNote(result.receivableId, () =>
+          autoCompensateCovers(
+            autoCompensateDay(updatedInstallment),
+            bankAccountData.autoCompensateSince,
+          )
+            ? autoProvisionedNote(explained)
+            : autoNotCoveredNote({
+                ...explained,
+                since: autoCompensateSinceBR(
+                  bankAccountData.autoCompensateSince,
+                ),
+              }),
+        );
+      }
+
       return {
         message: 'Parcela paga com sucesso.',
         installment: {
@@ -1413,6 +1518,222 @@ export class ReceivableService {
       this.logger.error('Erro ao pagar parcela', error.stack);
       throw new BadRequestException(error.message);
     }
+  }
+
+  /**
+   * Uma nota do sistema nas Observações do título. Nunca derruba a baixa,
+   * que já está gravada quando a nota é escrita: por isso o texto é montado
+   * aqui dentro (`note`), e o que falhar ao montá-lo só fica no registro.
+   */
+  private async appendTitleNote(
+    receivableId: string,
+    note: () => string | Promise<string>,
+  ) {
+    try {
+      const text = await note();
+      const title = await this.prisma.receivable.findUnique({
+        where: { id: receivableId },
+        select: { notes: true },
+      });
+      await this.prisma.receivable.update({
+        where: { id: receivableId },
+        data: {
+          notes: FinancialNotesUtil.appendNote(title?.notes ?? null, text),
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Nota não gravada nas observações do título ${receivableId}: ${error?.message}`,
+      );
+    }
+  }
+
+  /**
+   * O cartão parcelado (Maicol, 01/01/2027): o cliente passa o cartão uma
+   * vez só, e a baixa de uma parcela leva junto as outras parcelas em aberto
+   * do título. Cada uma é baixada pela regra de sempre (`payInstallment`):
+   * na conta que provisiona, ficam provisionadas; na que compensa na baixa,
+   * ficam pagas, e a taxa da operadora (o total recebido menos o total que
+   * caiu na conta) é repartida entre elas. Nenhuma fica em aberto para
+   * vencer, e as Observações do título explicam o que aconteceu.
+   *
+   * `amount` é a soma das parcelas em aberto e `deposited`, o total que
+   * caiu na conta. Diferença (juros, desconto) não entra: é de uma parcela.
+   */
+  async payAllOpenInstallments(
+    installmentId: string,
+    dto: PayInstallmentDto,
+    userId?: string,
+    userName?: string,
+  ) {
+    if (
+      (dto.difference != null && Number(dto.difference) !== 0) ||
+      dto.differenceNatureId ||
+      dto.differenceCategoryId
+    ) {
+      throw new BadRequestException(
+        'Para baixar todas as parcelas de uma vez, o valor recebido precisa ser o total delas. Com diferença a lançar, baixe uma parcela por vez.',
+      );
+    }
+
+    const clicked = await this.prisma.receivableInstallment.findFirst({
+      where: { id: installmentId },
+      select: { receivableId: true },
+    });
+    if (!clicked) throw new NotFoundException('Parcela não encontrada.');
+
+    // PENDING cobre a vencida: o vencido é calculado nas consultas
+    const open = await this.prisma.receivableInstallment.findMany({
+      where: { receivableId: clicked.receivableId, status: 'PENDING' },
+      orderBy: { installmentNumber: 'asc' },
+      select: {
+        id: true,
+        installmentNumber: true,
+        amount: true,
+        additionalFee: true,
+        dueDate: true,
+      },
+    });
+    if (!open.some((row) => row.id === installmentId)) {
+      throw new BadRequestException(INSTALLMENT_NOT_OPEN);
+    }
+
+    const values = open.map((row) => wholeCents(installmentValueOf(row)));
+    const total = values.reduce((sum, value) => sum + value, 0);
+    if (values.some((value) => !(value > 0))) {
+      throw new BadRequestException(
+        'Este título tem parcela em aberto sem valor: baixe uma parcela por vez.',
+      );
+    }
+    // A tela mostrou a soma das parcelas em aberto: se ela mudou (outra
+    // pessoa baixou ou editou uma parcela), nada é baixado às cegas
+    if (wholeCents(dto.amount) !== total) {
+      throw new BadRequestException(
+        'As parcelas em aberto deste título mudaram. Atualize a tela e tente de novo.',
+      );
+    }
+
+    const deposited = wholeCentsOrSame(dto.deposited);
+    if (deposited != null && !(deposited > 0)) {
+      throw new BadRequestException(DEPOSIT_REQUIRED);
+    }
+    if (deposited != null && deposited > total) {
+      throw new BadRequestException(DEPOSIT_ABOVE_RECEIVED);
+    }
+    const fees =
+      deposited != null && deposited < total
+        ? splitFee(total - deposited, values)
+        : null;
+    if (fees?.some((fee, index) => !(values[index] - fee > 0))) {
+      throw new BadRequestException(
+        'O valor que caiu na conta é baixo demais para repartir a taxa entre as parcelas: baixe uma parcela por vez.',
+      );
+    }
+
+    const single = {
+      paidDate: dto.paidDate,
+      paymentConditionId: dto.paymentConditionId,
+      bankAccountId: dto.bankAccountId,
+    };
+    // Só esta parcela está em aberto: é a baixa de sempre
+    if (open.length === 1) {
+      return this.payInstallment(
+        installmentId,
+        {
+          ...single,
+          amount: total,
+          ...(deposited != null
+            ? { deposited, feeSupplierId: dto.feeSupplierId }
+            : {}),
+        },
+        userId,
+        userName,
+      );
+    }
+
+    let done = 0;
+    let clickedResult: Awaited<ReturnType<typeof this.payInstallment>> | null =
+      null;
+    for (const [index, row] of open.entries()) {
+      try {
+        const paid = await this.payInstallment(
+          row.id,
+          {
+            ...single,
+            amount: values[index],
+            ...(fees
+              ? {
+                  deposited: values[index] - fees[index],
+                  feeSupplierId: dto.feeSupplierId,
+                }
+              : {}),
+          },
+          userId,
+          userName,
+          { batch: true },
+        );
+        if (row.id === installmentId) clickedResult = paid;
+        done += 1;
+      } catch (error) {
+        // A primeira recusa acontece antes de qualquer escrita: vale a
+        // mensagem dela. Depois disso, a pessoa precisa saber o que entrou
+        if (!done) throw error;
+        throw new BadRequestException(
+          `Foram baixadas ${done} de ${open.length} parcelas. A parcela ${row.installmentNumber} não foi baixada: ${error?.message}`,
+        );
+      }
+    }
+
+    await this.appendTitleNote(clicked.receivableId, async () => {
+      const rule = await this.prisma.bankAccountCashControl.findFirst({
+        where: {
+          bankAccountId: dto.bankAccountId,
+          paymentCondition: { id: dto.paymentConditionId },
+        },
+        select: {
+          incomeType: true,
+          autoCompensate: true,
+          autoCompensateSince: true,
+          paymentCondition: { select: { name: true } },
+          bankAccount: { select: { name: true } },
+        },
+      });
+      const provisioned = rule?.incomeType === 'PROVISION';
+      // As parcelas com data de antes de a opção ser ligada: essas o
+      // sistema não compensa sozinho, e a nota diz quais são
+      const notCovered =
+        provisioned && rule?.autoCompensate
+          ? open
+              .filter(
+                (row) =>
+                  !autoCompensateCovers(
+                    autoCompensateDay({
+                      dueDate: row.dueDate,
+                      provisionDate: new Date(dto.paidDate),
+                    }),
+                    rule.autoCompensateSince,
+                  ),
+              )
+              .map((row) => row.installmentNumber)
+          : [];
+      return allSettledNote({
+        count: open.length,
+        method: rule?.paymentCondition?.name ?? '',
+        account: rule?.bankAccount?.name ?? '',
+        day: calendarDateBR(new Date(dto.paidDate)),
+        provisioned,
+        autoCompensate: !!rule?.autoCompensate,
+        fee: !provisioned && fees ? total - deposited : 0,
+        since: autoCompensateSinceBR(rule?.autoCompensateSince),
+        notCovered,
+      });
+    });
+
+    return {
+      ...clickedResult,
+      message: `${open.length} parcelas baixadas com sucesso.`,
+      settled: open.length,
+    };
   }
 
   async compensateInstallment(
@@ -1503,56 +1824,19 @@ export class ReceivableService {
         });
 
       if (fee) {
-        const description = `Taxa ${installment.paymentCondition?.name ?? 'da operadora'} - ${installment.receivable?.description || 'Sem descrição'}`;
-        const feePayable = await tx.payable.create({
-          data: {
-            referenceDate: new Date(paidDateFormatted),
-            description,
-            // A parcela que criou este título: sai junto no desfazer
-            fromInstallmentId: installmentId,
-            companyId: installment.receivable.companyId,
-            supplierId: fee.supplierId,
-            natureId: fee.natureId,
-            subCategoryId: fee.subCategoryId,
-            totalAmount: fee.amount,
-            totalValue: fee.amount,
-            installmentQty: 1,
-            status: 'PAID',
-          },
+        await postCardFee(tx, {
+          fee,
+          installmentId,
+          companyId: installment.receivable.companyId,
+          description: cardFeeDescription(
+            installment.paymentCondition?.name,
+            installment.receivable?.description,
+          ),
+          date: new Date(paidDateFormatted),
+          paymentConditionId: installment.paymentConditionId,
+          bankAccountId,
+          register: openCashRegister,
         });
-        const feeInstallment = await tx.payableInstallment.create({
-          data: {
-            payableId: feePayable.id,
-            installmentNumber: 1,
-            dueDate: new Date(paidDateFormatted),
-            amount: fee.amount,
-            paidAmount: fee.amount,
-            status: 'PAID',
-            paidDate: new Date(paidDateFormatted),
-            paymentConditionId: installment.paymentConditionId,
-            bankAccountId,
-          },
-        });
-        await tx.transaction.create({
-          data: {
-            type: TransactionType.OUTCOME,
-            amount: fee.amount,
-            description,
-            transactionDate: new Date(paidDateFormatted),
-            payableInstallment: { connect: { id: feeInstallment.id } },
-            ...(openCashRegister.id
-              ? { cashRegister: { connect: { id: openCashRegister.id } } }
-              : {}),
-            bankAccount: { connect: { id: openCashRegister.bankAccountId } },
-            retroactive: openCashRegister.retroactive,
-            operationDate: openCashRegister.operationDate,
-          },
-        });
-        if (openCashRegister.id)
-          await tx.cashRegister.update({
-            where: { id: openCashRegister.id },
-            data: { totalOutcomes: { increment: fee.amount } },
-          });
         // O fornecedor informado na hora vira o padrão da forma que ainda
         // não tinha um
         if (

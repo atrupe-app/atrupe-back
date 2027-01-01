@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { deleteEntryFilesInTx } from '../files/entry-files-cleanup';
 
 type Tx = Prisma.TransactionClient;
 
@@ -94,4 +95,44 @@ export async function attachPaidTitle(tx: Tx, input: PaidTitleInput) {
     id: receivable.id,
     installmentId: receivable.installments[0].id,
   };
+}
+
+/**
+ * Desfaz a conta paga de um lançamento que vai ser apagado (a quebra que
+ * sai quando o caixa é reaberto): a parcela, o histórico, os arquivos e a
+ * conta. Só a conta de uma parcela só, que é como ela nasce; a que o usuário
+ * parcelou depois fica. Devolve as chaves dos arquivos, para saírem do
+ * armazenamento depois que a transação fechar.
+ */
+export async function detachPaidTitle(tx: Tx, transactionId: string) {
+  const fileKeys: string[] = [];
+  const payables = await tx.payableInstallment.findMany({
+    where: { transactionId },
+    select: { payableId: true },
+  });
+  for (const id of new Set(payables.map((row) => row.payableId))) {
+    const others = await tx.payableInstallment.count({
+      where: { payableId: id, NOT: { transactionId } },
+    });
+    if (others) continue;
+    await tx.payableInstallment.deleteMany({ where: { payableId: id } });
+    await tx.payableHistory.deleteMany({ where: { payableId: id } });
+    fileKeys.push(...(await deleteEntryFilesInTx(tx, 'PAYABLE', id)));
+    await tx.payable.delete({ where: { id } });
+  }
+  const receivables = await tx.receivableInstallment.findMany({
+    where: { transactionId },
+    select: { receivableId: true },
+  });
+  for (const id of new Set(receivables.map((row) => row.receivableId))) {
+    const others = await tx.receivableInstallment.count({
+      where: { receivableId: id, NOT: { transactionId } },
+    });
+    if (others) continue;
+    await tx.receivableInstallment.deleteMany({ where: { receivableId: id } });
+    await tx.receivableHistory.deleteMany({ where: { receivableId: id } });
+    fileKeys.push(...(await deleteEntryFilesInTx(tx, 'RECEIVABLE', id)));
+    await tx.receivable.delete({ where: { id } });
+  }
+  return fileKeys;
 }

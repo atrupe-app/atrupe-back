@@ -1,5 +1,10 @@
 import { PdvService } from './pdv.service';
 import * as ledger from '../cash-control/cash-ledger';
+import { attachBreakageTitle } from '../cash-control/breakage-title';
+
+jest.mock('../cash-control/breakage-title', () => ({
+  attachBreakageTitle: jest.fn(),
+}));
 
 jest.mock('../cash-control/cash-ledger', () => ({
   ...jest.requireActual('../cash-control/cash-ledger'),
@@ -19,6 +24,7 @@ describe('PdvService.close', () => {
   const findPostingRegister = ledger.findPostingRegister as jest.Mock;
 
   beforeEach(() => {
+    (attachBreakageTitle as jest.Mock).mockReset();
     postMovement.mockReset();
     findPostingRegister.mockReset().mockResolvedValue({ register: {} });
   });
@@ -166,5 +172,52 @@ describe('PdvService.close', () => {
         withoutRegisterFallback: true,
       }),
     );
+  });
+
+  // 01/01/2027: a quebra só mexia no saldo da gaveta; o fluxo e os
+  // relatórios não a mostravam
+  it('a falta da contagem vira conta paga em Quebra de caixa, no nome do operador', async () => {
+    postMovement.mockImplementation(async (_tx, input) => ({
+      id: input.kind === 'SHORTAGE' ? 'mov-quebra' : 'mov-outro',
+    }));
+    const { service } = setup([
+      { method: 'CASH', paymentConditionId: 'dinheiro', amount: 8000 },
+    ]);
+
+    await service.close(
+      user,
+      's1',
+      { countedCash: 7500, note: 'troco errado' } as any,
+      actor,
+    );
+
+    expect(postMovement).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'SHORTAGE', amount: 500 }),
+    );
+    expect(attachBreakageTitle).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        companyId: 'empresa-a',
+        transactionId: 'mov-quebra',
+        type: 'OUTCOME',
+        amount: 500,
+        bankAccountId: 'gaveta',
+        source: 'FC nº 7',
+        note: 'troco errado',
+        actor: { id: 'u1', name: 'Caixa' },
+        origin: 'Lançada pelo fechamento da frente de caixa',
+      }),
+    );
+  });
+
+  it('a contagem que bate não cria conta de quebra', async () => {
+    const { service } = setup([
+      { method: 'CASH', paymentConditionId: 'dinheiro', amount: 8000 },
+    ]);
+
+    await service.close(user, 's1', { countedCash: 8000 } as any, actor);
+
+    expect(attachBreakageTitle).not.toHaveBeenCalled();
   });
 });
