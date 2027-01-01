@@ -516,6 +516,7 @@ export class ReceivableController {
     await this.receivableService.compensateInstallment(
       installmentId,
       compensateDto,
+      { userId: req.user.userId, userName: req.user.name },
     );
     return { message: 'Compensação realizada com sucesso.' };
   }

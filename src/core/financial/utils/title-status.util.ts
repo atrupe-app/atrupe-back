@@ -1,5 +1,17 @@
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 
+/** A parcela que outra baixa pegou antes (a tela estava desatualizada). */
+export const INSTALLMENT_NOT_OPEN =
+  'Esta parcela não está mais em aberto. Atualize a tela e tente de novo.';
+
+/**
+ * A parcela que já não espera a compensação: foi compensada antes (por outra
+ * pessoa, pela conciliação ou pela opção "Compensar sozinho na data"), ou a
+ * baixa dela foi desfeita.
+ */
+export const INSTALLMENT_NOT_PROVISIONED =
+  'Esta parcela não está mais provisionada: ela já foi compensada, ou a baixa foi desfeita. Atualize a tela.';
+
 type ParcelaComPagamento = {
   status: PaymentStatus | string;
   paidAmount?: number | null;

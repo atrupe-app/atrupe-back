@@ -59,6 +59,8 @@ import {
   resolveStatusAfterUndo,
   resolveTitleStatus,
   parcelasComPagamento,
+  INSTALLMENT_NOT_OPEN,
+  INSTALLMENT_NOT_PROVISIONED,
 } from '../utils/title-status.util';
 
 @Injectable()
@@ -1043,9 +1045,17 @@ export class PayableService {
           data['paidDate'] = new Date(paidDate);
         }
 
-        const installment = await tx.payableInstallment.update({
+        // Só quem pega a parcela como a leu a baixa: dois pedidos ao mesmo
+        // tempo (duas pessoas, duas abas) não lançam em dobro na conta
+        const claimed = await tx.payableInstallment.updateMany({
+          where: { id: installmentId, status: installmentData.status },
+          data: data as Prisma.PayableInstallmentUncheckedUpdateManyInput,
+        });
+        if (!claimed.count) {
+          throw new BadRequestException(INSTALLMENT_NOT_OPEN);
+        }
+        const installment = await tx.payableInstallment.findUniqueOrThrow({
           where: { id: installmentId },
-          data: data,
         });
 
         // Criar lançamento para diferença se necessário
@@ -1268,9 +1278,11 @@ export class PayableService {
 
       // Chama compensateInstallment após atualizar a parcela
       if (bankAccountData.paymentType !== 'PROVISION') {
-        await this.compensateInstallment(installmentId, {
-          paidDate,
-        });
+        await this.compensateInstallment(
+          installmentId,
+          { paidDate },
+          { afterBaixa: true },
+        );
       }
 
       // Se expenseSource for EMPLOYEE e financialType for MAIN, fechar a folha de pagamento
@@ -1376,17 +1388,25 @@ export class PayableService {
   async compensateInstallment(
     installmentId: string,
     compensateDto: CompensateDto,
+    // `afterBaixa`: a baixa na conta que não provisiona já deixou a parcela
+    // paga e chama aqui só para lançar na conta. Sem ele é o "Compensar" da
+    // tela, feito por `userId`
+    options: { afterBaixa?: boolean; userId?: string; userName?: string } = {},
   ): Promise<void> {
     const { paidDate } = compensateDto;
     const paidDateFormatted = add(new Date(paidDate), { days: 0 });
-    await this.prisma.$transaction(async (tx) => {
+    const done = await this.prisma.$transaction(async (tx) => {
       const installment = await tx.payableInstallment.findFirst({
         where: { id: installmentId },
-        include: { payable: { select: { description: true } } },
+        include: {
+          payable: { select: { description: true } },
+          bankAccount: { select: { name: true } },
+        },
       });
       if (!installment) {
         throw new BadRequestException('Parcela não encontrada.');
       }
+
       const amount = installment.paidAmount || 0;
       const bankAccountId = installment.bankAccountId;
 
@@ -1403,6 +1423,21 @@ export class PayableService {
         throw new BadRequestException(
           'Conta bancária não definida na parcela.',
         );
+      }
+
+      // O "Compensar" só pega a parcela ainda provisionada (01/01/2027).
+      // Antes ele não olhava a situação: compensar de novo a parcela já
+      // compensada (tela desatualizada, ou a conciliação ter passado antes)
+      // tirava o valor outra vez da conta. Quem chega depois encontra a
+      // parcela paga e é recusado
+      if (!options.afterBaixa) {
+        const claimed = await tx.payableInstallment.updateMany({
+          where: { id: installmentId, status: 'PROVISIONED' },
+          data: { status: 'PAID', paidDate: new Date(paidDate) },
+        });
+        if (!claimed.count) {
+          throw new BadRequestException(INSTALLMENT_NOT_PROVISIONED);
+        }
       }
 
       // Busca o caixa aberto
@@ -1443,7 +1478,45 @@ export class PayableService {
         where: { id: installmentId },
         data: { status: 'PAID', paidDate: new Date(paidDate) },
       });
+
+      return {
+        payableId: installment.payableId,
+        installmentNumber: installment.installmentNumber,
+        paidAmount: amount,
+        bankAccountName: installment.bankAccount?.name,
+      };
     });
+
+    // Compensada pela tela (01/01/2027): o título passa a Pago quando esta
+    // era a última parcela, e o histórico guarda quem compensou. Na baixa,
+    // quem chama já faz as duas coisas. Nada aqui desfaz a compensação, que
+    // já está gravada
+    if (!options.afterBaixa) {
+      try {
+        await this.updatePayableStatus(done.payableId);
+        if (options.userId) {
+          await this.historyService.createPayableHistory({
+            payableId: done.payableId,
+            action: 'COMPENSATE',
+            description: this.historyService.getCompensateDescription(
+              done.installmentNumber,
+            ),
+            metadata: {
+              installmentNumber: done.installmentNumber,
+              bankAccountName: done.bankAccountName,
+              paidAmount: done.paidAmount,
+              paidDate,
+            },
+            createdBy: options.userId,
+            createdByName: options.userName,
+          });
+        }
+      } catch (error) {
+        this.logger.error(
+          `Parcela ${installmentId} compensada, mas o registro depois dela falhou: ${error?.message}`,
+        );
+      }
+    }
   }
 
   async undoPaymentInstallment(
