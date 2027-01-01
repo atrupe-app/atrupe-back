@@ -564,6 +564,187 @@ describe('QuotationItemsService', () => {
     });
   });
 
+  describe('dinheiro gravado é centavo inteiro (01/01/2027)', () => {
+    // O banner de 1,07 m² a R$ 85,37 o m²: a tela manda R$ 91,354437
+    const perMm2 = 0.008537;
+    const fraction = perMm2 * 1_070_100;
+    const banner = {
+      ...mockProduct,
+      items: [{ id: 'item-1', unitKind: 'AREA', unitCost: perMm2 }],
+    };
+    const stored = {
+      id: 'qp-item-1',
+      unitKind: 'AREA',
+      unitCost: perMm2,
+      width: 1000,
+      height: 1000,
+      quantity: 1,
+      originalQuantity: 1,
+      salePrice: 8537,
+      totalValue: 8537,
+    };
+
+    it('a linha e o item por m² entram arredondados, o preço por unidade não', async () => {
+      prisma.quotation.findUnique.mockResolvedValue(mockQuotation);
+      prisma.product.findFirst.mockResolvedValue(banner);
+      prisma.quotationProduct.create.mockResolvedValue(mockQuotationProduct);
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotationProductItem.createMany.mockResolvedValue({ count: 1 });
+
+      await service.addProductToQuotation(mockQuotationId, {
+        productId: mockProductId,
+        quantity: 1,
+        items: [
+          {
+            id: 'item-1',
+            quantity: 1,
+            width: 1070.1,
+            height: 1000,
+            unitCost: perMm2,
+            salePrice: fraction,
+          },
+        ],
+      } as any);
+
+      const item = prisma.quotationProduct.create.mock.calls[0][0].data;
+      const line =
+        prisma.quotationProductItem.createMany.mock.calls[0][0].data[0];
+      expect(item).toMatchObject({ totalValue: 9135, finalValue: 9135 });
+      expect(line).toMatchObject({ salePrice: 9135, totalValue: 9135 });
+      expect(line.unitCost).toBe(perMm2);
+    });
+
+    it('os totais que a tela manda junto também entram arredondados', async () => {
+      prisma.quotation.findUnique.mockResolvedValue(mockQuotation);
+      prisma.product.findFirst.mockResolvedValue(banner);
+      prisma.quotationProduct.create.mockResolvedValue(mockQuotationProduct);
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotationProductItem.createMany.mockResolvedValue({ count: 1 });
+
+      await service.addProductToQuotation(mockQuotationId, {
+        productId: mockProductId,
+        quantity: 1,
+        totalValue: fraction,
+        // Com 7% de desconto: R$ 84,9596...
+        finalValue: fraction * 0.93,
+        discount: 7,
+        discountType: 'PERCENT',
+        items: [
+          {
+            id: 'item-1',
+            quantity: 1,
+            width: 1070.1,
+            height: 1000,
+            unitCost: perMm2,
+            salePrice: fraction,
+            totalValue: fraction,
+          },
+        ],
+      } as any);
+
+      const item = prisma.quotationProduct.create.mock.calls[0][0].data;
+      expect(item).toMatchObject({ totalValue: 9135, finalValue: 8496 });
+    });
+
+    it('na edição, a medida nova grava a linha e o item arredondados', async () => {
+      prisma.quotationProduct.findUnique.mockResolvedValue({
+        ...mockQuotationProduct,
+        quotation: mockQuotation,
+        product: mockProduct,
+        items: [stored],
+      });
+      prisma.quotationProductItem.findMany.mockResolvedValue([
+        { ...stored, salePrice: 9135, totalValue: 9135 },
+      ]);
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotation.update.mockResolvedValue(mockQuotation);
+
+      await service.updateProductInQuotation(mockQuotationProductId, {
+        items: [
+          { id: 'qp-item-1', width: 1070.1, height: 1000, salePrice: fraction },
+        ],
+      } as any);
+
+      expect(prisma.quotationProductItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'qp-item-1' },
+          data: expect.objectContaining({ salePrice: 9135, totalValue: 9135 }),
+        }),
+      );
+      expect(prisma.quotationProduct.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: { totalValue: 9135, finalValue: 9135 },
+        }),
+      );
+    });
+
+    it('o desconto em % no item dá um valor final inteiro', async () => {
+      prisma.quotationProduct.findUnique.mockResolvedValue({
+        ...mockQuotationProduct,
+        totalValue: 9135,
+        discount: 7,
+        discountType: 'PERCENT',
+        quotation: mockQuotation,
+        product: mockProduct,
+        items: [stored],
+      });
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotation.update.mockResolvedValue(mockQuotation);
+
+      await service.updateProductInQuotation(mockQuotationProductId, {
+        discount: 7,
+        discountType: 'PERCENT',
+      } as any);
+
+      // 7% de R$ 91,35 = R$ 84,9555
+      expect(prisma.quotationProduct.update).toHaveBeenLastCalledWith({
+        where: { id: mockQuotationProductId },
+        data: { finalValue: 8496 },
+      });
+    });
+
+    it('a cópia do item gravado com fração nasce arredondada', async () => {
+      prisma.quotationProduct.findFirst.mockResolvedValue({
+        ...mockQuotationProduct,
+        totalValue: fraction,
+        finalValue: fraction,
+        items: [{ ...stored, salePrice: fraction, totalValue: fraction }],
+      });
+      prisma.quotationProduct.create.mockResolvedValue({ id: 'copy-1' });
+      prisma.quotationProduct.findMany.mockResolvedValue([]);
+      prisma.quotationProductItem.createMany.mockResolvedValue({ count: 1 });
+
+      await service.duplicateProductInQuotation(mockQuotationProductId);
+
+      expect(
+        prisma.quotationProduct.create.mock.calls[0][0].data,
+      ).toMatchObject({ totalValue: 9135, finalValue: 9135 });
+      expect(
+        prisma.quotationProductItem.createMany.mock.calls[0][0].data[0],
+      ).toMatchObject({ salePrice: 9135, totalValue: 9135, unitCost: perMm2 });
+    });
+
+    it('o total do orçamento é inteiro mesmo com item antigo gravado com fração', async () => {
+      prisma.quotationProduct.findMany.mockResolvedValue([
+        { finalValue: fraction },
+        { finalValue: fraction },
+        { finalValue: 3000 },
+      ]);
+
+      await service.recalculateQuotationTotalValue(mockQuotationId);
+
+      // 2 × 91,354437 + 30,00 = 212,708874
+      expect(prisma.quotation.update).toHaveBeenCalledWith({
+        where: { id: mockQuotationId },
+        data: { totalValue: 21271 },
+      });
+      expect(prisma.quotationPayment.update).toHaveBeenCalledWith({
+        where: { quotationId: mockQuotationId },
+        data: { totalValue: 21271 },
+      });
+    });
+  });
+
   describe('addProductToQuotation', () => {
     it('should add product to quotation', async () => {
       prisma.quotation.findUnique.mockResolvedValue(mockQuotation);

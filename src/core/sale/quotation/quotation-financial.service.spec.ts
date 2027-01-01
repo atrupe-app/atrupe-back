@@ -36,6 +36,7 @@ const createMockPrismaService = () => ({
   },
   payableInstallment: {
     create: jest.fn(),
+    createMany: jest.fn(),
   },
   sellerProfile: {
     findFirst: jest.fn(),
@@ -323,6 +324,208 @@ describe('QuotationFinancialService', () => {
 
       expect(result).toBeNull();
       expect(prisma.receivable.create).not.toHaveBeenCalled();
+    });
+
+    describe('o financeiro nasce em centavos inteiros (01/01/2027)', () => {
+      const dueDate = (month: number) => new Date(`2027-0${month}-10`);
+      // A venda como era gravada: o preço por m², o desconto e a comissão
+      // em % deixavam fração de centavo no total e em cada parcela
+      const sale = (payment: Record<string, unknown>, totalValue: number) => ({
+        id: 'quotation-id',
+        companyId: mockCompanyId,
+        clientId: 'client-id',
+        quotationNumber: 41,
+        description: null,
+        totalValue,
+        series: { code: 'T1' },
+        deliveryInfo: { value: 0 },
+        quotationPayment: {
+          billing: 'ON_ORDER',
+          discountTotal: 0,
+          commission: null,
+          downPayment: 0,
+          downPaymentDueDate: null,
+          downPaymentAdditionalFee: 0,
+          description: '',
+          downPaymentConditionId: null,
+          ...payment,
+        },
+      });
+      const parts = (values: number[], additionalFee = 0) =>
+        values.map((value, index) => ({
+          id: `installment-${index + 1}`,
+          value,
+          additionalFee,
+          dueDate: dueDate(index + 1),
+          paymentConditionId: 'payment-condition-id',
+        }));
+      const createdAmounts = () =>
+        (
+          prisma.receivableInstallment.createMany.mock.calls[0][0].data as {
+            amount: number;
+          }[]
+        ).map((row) => row.amount);
+
+      it('a venda por m² com fração: parcelas inteiras que somam o total da venda', async () => {
+        // 3 × R$ 91,354437 = R$ 274,063311
+        await service.generateReceivableFromQuotation(
+          sale(
+            { quotationInstallment: parts([9135.4437, 9135.4437, 9135.4437]) },
+            27406.3311,
+          ) as any,
+          prisma as any,
+        );
+
+        expect(createdAmounts()).toEqual([9135, 9135, 9136]);
+        expect(prisma.receivable.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            totalAmount: 27406,
+            totalValue: 27406,
+          }),
+        });
+      });
+
+      it('o desconto em % com fração: a soma das parcelas é a venda arredondada', async () => {
+        // R$ 100,00 com 3,333333% de desconto: R$ 96,666667 em 3 vezes
+        await service.generateReceivableFromQuotation(
+          sale(
+            {
+              discountTotal: 333.3333,
+              quotationInstallment: parts([3222.2222, 3222.2222, 3222.2223]),
+            },
+            10000,
+          ) as any,
+          prisma as any,
+        );
+
+        expect(createdAmounts()).toEqual([3222, 3222, 3223]);
+        expect(prisma.receivable.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ totalValue: 9667 }),
+        });
+      });
+
+      it('com entrada: a entrada e as parcelas, juntas, dão o total da venda', async () => {
+        await service.generateReceivableFromQuotation(
+          sale(
+            {
+              downPayment: 9135.4437,
+              downPaymentDueDate: dueDate(1),
+              downPaymentAdditionalFee: 45.6772,
+              downPaymentConditionId: 'payment-condition-id',
+              quotationInstallment: parts([9135.4437, 9135.4437]),
+            },
+            27406.3311,
+          ) as any,
+          prisma as any,
+        );
+
+        // A entrada
+        expect(prisma.receivableInstallment.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ amount: 9135, additionalFee: 46 }),
+        });
+        // As parcelas: 274,06 - 91,35 = 182,71
+        expect(createdAmounts()).toEqual([9135, 9136]);
+      });
+
+      it('o acréscimo de cada parcela também é inteiro', async () => {
+        await service.generateReceivableFromQuotation(
+          sale(
+            { quotationInstallment: parts([5000, 5000], 45.6772) },
+            10000,
+          ) as any,
+          prisma as any,
+        );
+
+        const rows = prisma.receivableInstallment.createMany.mock.calls[0][0]
+          .data as { amount: number; additionalFee: number }[];
+        expect(rows.map((row) => row.additionalFee)).toEqual([46, 46]);
+        expect(prisma.receivable.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            totalValue: 10000,
+            mainAdditionalFee: 92,
+            totalAmount: 10092,
+          }),
+        });
+      });
+
+      it('a venda já em centavos inteiros sai como está', async () => {
+        await service.generateReceivableFromQuotation(
+          sale(
+            { quotationInstallment: parts([3333, 3333, 3334]) },
+            10000,
+          ) as any,
+          prisma as any,
+        );
+
+        expect(createdAmounts()).toEqual([3333, 3333, 3334]);
+      });
+    });
+  });
+
+  describe('createCommissionPayable: centavos inteiros (01/01/2027)', () => {
+    const commissionSale = (installments: number) => ({
+      id: 'quotation-id',
+      companyId: mockCompanyId,
+      quotationNumber: 42,
+      description: null,
+      series: { code: 'T1' },
+      quotationPayment: {
+        description: '',
+        quotationInstallment: Array.from(
+          { length: installments },
+          (_, index) => ({
+            id: `installment-${index + 1}`,
+            value: 5000,
+            additionalFee: 0,
+            dueDate: new Date(`2027-0${index + 1}-10`),
+            paymentConditionId: 'payment-condition-id',
+          }),
+        ),
+      },
+    });
+    const commission = (totalCommission: number, transferMethod: string) => ({
+      id: 'commission-id',
+      type: 'SUB',
+      commissionValue: 3.5,
+      totalCommission,
+      supplierId: 'supplier-id',
+      transferMethod,
+    });
+
+    beforeEach(() => {
+      prisma.nature.findFirst.mockResolvedValue({ id: 'operacional-uuid' });
+      prisma.subCategory.findFirst.mockResolvedValue({ id: 'commission-uuid' });
+      prisma.bankAccount.findFirst.mockResolvedValue({ id: 'bank-account-id' });
+      prisma.payable.create.mockResolvedValue({ id: 'payable-id' });
+    });
+
+    it('a comissão em % com fração vira uma conta a pagar inteira', async () => {
+      // 3,5% de R$ 84,9555
+      await service.createCommissionPayable(
+        commissionSale(1) as any,
+        commission(297.34425, 'SINGLE') as any,
+        prisma as any,
+      );
+
+      expect(prisma.payable.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ totalAmount: 297, totalValue: 297 }),
+      });
+      expect(prisma.payableInstallment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ amount: 297 }),
+      });
+    });
+
+    it('paga conforme as parcelas da venda: parcelas inteiras que somam a comissão', async () => {
+      // R$ 100,00 de comissão em 3 vezes: antes, 3 × R$ 33,333333
+      await service.createCommissionPayable(
+        commissionSale(3) as any,
+        commission(10000, 'PAYMENT_BASED') as any,
+        prisma as any,
+      );
+
+      const rows = prisma.payableInstallment.createMany.mock.calls[0][0]
+        .data as { amount: number }[];
+      expect(rows.map((row) => row.amount)).toEqual([3333, 3333, 3334]);
     });
   });
 

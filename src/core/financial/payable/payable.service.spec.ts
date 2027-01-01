@@ -1320,6 +1320,107 @@ describe('PayableService', () => {
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(result.message).toBe('Parcela paga com sucesso.');
     });
+
+    it('centavo inteiro: a conta gravada com fração baixa pelo valor da tela, sem diferença (01/01/2027)', async () => {
+      // A comissão em % gravada com R$ 2,9734425: a tela mostra R$ 2,97
+      prisma.payableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        installmentNumber: 1,
+        amount: 297.34425,
+        payableId: mockPayableId,
+        payable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+        },
+      });
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        paymentType: 'PAYMENT',
+      });
+      const update = jest.fn().mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PAID',
+        paidAmount: 297,
+        installmentNumber: 1,
+        payableId: mockPayableId,
+      });
+      const cash = {
+        bankAccount: {
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ cashControl: true, kind: 'BANK' }),
+        },
+        cashRegister: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'cash-1',
+            bankAccountId: mockBankAccountId,
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        transaction: { create: jest.fn().mockResolvedValue({}) },
+      };
+      const createReceivable = jest.fn();
+      prisma.$transaction
+        .mockImplementationOnce(async (callback) =>
+          callback({
+            ...cash,
+            payableInstallment: { update },
+            payable: { findUnique: jest.fn() },
+            receivable: { create: createReceivable },
+            receivableInstallment: { create: jest.fn() },
+          }),
+        )
+        .mockImplementationOnce(async (callback) =>
+          callback({
+            ...cash,
+            payableInstallment: {
+              findFirst: jest.fn().mockResolvedValue({
+                id: mockInstallmentId,
+                paidAmount: 297,
+                bankAccountId: mockBankAccountId,
+              }),
+              update: jest.fn().mockResolvedValue({}),
+            },
+          }),
+        );
+      prisma.payableInstallment.findMany.mockResolvedValue([
+        { status: 'PAID' },
+      ]);
+      prisma.payable.update.mockResolvedValue({});
+      prisma.payable.findUnique.mockResolvedValue({
+        expenseSource: 'SUPPLIER',
+        financialType: 'MAIN',
+        employeeId: null,
+        referenceDate: new Date(),
+      });
+      prisma.payableInstallment.findUnique.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PAID',
+        paidAmount: 297,
+        amount: 297.34425,
+        installmentNumber: 1,
+        payableId: mockPayableId,
+        dueDate: new Date('2026-04-01'),
+        paidDate: new Date('2026-03-15'),
+        paymentCondition: { id: mockPaymentConditionId, name: 'PIX' },
+        bankAccount: { id: mockBankAccountId, name: 'Main Account' },
+      });
+      baseService.validatePaymentDifference.mockClear();
+
+      await service.payInstallment(mockInstallmentId, {
+        ...payDto,
+        amount: 297.34425,
+        difference: -0.34425,
+      } as any);
+
+      expect(update).toHaveBeenCalledWith({
+        where: { id: mockInstallmentId },
+        data: expect.objectContaining({ paidAmount: 297, status: 'PAID' }),
+      });
+      expect(baseService.validatePaymentDifference).not.toHaveBeenCalled();
+      expect(createReceivable).not.toHaveBeenCalled();
+    });
   });
 
   // ─── getHistory ───────────────────────────────────────────────────

@@ -37,6 +37,7 @@ import { CompensateDto } from '../receivable/dto/create-receivable.dto';
 import { FinancialHistoryService } from '../history/history.service';
 import { FinancialNotesUtil } from '../utils/financial-notes.util';
 import { installmentValueOf } from '../utils/installment-value';
+import { wholeCents, wholeCentsOrSame } from '../utils/whole-cents';
 import { BaseTransactionService } from '../utils/base-transaction.service';
 import { InstallmentStatusCheck } from '../utils/financial.types';
 import {
@@ -900,7 +901,11 @@ export class PayableService {
       differenceNatureId,
       differenceCategoryId,
     } = payInstallmentDto;
-    let { amount, difference } = payInstallmentDto;
+    // O pago é centavo inteiro (01/01/2027): a parcela gravada com fração
+    // baixa pelo valor que a tela mostra, e a sobra de menos de um centavo
+    // não é diferença a lançar
+    let amount = wholeCents(payInstallmentDto.amount);
+    let difference = wholeCentsOrSame(payInstallmentDto.difference);
 
     // Buscar parcela e título associado para validar natureza e categoria
     const installmentData = await this.prisma.payableInstallment.findFirst({

@@ -19,6 +19,11 @@ import {
   BILLING_FEATURE,
   requestedBillingOf,
 } from '../../serie/series-billing';
+import {
+  wholeCents,
+  wholeCentsOrSame,
+  wholeInstallments,
+} from '../../../financial/utils/whole-cents';
 
 @Injectable()
 export class PaymentService {
@@ -80,15 +85,15 @@ export class PaymentService {
       const {
         installments = [],
         commission,
-        downPayment,
+        downPayment: downPaymentSent,
         paymentConditionId,
         discount,
         type,
         billing: requestedBilling,
         hasDownPayment,
-        totalValue = 0,
+        totalValue: totalValueSent = 0,
         description,
-        finalValue,
+        finalValue: finalValueSent,
         installmentQty,
         maxInstallmentQty,
         minInstallmentQty,
@@ -96,6 +101,17 @@ export class PaymentService {
         additionalFeeType,
         ...rest
       } = updateData;
+
+      // Dinheiro gravado é centavo inteiro (01/01/2027): o desconto e a
+      // comissão em % chegavam com fração (R$ 84,9555) e iam assim para o
+      // total, para as parcelas e, na aprovação, para o financeiro
+      const totalValue = wholeCents(totalValueSent);
+      const finalValue = wholeCentsOrSame(finalValueSent);
+      const downPayment = downPaymentSent && {
+        ...downPaymentSent,
+        amount: wholeCentsOrSame(downPaymentSent.amount),
+        additionalFee: wholeCentsOrSame(downPaymentSent.additionalFee),
+      };
 
       // Colunas NOT NULL no banco. O formulário manda `null` quando o campo é
       // limpo — o zod e o `@IsOptional()` do DTO aceitam null, e a guarda
@@ -202,7 +218,7 @@ export class PaymentService {
           paymentData.discountValue = orZero(discount.discountValue);
         }
         if (discount.discountTotal !== undefined) {
-          paymentData.discountTotal = orZero(discount.discountTotal);
+          paymentData.discountTotal = wholeCents(discount.discountTotal);
         }
       }
 
@@ -231,32 +247,36 @@ export class PaymentService {
               });
 
               // Prepare installments data for batch insert
-              const installmentsData = installments
-                .filter(
-                  (installmentData) =>
-                    installmentData.dueDate && installmentData.amount,
-                )
-                .map((installmentData) => {
-                  const installmentPaymentConditionId =
-                    installmentData.paymentConditionId || paymentConditionId;
-                  // O acréscimo vem do front já em dinheiro (centavos), para
-                  // qualquer tipo de taxa: em %, o front aplica a taxa da
-                  // venda em Nx sobre a parcela; em R$, o valor por parcela.
-                  // Antes, na condição em %, o valor era tratado como taxa e
-                  // multiplicado pela parcela: 3% de R$ 50,00 virava
-                  // R$ 0,03 ou R$ 25,00, conforme o que o front mandava.
-                  // Tudo o que lê o acréscimo depois (a receber, limite de
-                  // crédito, financeiro da venda) já o soma como dinheiro.
-                  const additionalFee = installmentData.additionalFee || 0;
+              const kept = installments.filter(
+                (installmentData) =>
+                  installmentData.dueDate && installmentData.amount,
+              );
+              // Cada parcela em centavos inteiros, fechando com a soma do
+              // que veio: a diferença fica na última
+              const values = wholeInstallments(
+                kept.map((installmentData) => installmentData.amount),
+              );
+              const installmentsData = kept.map((installmentData, index) => {
+                const installmentPaymentConditionId =
+                  installmentData.paymentConditionId || paymentConditionId;
+                // O acréscimo vem do front já em dinheiro (centavos), para
+                // qualquer tipo de taxa: em %, o front aplica a taxa da
+                // venda em Nx sobre a parcela; em R$, o valor por parcela.
+                // Antes, na condição em %, o valor era tratado como taxa e
+                // multiplicado pela parcela: 3% de R$ 50,00 virava
+                // R$ 0,03 ou R$ 25,00, conforme o que o front mandava.
+                // Tudo o que lê o acréscimo depois (a receber, limite de
+                // crédito, financeiro da venda) já o soma como dinheiro.
+                const additionalFee = wholeCents(installmentData.additionalFee);
 
-                  return {
-                    quotationPaymentId: updatedPayment.id,
-                    dueDate: new Date(installmentData.dueDate),
-                    additionalFee,
-                    value: installmentData.amount,
-                    paymentConditionId: installmentPaymentConditionId,
-                  };
-                });
+                return {
+                  quotationPaymentId: updatedPayment.id,
+                  dueDate: new Date(installmentData.dueDate),
+                  additionalFee,
+                  value: values[index],
+                  paymentConditionId: installmentPaymentConditionId,
+                };
+              });
 
               // Create all installments in a single query
               if (installmentsData.length > 0) {
@@ -347,7 +367,8 @@ export class PaymentService {
       transferMethod: commissionData.transferMethod,
       commissionType: commissionData.commissionType,
       commissionValue: commissionData.commissionValue,
-      totalCommission: commissionData.totalCommission,
+      // O percentual fica como foi digitado; o valor, em centavos inteiros
+      totalCommission: wholeCentsOrSame(commissionData.totalCommission),
     };
 
     if (quotationPayment.commissionId) {
@@ -409,7 +430,7 @@ export class PaymentService {
         commissionType: commissionData.commissionType,
         commissionValue: commissionData.commissionValue,
         quotationPayment: { connect: { id: quotationPayment.id } },
-        totalCommission: commissionData.totalCommission,
+        totalCommission: wholeCentsOrSame(commissionData.totalCommission),
       };
       let updatedCommission;
 
