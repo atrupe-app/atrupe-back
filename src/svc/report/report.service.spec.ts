@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { chargeShares, ReportService } from './report.service';
+import { chargeShares, ReportService, sectorSharesOf } from './report.service';
 import {
   DayRange,
   inCalendarDays,
@@ -646,5 +646,177 @@ describe('chargeShares: a receita por linha de cobrança (27/11/2026)', () => {
   it('o setor que não cobra não recebe nada', () => {
     const shares = chargeShares(10000, [line(10000, 'imp')], 'imp');
     expect(shares.map((share) => share.sectorId)).toEqual(['imp']);
+  });
+});
+
+describe('sectorSharesOf: a venda vai para o setor de cada etapa (01/01/2027)', () => {
+  const stage = (sectorId: string | null, sale: number) => ({ sectorId, sale });
+  const charge = (totalValue: number, sectorId: string | null) => ({
+    totalValue,
+    productItem: { sectorId },
+  });
+  const sorted = (shares: { sectorId: string; value: number }[]) =>
+    [...shares].sort((a, b) => a.sectorId.localeCompare(b.sectorId));
+
+  it('produto com composição: reparte pelas etapas, no peso da venda de cada uma', () => {
+    // Placa de ACM vendida pela Serralheria por R$ 1.000, com etapas da
+    // Serralheria (venda 600), da CNC (300) e da Produção (100)
+    expect(
+      sorted(
+        sectorSharesOf({
+          finalValue: 100000,
+          items: [charge(100000, 'serr')],
+          product: { sectorId: 'serr' },
+          snapshot: {
+            data: {
+              stages: [
+                stage('serr', 60000),
+                stage('cnc', 30000),
+                stage('prod', 10000),
+              ],
+            },
+          },
+        }),
+      ),
+    ).toEqual([
+      { sectorId: 'cnc', value: 30000 },
+      { sectorId: 'prod', value: 10000 },
+      { sectorId: 'serr', value: 60000 },
+    ]);
+  });
+
+  it('o preço fixo diferente da soma das etapas é repartido na mesma proporção', () => {
+    // As etapas somam R$ 2.000 de venda; o produto foi vendido por R$ 1.000
+    expect(
+      sorted(
+        sectorSharesOf({
+          finalValue: 100000,
+          items: [charge(100000, 'serr')],
+          product: { sectorId: 'serr' },
+          snapshot: {
+            data: { stages: [stage('serr', 150000), stage('cnc', 50000)] },
+          },
+        }),
+      ),
+    ).toEqual([
+      { sectorId: 'cnc', value: 25000 },
+      { sectorId: 'serr', value: 75000 },
+    ]);
+  });
+
+  it('a linha acrescentada vai para o setor dela; o resto, pelas etapas', () => {
+    // Item de R$ 1.300: R$ 1.000 do produto, R$ 200 de um processo da
+    // Instalação e R$ 100 de um item pronto sem composição, do Acabamento
+    expect(
+      sorted(
+        sectorSharesOf({
+          finalValue: 130000,
+          items: [charge(100000, 'imp')],
+          product: { sectorId: 'imp' },
+          snapshot: { data: { stages: [stage('imp', 80000)] } },
+          lines: [
+            {
+              kind: 'PROCESS',
+              price: 20000,
+              process: { sectorId: 'inst' },
+            },
+            {
+              kind: 'PART',
+              price: 10000,
+              resolved: null,
+              product: { sectorId: 'acab' },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([
+      { sectorId: 'acab', value: 10000 },
+      { sectorId: 'imp', value: 100000 },
+      { sectorId: 'inst', value: 20000 },
+    ]);
+  });
+
+  it('o item pronto com composição vai para os setores das etapas dele', () => {
+    expect(
+      sorted(
+        sectorSharesOf({
+          finalValue: 50000,
+          items: [charge(30000, 'imp')],
+          product: { sectorId: 'imp' },
+          lines: [
+            {
+              kind: 'PART',
+              price: 20000,
+              resolved: [stage('cnc', 6000), stage('serr', 2000)],
+              product: { sectorId: 'serr' },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([
+      { sectorId: 'cnc', value: 15000 },
+      { sectorId: 'imp', value: 30000 },
+      { sectorId: 'serr', value: 5000 },
+    ]);
+  });
+
+  it('o terceirizado avulso não tem setor: o valor fica com o resto do item', () => {
+    expect(
+      sectorSharesOf({
+        finalValue: 50000,
+        items: [charge(30000, 'imp')],
+        product: { sectorId: 'imp' },
+        lines: [{ kind: 'LOOSE', price: 20000 }],
+      }),
+    ).toEqual([{ sectorId: 'imp', value: 50000 }]);
+  });
+
+  it('sem composição, material e várias cobranças: vale a regra das linhas de cobrança', () => {
+    // Produto sem retrato: o setor do produto
+    expect(
+      sectorSharesOf({
+        finalValue: 5000,
+        items: [charge(5000, null)],
+        product: { sectorId: 'imp' },
+        snapshot: null,
+      }),
+    ).toEqual([{ sectorId: 'imp', value: 5000 }]);
+    // Material de venda direta: o setor do material
+    expect(
+      sectorSharesOf({
+        finalValue: 4000,
+        items: [],
+        material: { sectorId: 'almox' },
+      }),
+    ).toEqual([{ sectorId: 'almox', value: 4000 }]);
+    // Várias cobranças: a empresa já repartiu por setor, mesmo com etapas
+    expect(
+      sectorSharesOf({
+        finalValue: 90000,
+        items: [charge(80000, 'imp'), charge(20000, 'inst')],
+        product: { sectorId: 'imp' },
+        snapshot: { data: { stages: [stage('cnc', 50000)] } },
+      }),
+    ).toEqual([
+      { sectorId: 'imp', value: 72000 },
+      { sectorId: 'inst', value: 18000 },
+    ]);
+  });
+
+  it('item montado na hora: pelas etapas; sem venda em nenhuma, não vai para setor', () => {
+    expect(
+      sectorSharesOf({
+        finalValue: 10000,
+        items: [],
+        snapshot: { data: { stages: [stage('imp', 500), stage(null, 500)] } },
+      }),
+    ).toEqual([{ sectorId: 'imp', value: 10000 }]);
+    expect(
+      sectorSharesOf({
+        finalValue: 10000,
+        items: [],
+        snapshot: { data: { stages: [stage('imp', 0)] } },
+      }),
+    ).toEqual([]);
   });
 });

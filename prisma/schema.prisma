@@ -1816,6 +1816,11 @@ model QuotationProduct {
   /// O fornecedor do produto terceirizado nesta venda (12/11/2026): um dos
   /// do produto; nulo = o primeiro. A conta a pagar sai com ele
   supplierId           String?
+  /// O custo do item que não tem composição, mas tem custo no cadastro
+  /// (01/01/2027): o do fornecedor no produto terceirizado e o do material
+  /// na venda direta, em centavos. Gravado na aprovação e não muda mais,
+  /// como o retrato (ORC-10); nulo = venda em digitação ou custo não informado
+  ownCost              Int?
   /// Locação (área 14, 28/11/2026): o início, o fim calculado pelos dias do
   /// período e os dias como foram vendidos
   rentalStart          DateTime?

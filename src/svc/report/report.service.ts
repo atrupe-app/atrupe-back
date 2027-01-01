@@ -276,6 +276,93 @@ export function chargeShares(
   return [...shares].map(([sectorId, share]) => ({ sectorId, value: share }));
 }
 
+/** O item vendido, com o que a repartição por setor precisa. */
+export type SectorShareItem = {
+  finalValue?: number | null;
+  totalValue?: number | null;
+  items: {
+    totalValue: number | null;
+    productItem?: { sectorId: string | null } | null;
+  }[];
+  product?: { sectorId: string | null } | null;
+  material?: { sectorId: string | null } | null;
+  snapshot?: { data: unknown } | null;
+  lines?: {
+    kind: string;
+    price: number | null;
+    resolved?: unknown;
+    process?: { sectorId: string | null } | null;
+    product?: { sectorId: string | null } | null;
+  }[];
+};
+
+/**
+ * A receita do item repartida pelos setores (Maicol, 01/01/2027). O setor do
+ * produto diz onde ele é vendido; a venda vai para o setor de cada etapa:
+ * "caso eu tenha uma etapa da CNC, o custo e o preço de venda vão para a
+ * CNC... um produto pode passar por diversos setores, mas tenho que escolher
+ * um para fazer a venda".
+ *
+ * - A linha acrescentada dentro do item vai para o setor dela: o processo,
+ *   para o setor do processo; o item pronto, para os setores das etapas dele
+ *   (sem composição, para o setor do produto dele).
+ * - O resto do item vai pelas etapas do retrato (ORC-10), no peso da venda
+ *   de cada etapa: vale para o item montado na hora e para o produto com a
+ *   composição liberada.
+ * - Sem etapas com venda (produto sem composição, material de venda direta,
+ *   LITE) e no produto de várias cobranças, vale a regra das linhas de
+ *   cobrança (27/11/2026), que a empresa já repartiu por setor.
+ *
+ * O terceirizado avulso não tem setor: o valor dele fica com o resto do item.
+ */
+export function sectorSharesOf(
+  qp: SectorShareItem,
+): { sectorId: string; value: number }[] {
+  const shares = new Map<string, number>();
+  const add = (sectorId: string, amount: number) =>
+    shares.set(sectorId, (shares.get(sectorId) ?? 0) + amount);
+  // Pelo peso da venda de cada etapa; falso quando nenhuma tem setor e venda
+  const byStages = (amount: number, data: unknown) => {
+    const stages = snapshotStages(data).filter(
+      (stage) => stage.sectorId && stage.sale > 0,
+    );
+    const sale = stages.reduce((sum, stage) => sum + stage.sale, 0);
+    if (!(sale > 0)) return false;
+    stages.forEach((stage) =>
+      add(stage.sectorId!, (amount * stage.sale) / sale),
+    );
+    return true;
+  };
+
+  let rest = qp.finalValue ?? qp.totalValue ?? 0;
+  for (const line of qp.lines ?? []) {
+    const price = line.price ?? 0;
+    if (!(price > 0)) continue;
+    if (line.kind === 'PROCESS' && line.process?.sectorId) {
+      add(line.process.sectorId, price);
+      rest -= price;
+    } else if (line.kind === 'PART') {
+      if (byStages(price, { stages: line.resolved })) rest -= price;
+      else if (line.product?.sectorId) {
+        add(line.product.sectorId, price);
+        rest -= price;
+      }
+    }
+  }
+  rest = Math.max(0, rest);
+
+  const charged = (qp.items ?? []).filter(
+    (item) => (item.totalValue ?? 0) > 0,
+  ).length;
+  if (!(charged <= 1 && byStages(rest, qp.snapshot?.data))) {
+    const fallback = qp.product?.sectorId ?? qp.material?.sectorId ?? null;
+    for (const share of chargeShares(rest, qp.items, fallback)) {
+      add(share.sectorId, share.value);
+    }
+  }
+  return [...shares].map(([sectorId, value]) => ({ sectorId, value }));
+}
+
 @Injectable()
 export class ReportService {
   constructor(
@@ -1751,8 +1838,18 @@ export class ReportService {
             productItem: { select: { sectorId: true } },
           },
         },
-        // O item montado se reparte pelos setores das etapas (ORC-11)
+        // O item se reparte pelos setores das etapas (ORC-11; 01/01/2027)
         snapshot: { select: { data: true } },
+        // A linha acrescentada vai para o setor dela
+        lines: {
+          select: {
+            kind: true,
+            price: true,
+            resolved: true,
+            process: { select: { sectorId: true } },
+            product: { select: { sectorId: true } },
+          },
+        },
       },
     });
 
@@ -1781,25 +1878,8 @@ export class ReportService {
     let generalTotal = 0;
 
     orderProducts.forEach((qp) => {
-      const value = qp.finalValue ?? qp.totalValue ?? 0;
-      generalTotal += value;
-
-      if (qp.origin === 'COMPOSED') {
-        // Pelo peso de cada etapa no preço do item
-        const stages = snapshotStages(qp.snapshot?.data).filter(
-          (stage) => stage.sectorId && sectorTotals[stage.sectorId],
-        );
-        const sale = stages.reduce((sum, stage) => sum + stage.sale, 0);
-        stages.forEach((stage) => {
-          if (sale > 0) {
-            sectorTotals[stage.sectorId!].value += (value * stage.sale) / sale;
-          }
-        });
-        return;
-      }
-
-      const fallback = qp.product?.sectorId ?? qp.material?.sectorId ?? null;
-      for (const share of chargeShares(value, qp.items, fallback)) {
+      generalTotal += qp.finalValue ?? qp.totalValue ?? 0;
+      for (const share of sectorSharesOf(qp)) {
         if (sectorTotals[share.sectorId]) {
           sectorTotals[share.sectorId].value += share.value;
         }
