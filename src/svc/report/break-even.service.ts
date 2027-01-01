@@ -87,6 +87,18 @@ export class BreakEvenService {
       ...period,
       chargesPercent: Math.round(chargesTotal) / 10,
       isDistributing: snapshot.costs.isDistributing,
+      // A empresa inteira, para o par de barras "despesas e receitas" no
+      // formato do legado (Vendas × Empresa, legado-vivasign-relatorios.md
+      // §2; Maicol, 01/01/2027): o custo do mês da Base de custos (produtivo
+      // + administrativo, o mesmo do ponto da empresa), tudo o que foi
+      // vendido no período e o custo do material e do terceirizado gravado
+      // nessas vendas. Inclui a venda sem setor, que não está nas linhas
+      company: {
+        fixedCost: summaryOf(snapshot.costs).total,
+        sold: Math.round(results.generalTotal),
+        materialCost: Math.round(results.generalMaterial?.cost ?? 0),
+        outsourcedCost: Math.round(results.generalOutsourced?.cost ?? 0),
+      },
       sectors: snapshot.costs.sectors
         .map((sector) => {
           const sales = salesBySector.get(sector.id);

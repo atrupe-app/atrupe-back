@@ -162,6 +162,10 @@ describe('BreakEvenService', () => {
               outsourced: { value: 0, cost: 0 },
             },
           ],
+          // Com uma venda de R$ 100 sem setor, que não está nas linhas
+          generalTotal: 1_460_000,
+          generalMaterial: { value: 350_000, cost: 200_000 },
+          generalOutsourced: { value: 50_000, cost: 30_000 },
         }),
       };
       const service = new BreakEvenService(
@@ -232,6 +236,24 @@ describe('BreakEvenService', () => {
         status: 'OK',
         periodRequired: 1_700_000,
         missing: 700_000,
+      });
+    });
+
+    it('a empresa inteira: custo do mês, o vendido e o custo do material e do terceirizado', async () => {
+      const { service } = makeSectors();
+      const result = await service.bySector('c1', {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+      });
+
+      expect(result.company).toEqual({
+        // O produtivo (R$ 7.300) mais o administrativo (R$ 10.000): o mesmo
+        // custo do ponto de equilíbrio da empresa
+        fixedCost: 1_730_000,
+        // Tudo o que foi vendido, com a venda sem setor
+        sold: 1_460_000,
+        materialCost: 200_000,
+        outsourcedCost: 30_000,
       });
     });
 
