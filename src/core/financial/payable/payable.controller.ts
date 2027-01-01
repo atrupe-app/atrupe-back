@@ -393,12 +393,14 @@ export class PayableController {
     { action: 'edit', resource: 'financial:flow' },
   )
   async compensateInstallment(
+    @Req() req,
     @Param('installmentId') installmentId: string,
     @Body() compensateDto: CompensateDto,
   ) {
     await this.payableService.compensateInstallment(
       installmentId,
       compensateDto,
+      { userId: req.user.userId, userName: req.user.name },
     );
     return { message: 'Compensação realizada com sucesso.' };
   }
