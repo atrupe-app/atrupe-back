@@ -1140,7 +1140,10 @@ describe('ReceivableService', () => {
             findMany: jest.fn().mockResolvedValue([]),
           },
           receivableInstallment: { update: jest.fn() },
-          transaction: { findFirst: jest.fn().mockResolvedValue(null) },
+          transaction: {
+            findFirst: jest.fn().mockResolvedValue(null),
+            findUnique: jest.fn().mockResolvedValue(null),
+          },
         }),
       );
       jest
@@ -1199,6 +1202,43 @@ describe('ReceivableService', () => {
           true,
         ),
       ).resolves.toBeDefined();
+    });
+
+    // A venda recebida na frente de caixa (FC-13): o estorno é pelo
+    // cancelamento dela no caixa, porque o dinheiro está na gaveta
+    it('a recebida na frente de caixa não desfaz a baixa por aqui', async () => {
+      paid(new Date());
+      prisma.pendingSale.findFirst.mockResolvedValue({ id: 'venda-1' });
+      await expect(
+        service.undoPaymentInstallment(mockInstallmentId, mockUserId),
+      ).rejects.toThrow('cancelamento da venda no caixa');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    // Menos a parcela do cartão parcelado já compensada (02/01/2027): ela
+    // tem o lançamento dela na conta, e desfazer a baixa estorna esse
+    // lançamento. Sem isso, a venda com parcela compensada não tinha como
+    // ser cancelada no caixa
+    it('a parcela do cartão já compensada desfaz, mesmo da frente de caixa', async () => {
+      paid(new Date());
+      prisma.receivableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        receivableId: mockReceivableId,
+        installmentNumber: 1,
+        status: 'PAID',
+        paidAmount: 250,
+        paidDate: new Date(),
+        transactionId: 'lancamento-1',
+      });
+      prisma.pendingSale.findFirst.mockResolvedValue({ id: 'venda-1' });
+      prisma.transaction.findFirst.mockResolvedValue({
+        responsibleId: mockUserId,
+        transactionDate: new Date(),
+      });
+      await expect(
+        service.undoPaymentInstallment(mockInstallmentId, mockUserId),
+      ).resolves.toBeDefined();
+      expect(prisma.pendingSale.findFirst).not.toHaveBeenCalled();
     });
   });
 

@@ -22,6 +22,7 @@ import {
 } from '../cash-control/cash-ledger';
 import {
   accountForMethod,
+  cardInstallmentsOf,
   CashMethod,
   METHOD_LABEL,
   ReceiptPart,
@@ -404,6 +405,13 @@ export class PdvService {
           paymentConditionId: part.paymentConditionId,
           bankAccountId: part.bankAccountId ?? null,
           amount: part.amount,
+          // Cartão parcelado (02/01/2027): em quantas vezes, para a tela
+          // mostrar "4x de R$ 250,00", e se ficou em parcelas no a receber
+          // (fora do movimento do fechamento)
+          ...(cardInstallmentsOf(part) > 1
+            ? { installments: cardInstallmentsOf(part) }
+            : {}),
+          ...(part.provisioned ? { provisioned: true } : {}),
         })),
       })),
     };
@@ -884,6 +892,9 @@ export class PdvService {
    * às contas, um movimento por forma ("Fechamento FC nº N · forma"): o
    * dinheiro contado, menos o que fica na gaveta, na conta Caixa aguardando
    * aprovação; PIX no banco; cartão na operadora pelo valor cheio (FC-10).
+   * O cartão parcelado que ficou em parcelas provisionadas no a receber
+   * (02/01/2027) não entra nesse movimento: cada parcela entra na conta
+   * quando é compensada.
    */
   async close(
     user: User,
@@ -990,6 +1001,9 @@ export class PdvService {
         );
       }
     }
+    // O cartão parcelado já está no a receber, em parcelas provisionadas:
+    // fica fora do movimento do fechamento e aparece à parte no resumo
+    const inInstallments = new Map<string, number>();
     for (const { part, kind } of received) {
       if (part.method === 'CASH') continue;
       const bankAccountId =
@@ -997,6 +1011,13 @@ export class PdvService {
         (fallbackAccount.get(
           `${part.method}:${part.paymentConditionId}`,
         ) as string);
+      if (part.provisioned) {
+        inInstallments.set(
+          bankAccountId,
+          (inInstallments.get(bankAccountId) ?? 0) + part.amount * SIGN[kind],
+        );
+        continue;
+      }
       const key = `${part.method}:${bankAccountId}`;
       const row = byAccount.get(key) ?? {
         method: part.method,
@@ -1163,6 +1184,15 @@ export class PdvService {
       posted,
       keep,
       transfers,
+      // O cartão parcelado deste caixa, por conta: está no Fluxo financeiro
+      // em parcelas provisionadas, e não foi lançado na conta
+      installmentCards: [...inInstallments.entries()]
+        .filter(([, amount]) => amount !== 0)
+        .map(([bankAccountId, amount]) => ({
+          amount,
+          bankAccountId,
+          destination: names.get(bankAccountId) ?? '',
+        })),
       billed: billed.map((sale) => ({
         reference: saleReference(sale.quotation),
         client: sale.quotation.client?.name ?? '',
@@ -1417,8 +1447,12 @@ export class PdvService {
           where: { receivableId: receivable.id, status: 'PENDING' },
           data: { status: 'CANCELED' },
         });
+        // O cartão parcelado do sinal fica provisionado: também é recebido
         const paid = await tx.receivableInstallment.count({
-          where: { receivableId: receivable.id, status: 'PAID' },
+          where: {
+            receivableId: receivable.id,
+            status: { in: ['PAID', 'PROVISIONED'] },
+          },
         });
         await tx.receivable.update({
           where: { id: receivable.id },
@@ -1637,10 +1671,31 @@ export class PdvService {
         'A gaveta não tem o dinheiro para devolver: transfira dinheiro de uma conta para a gaveta antes',
       );
     }
-    // As partes juntas por forma e conta: um estorno por onde entrou
+    // A parcela do cartão parcelado já compensada (02/01/2027): o valor
+    // entrou na conta depois do caixa, e o estorno do caixa não o tira de lá
+    if (parts.some((part) => part.provisioned)) {
+      const compensated = await this.prisma.receivableInstallment.count({
+        where: {
+          receivable: {
+            quotationId: sale.quotationId,
+            status: { not: 'CANCELED' },
+          },
+          status: 'PAID',
+          transactionId: { not: null },
+        },
+      });
+      if (compensated) {
+        bad(
+          'Esta venda tem parcela do cartão já compensada na conta: desfaça a baixa dela em Contas a receber antes de cancelar a venda',
+        );
+      }
+    }
+    // As partes juntas por forma e conta: um estorno por onde entrou. O
+    // cartão parcelado fica à parte: ele não passou pelo movimento do
+    // fechamento, e o estorno dele também não passa
     const merged = new Map<string, ReceiptPart>();
     for (const part of parts) {
-      const key = `${part.method}:${part.paymentConditionId}:${part.bankAccountId ?? ''}`;
+      const key = `${part.method}:${part.paymentConditionId}:${part.bankAccountId ?? ''}:${part.provisioned ? 'parcelado' : ''}`;
       const row = merged.get(key) ?? { ...part, amount: 0 };
       row.amount += part.amount;
       merged.set(key, row);

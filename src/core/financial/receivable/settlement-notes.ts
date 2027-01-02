@@ -109,6 +109,32 @@ export function partlySettledNote(input: {
   return `Baixa de todas as parcelas interrompida: ${received} em ${input.method}, em ${input.day}, e ${state} na conta ${input.account}. A parcela ${input.left[0]} não foi baixada${why}. ${open}`;
 }
 
+/**
+ * O cartão parcelado recebido no balcão (Maicol, 02/01/2027): o caixa recebe
+ * o valor cheio e o título ganha uma parcela por mês.
+ */
+export function counterCardNote(input: {
+  count: number;
+  /** O valor recebido no cartão, em centavos */
+  amount: number;
+  method: string;
+  account: string;
+  /** dd/MM/aaaa da venda */
+  day: string;
+  /** Falso na conta da operadora: o valor vai cheio no fechamento do caixa */
+  provisioned: boolean;
+  autoCompensate: boolean;
+}): string {
+  const head = `Cartão em ${input.count} parcelas: ${brl(input.amount)} recebidos em ${input.method}, em ${input.day}. O caixa recebeu o valor cheio, e as ${input.count} parcelas, uma a cada vencimento,`;
+  if (!input.provisioned) {
+    return `${head} ficaram Pagas. O valor vai cheio para a conta ${input.account} no fechamento do caixa e sai dela quando a operadora depositar (liquidação do cartão).`;
+  }
+  const kept = `${head} ficaram Provisionadas na conta ${input.account}.`;
+  return input.autoCompensate
+    ? `${kept} Cada parcela vira Paga sozinha na data do vencimento dela, ${AUTO_EXPLAINED}`
+    : `${kept} Cada parcela vira Paga quando for compensada, ${BY_HAND}.`;
+}
+
 /** Uma parcela provisionada na conta que compensa sozinha na data. */
 export const autoProvisionedNote = (input: {
   installmentNumber: number;

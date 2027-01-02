@@ -400,6 +400,74 @@ describe('Compensar sozinho na data', () => {
       await other.service.run(NOW);
       expect(feeOf(other.tx)).toBe(500);
     });
+
+    // 02/01/2027: o cartão parcelado do balcão entra em uma parcela por mês,
+    // e a venda com mais de uma forma tem mais parcelas do que o cartão teve
+    describe('cartão parcelado no balcão', () => {
+      const rates = [
+        { installment: 1, operatorFeeRate: 2 },
+        { installment: 2, operatorFeeRate: 3 },
+        { installment: 3, operatorFeeRate: 4 },
+        { installment: 4, operatorFeeRate: 6 },
+        { installment: 5, operatorFeeRate: 8 },
+      ];
+      const split = (
+        over: Record<string, unknown>,
+        installmentQty: number,
+        parts: unknown,
+      ) => {
+        const built = build();
+        built.prisma.receivableInstallment.findFirst.mockResolvedValue(
+          installment({
+            ...over,
+            receivable: {
+              description: 'Venda 300',
+              companyId: 'emp-a',
+              installmentQty,
+              quotationId: 'orc-300',
+            },
+            paymentCondition: {
+              name: 'Cartão de Crédito',
+              costType: 'PERCENT',
+              feeSupplierId: 'cielo',
+              installments: rates,
+            },
+          }),
+        );
+        built.prisma.pendingSale.findUnique.mockResolvedValue({ parts });
+        return built;
+      };
+
+      it('dinheiro mais cartão em 4x: a linha de 4x, e não a das 5 parcelas do título', async () => {
+        const { service, tx } = split({}, 5, [
+          { method: 'CASH', paymentConditionId: 'cond-din', amount: 40000 },
+          {
+            method: 'CARD',
+            paymentConditionId: 'cond-cartao',
+            amount: 100000,
+            installments: 4,
+            provisioned: true,
+          },
+        ]);
+        await service.run(NOW);
+        expect(feeOf(tx)).toBe(1500); // 6% (4x) de R$ 250,00
+      });
+
+      it('a última parcela da divisão que não fecha também acha a parte', async () => {
+        const { service, tx } = split({ amount: 3334, paidAmount: 3334 }, 4, [
+          { method: 'PIX', paymentConditionId: 'cond-pix', amount: 5000 },
+          {
+            method: 'CARD',
+            paymentConditionId: 'cond-cartao',
+            amount: 10000,
+            installments: 3,
+            provisioned: true,
+          },
+        ]);
+        await service.run(NOW);
+        expect(feeOf(tx)).toBe(133); // 4% (3x) de R$ 33,34
+      });
+    });
   });
 
   it('quem compensou antes ganha: a parcela que já não está provisionada não recebe outro lançamento', async () => {
