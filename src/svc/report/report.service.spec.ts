@@ -457,6 +457,65 @@ describe('ReportService', () => {
       expect(include).toHaveProperty('lines');
     });
 
+    it('com a trava, diz quanto da venda de cada produto está sem custo conhecido (02/01/2027)', async () => {
+      getPrisma().quotationProduct.findMany.mockResolvedValue([
+        // Com composição: custo conhecido
+        buildProduct({
+          finalValue: 50000,
+          snapshot: { data: { stages: [{ cost: 20000 }] } },
+          lines: [],
+        }),
+        // Sem composição e sem custo gravado: a venda inteira sem custo
+        buildProduct({ finalValue: 10000, snapshot: null, lines: [] }),
+        // Sem custo gravado, com uma linha acrescentada: a linha tem o
+        // custo dela; só a parte do próprio item fica sem custo
+        buildProduct({
+          productId: 'p2',
+          finalValue: 13000,
+          snapshot: null,
+          lines: [{ cost: 1000, price: 3000 }],
+          product: { id: 'p2', name: 'Letreiro', fiscalData: null },
+        }),
+        // Terceirizado com o custo gravado na aprovação
+        buildProduct({
+          productId: 'p3',
+          finalValue: 16000,
+          ownCost: 10000,
+          snapshot: null,
+          lines: [],
+          product: { id: 'p3', name: 'Totem', fiscalData: null },
+        }),
+      ]);
+
+      const result = await service.getProductsSold(
+        'company-1',
+        {},
+        { withCost: true },
+      );
+
+      expect(
+        result.products.map((p) => [
+          p.name,
+          p.value,
+          p.cost,
+          p.unknownCostValue,
+        ]),
+      ).toEqual([
+        ['Adesivo impresso', 60000, 20000, 10000],
+        ['Totem', 16000, 10000, 0],
+        ['Letreiro', 13000, 1000, 10000],
+      ]);
+      expect(result.totalUnknownCostValue).toBe(20000);
+      // O preço da linha é lido para separar a parte do próprio item
+      const [{ include }] = getPrisma().quotationProduct.findMany.mock.calls[0];
+      expect(include.lines).toEqual({ select: { cost: true, price: true } });
+
+      // Sem a trava, nada disso sai
+      const plain = await service.getProductsSold('company-1', {});
+      expect(plain.products[0]).not.toHaveProperty('unknownCostValue');
+      expect(plain).not.toHaveProperty('totalUnknownCostValue');
+    });
+
     it('sem a trava, o relatório sai como sempre: sem custo e sem ler o retrato', async () => {
       getPrisma().quotationProduct.findMany.mockResolvedValue([
         buildProduct({ finalValue: 500, ownCost: 300 }),
@@ -965,6 +1024,101 @@ describe('sectorSharesOf: a venda e o custo vão para o setor de cada etapa (01/
   });
 
   // Como no legado (Maicol, 01/01/2027): o material é custo variável e tem
+  // Maicol, 02/01/2027: o relatório mostra um traço e avisa quanto das
+  // vendas está sem custo, em vez de contar custo zero
+  describe('a venda sem custo conhecido', () => {
+    const marked = (shares: ReturnType<typeof sectorSharesOf>) =>
+      shares.map(({ sectorId, value, cost, unknown }) => ({
+        sectorId,
+        value,
+        cost,
+        unknown,
+      }));
+
+    it('o produto sem composição e sem custo gravado marca a venda dele, no setor de cada cobrança', () => {
+      expect(
+        marked(
+          sectorSharesOf({
+            finalValue: 10000,
+            items: [charge(6000, 'imp'), charge(4000, 'acab')],
+            product: { sectorId: 'imp' },
+          }),
+        ),
+      ).toEqual([
+        { sectorId: 'imp', value: 6000, cost: 0, unknown: 6000 },
+        { sectorId: 'acab', value: 4000, cost: 0, unknown: 4000 },
+      ]);
+    });
+
+    it('a linha acrescentada tem o custo dela: só a parte do próprio item fica sem custo', () => {
+      // R$ 100 do produto sem custo e R$ 30 de um processo da Instalação
+      expect(
+        marked(
+          sectorSharesOf({
+            finalValue: 13000,
+            items: [charge(10000, 'imp')],
+            product: { sectorId: 'imp' },
+            lines: [
+              {
+                kind: 'PROCESS',
+                price: 3000,
+                cost: 1000,
+                process: { sectorId: 'inst' },
+              },
+            ],
+          }),
+        ),
+      ).toEqual([
+        { sectorId: 'inst', value: 3000, cost: 1000, unknown: undefined },
+        { sectorId: 'imp', value: 10000, cost: 0, unknown: 10000 },
+      ]);
+      // O processo sem setor fica com o item: a venda dele não entra na
+      // parte sem custo
+      expect(
+        marked(
+          sectorSharesOf({
+            finalValue: 13000,
+            items: [charge(10000, 'imp')],
+            product: { sectorId: 'imp' },
+            lines: [
+              {
+                kind: 'PROCESS',
+                price: 3000,
+                cost: 1000,
+                process: { sectorId: null },
+              },
+            ],
+          }),
+        ),
+      ).toEqual([
+        { sectorId: 'imp', value: 13000, cost: 1000, unknown: 10000 },
+      ]);
+    });
+
+    it('com retrato ou com custo gravado, nada fica sem custo', () => {
+      const [staged] = sectorSharesOf({
+        finalValue: 10000,
+        items: [charge(10000, 'imp')],
+        product: { sectorId: 'imp' },
+        snapshot: { data: { stages: [stage('imp', 10000, 0)] } },
+      });
+      expect(staged.unknown).toBeUndefined();
+      const [outsourced] = sectorSharesOf({
+        finalValue: 16000,
+        ownCost: 10000,
+        items: [],
+        product: { sectorId: 'imp', isOutsourced: true },
+      });
+      expect(outsourced.unknown).toBeUndefined();
+    });
+
+    it('sem setor nenhum, a venda sem custo fica fora dos setores', () => {
+      expect(marked(sectorSharesOf({ finalValue: 4000, items: [] }))).toEqual([
+        { sectorId: '', value: 4000, cost: 0, unknown: 4000 },
+      ]);
+    });
+  });
+
   // margem; o que paga o equipamento e o custo do setor é o que foi cobrado
   // pelo trabalho dele. Por isso cada setor sai com as partes separadas
   describe('material e terceirizado à parte do trabalho do setor', () => {
@@ -1086,6 +1240,9 @@ describe('sectorSharesOf: a venda e o custo vão para o setor de cada etapa (01/
           cost: 0,
           material: { value: 0, cost: 0 },
           outsourced: { value: 0, cost: 0 },
+          // Sem custo gravado: a venda vai marcada como sem custo conhecido
+          // (02/01/2027)
+          unknown: 5000,
         },
       ]);
     });

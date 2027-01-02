@@ -1322,6 +1322,77 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
       expect(plain).not.toHaveProperty('generalCost');
     });
 
+    it('resultado por setor: a venda sem custo conhecido sai à parte, por setor e no geral (02/01/2027)', async () => {
+      const { service, prisma } = build(orders);
+      const sector = (id: string, name: string) => ({
+        id,
+        name,
+        icon: null,
+        color: null,
+        isActive: true,
+      });
+      prisma.companySector.findMany.mockResolvedValue([
+        sector('imp', 'Impressão'),
+        sector('acab', 'Acabamento'),
+      ]);
+      prisma.quotationProduct.findMany.mockResolvedValue([
+        // Com composição: custo conhecido
+        {
+          finalValue: 50000,
+          items: [{ totalValue: 50000, productItem: { sectorId: 'imp' } }],
+          product: { sectorId: 'imp' },
+          snapshot: {
+            data: { stages: [{ sectorId: 'imp', sale: 50000, cost: 20000 }] },
+          },
+          lines: [],
+        },
+        // Sem composição e sem custo no cadastro: o custo não é conhecido
+        {
+          finalValue: 30000,
+          items: [{ totalValue: 30000, productItem: { sectorId: 'acab' } }],
+          product: { sectorId: 'acab' },
+          snapshot: null,
+          lines: [],
+        },
+        // Terceirizado com o custo gravado na aprovação
+        {
+          finalValue: 16000,
+          ownCost: 10000,
+          items: [],
+          product: { sectorId: 'imp', isOutsourced: true },
+          snapshot: null,
+          lines: [],
+        },
+        // Sem setor e sem custo: entra só no geral
+        { finalValue: 4000, items: [], snapshot: null, lines: [] },
+      ]);
+
+      const result = await service.getSectorResults('c1', december as any, {
+        withCost: true,
+      });
+      expect(
+        result.sectors.map((s) => [
+          s.name,
+          s.value,
+          s.cost,
+          s.unknownCostValue,
+        ]),
+      ).toEqual([
+        ['Impressão', 66000, 30000, 0],
+        ['Acabamento', 30000, 0, 30000],
+      ]);
+      expect(result).toMatchObject({
+        generalTotal: 100000,
+        generalCost: 30000,
+        generalUnknownCostValue: 34000,
+      });
+
+      // Sem a trava, o relatório de sempre
+      const plain = await service.getSectorResults('c1', december as any);
+      expect(plain.sectors[0]).not.toHaveProperty('unknownCostValue');
+      expect(plain).not.toHaveProperty('generalUnknownCostValue');
+    });
+
     it('resultado por setor: só a venda que não foi cancelada', async () => {
       const { service, prisma } = build(orders);
       await service.getSectorResults('c1', december as any);

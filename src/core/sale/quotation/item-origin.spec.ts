@@ -6,6 +6,7 @@ import {
   snapshotStages,
   soldItemCost,
   soldItemOf,
+  soldItemUnknownCostValue,
   splitByKind,
 } from './item-origin';
 
@@ -184,5 +185,37 @@ describe('o custo gravado do item vendido (01/01/2027)', () => {
     expect(
       soldItemCost({ ownCost: null, snapshot: null, lines: [] }),
     ).toBeNull();
+  });
+
+  // Maicol, 02/01/2027: o relatório mostra um traço e avisa quanto das
+  // vendas está sem custo, em vez de contar custo zero
+  it('sem retrato e sem custo gravado, a venda do próprio item está sem custo conhecido', () => {
+    // Produto sem composição e sem custo no cadastro: a venda inteira
+    expect(soldItemUnknownCostValue({ finalValue: 10000 })).toBe(10000);
+    // A venda antiga, que só gravou o valor do item
+    expect(
+      soldItemUnknownCostValue({ finalValue: null, totalValue: 400 }),
+    ).toBe(400);
+    // A linha acrescentada tem o custo dela: fica fora
+    expect(
+      soldItemUnknownCostValue({
+        finalValue: 13000,
+        snapshot: null,
+        lines: [{ price: 3000 }],
+      }),
+    ).toBe(10000);
+    // Só linhas: nada do próprio item a avisar
+    expect(
+      soldItemUnknownCostValue({ finalValue: 3000, lines: [{ price: 3000 }] }),
+    ).toBe(0);
+  });
+
+  it('com retrato ou com custo gravado, o custo é conhecido', () => {
+    expect(soldItemUnknownCostValue({ finalValue: 10000, snapshot })).toBe(0);
+    expect(soldItemUnknownCostValue({ finalValue: 10000, ownCost: 6000 })).toBe(
+      0,
+    );
+    // Custo gravado zero também é custo informado
+    expect(soldItemUnknownCostValue({ finalValue: 10000, ownCost: 0 })).toBe(0);
   });
 });
