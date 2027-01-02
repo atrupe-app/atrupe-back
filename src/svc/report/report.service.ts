@@ -63,6 +63,7 @@ import {
   kindTotalsOf,
   snapshotStages,
   soldItemCost,
+  soldItemUnknownCostValue,
   soldItemOf,
   splitByKind,
 } from '../../core/sale/quotation/item-origin';
@@ -335,6 +336,11 @@ export type SectorShare = SectorPortion & {
   sectorId: string;
   material: SectorPortion;
   outsourced: SectorPortion;
+  /**
+   * Quanto da venda desta parte está sem custo conhecido (02/01/2027); só
+   * vem quando há
+   */
+  unknown?: number;
 };
 
 /**
@@ -373,6 +379,8 @@ export function sectorSharesOf(qp: SectorShareItem): SectorShare[] {
     kind: SaleKind,
     value: number,
     cost: number,
+    // Quanto dessa venda está sem custo conhecido
+    unknown = 0,
   ) => {
     if (!value && !cost) return;
     const id = sectorId ?? '';
@@ -389,6 +397,7 @@ export function sectorSharesOf(qp: SectorShareItem): SectorShare[] {
     }
     row.value += value;
     row.cost += cost;
+    if (unknown > 0) row.unknown = (row.unknown ?? 0) + unknown;
     const part =
       kind === 'MATERIAL'
         ? row.material
@@ -506,12 +515,19 @@ export function sectorSharesOf(qp: SectorShareItem): SectorShare[] {
       null,
     );
     const shared = chargeShares(rest, qp.items, fallback);
+    // O item sem retrato e sem custo gravado (02/01/2027): a venda dele vai
+    // marcada como sem custo conhecido, na mesma repartição
+    const unknown = soldItemUnknownCostValue(qp);
+    const unknownOf = (value: number) =>
+      rest > 0 ? (unknown * value) / rest : 0;
     for (const share of shared) {
       if (kinds) addSplit(share.sectorId, kinds, share.value, 0);
-      else add(share.sectorId, ownKind, share.value, 0);
+      else {
+        add(share.sectorId, ownKind, share.value, 0, unknownOf(share.value));
+      }
     }
     // Sem setor nenhum: fica fora dos setores, só nos totais gerais
-    if (!shared.length) add(null, ownKind, rest, 0);
+    if (!shared.length) add(null, ownKind, rest, 0, unknownOf(rest));
   }
   costByStages(qp.snapshot?.data, fallback);
   if (!qp.snapshot) add(fallback, ownKind, 0, qp.ownCost ?? 0);
@@ -1978,10 +1994,14 @@ export class ReportService {
       work?: SectorPortion;
       material?: SectorPortion;
       outsourced?: SectorPortion;
+      // Quanto da venda do setor está sem custo conhecido (02/01/2027): a
+      // tela mostra um traço no custo que não se sabe e avisa o valor
+      unknownCostValue?: number;
     }[];
     generalTotal: number;
     generalCost?: number;
     generalResult?: number;
+    generalUnknownCostValue?: number;
     generalWork?: SectorPortion;
     generalMaterial?: SectorPortion;
     generalOutsourced?: SectorPortion;
@@ -2051,6 +2071,7 @@ export class ReportService {
         icon: string;
         value: number;
         cost: number;
+        unknown: number;
         material: SectorPortion;
         outsourced: SectorPortion;
         isActive: boolean;
@@ -2064,6 +2085,7 @@ export class ReportService {
         icon: sector.icon || '',
         value: 0,
         cost: 0,
+        unknown: 0,
         material: { value: 0, cost: 0 },
         outsourced: { value: 0, cost: 0 },
         isActive: sector.isActive,
@@ -2073,6 +2095,8 @@ export class ReportService {
     // Aggregate sales by sector
     let generalTotal = 0;
     let generalCost = 0;
+    // A venda sem custo conhecido, com ou sem setor (02/01/2027)
+    let generalUnknown = 0;
     // O material e o terceirizado de todas as vendas, com ou sem setor
     const generalMaterial = { value: 0, cost: 0 };
     const generalOutsourced = { value: 0, cost: 0 };
@@ -2084,6 +2108,7 @@ export class ReportService {
     orderProducts.forEach((qp) => {
       generalTotal += qp.finalValue ?? qp.totalValue ?? 0;
       generalCost += soldItemCost(qp) ?? 0;
+      generalUnknown += soldItemUnknownCostValue(qp);
       for (const share of sectorSharesOf(qp)) {
         sumInto(generalMaterial, share.material);
         sumInto(generalOutsourced, share.outsourced);
@@ -2091,6 +2116,7 @@ export class ReportService {
         if (!sector) continue;
         sector.value += share.value;
         sector.cost += share.cost;
+        sector.unknown += share.unknown ?? 0;
         sumInto(sector.material, share.material);
         sumInto(sector.outsourced, share.outsourced);
       }
@@ -2127,13 +2153,14 @@ export class ReportService {
           sector.value !== 0 ||
           (withCost && sector.cost !== 0),
       )
-      .map(({ cost, material, outsourced, ...sector }) =>
+      .map(({ cost, unknown, material, outsourced, ...sector }) =>
         withCost
           ? {
               ...sector,
               cost: Math.round(cost),
               result: Math.round(sector.value - cost),
               ...portions(sector.value, cost, material, outsourced),
+              unknownCostValue: Math.round(unknown),
             }
           : sector,
       );
@@ -2150,6 +2177,7 @@ export class ReportService {
       generalTotal,
       generalCost: Math.round(generalCost),
       generalResult: Math.round(generalTotal - generalCost),
+      generalUnknownCostValue: Math.round(generalUnknown),
       generalWork: general.work,
       generalMaterial: general.material,
       generalOutsourced: general.outsourced,
@@ -5047,7 +5075,9 @@ export class ReportService {
         ...(withCost
           ? {
               snapshot: { select: { data: true } },
-              lines: { select: { cost: true } },
+              // O preço da linha separa a parte do próprio item, que é a que
+              // pode estar sem custo conhecido (02/01/2027)
+              lines: { select: { cost: true, price: true } },
             }
           : {}),
         items: {
@@ -5098,6 +5128,8 @@ export class ReportService {
       current.value += qp.finalValue ?? qp.totalValue ?? 0;
       if (withCost) {
         current.cost = (current.cost ?? 0) + (soldItemCost(qp) ?? 0);
+        current.unknownCostValue =
+          (current.unknownCostValue ?? 0) + soldItemUnknownCostValue(qp);
       }
       totals.set(key, current);
     });
@@ -5109,6 +5141,7 @@ export class ReportService {
               ...product,
               cost: Math.round(product.cost ?? 0),
               result: Math.round(product.value - (product.cost ?? 0)),
+              unknownCostValue: Math.round(product.unknownCostValue ?? 0),
             }
           : product,
       )
@@ -5122,6 +5155,10 @@ export class ReportService {
       totalValue,
       totalCost,
       totalResult: Math.round(totalValue - totalCost),
+      totalUnknownCostValue: products.reduce(
+        (sum, p) => sum + (p.unknownCostValue ?? 0),
+        0,
+      ),
     };
   }
 
@@ -5130,14 +5167,16 @@ export class ReportService {
     filters: SalesReportFilterDto,
     options: ReportCostOptions = {},
   ) {
-    const [{ products, totalValue, totalCost, totalResult }, company] =
-      await Promise.all([
-        this.getProductsSold(companyId, filters, options),
-        this.prisma.company.findUnique({
-          where: { id: companyId },
-          include: { address: true },
-        }),
-      ]);
+    const [
+      { products, totalValue, totalCost, totalResult, totalUnknownCostValue },
+      company,
+    ] = await Promise.all([
+      this.getProductsSold(companyId, filters, options),
+      this.prisma.company.findUnique({
+        where: { id: companyId },
+        include: { address: true },
+      }),
+    ]);
 
     const { startDate, endDate } = this.getDateRange(filters);
     const companyAddress = company?.address?.[0];
@@ -5172,7 +5211,9 @@ export class ReportService {
       },
       products,
       totalValue,
-      ...(totalCost !== undefined ? { totalCost, totalResult } : {}),
+      ...(totalCost !== undefined
+        ? { totalCost, totalResult, totalUnknownCostValue }
+        : {}),
     };
   }
 

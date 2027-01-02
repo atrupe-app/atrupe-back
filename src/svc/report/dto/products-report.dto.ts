@@ -21,6 +21,11 @@ export interface ProductSoldItem {
    */
   cost?: number;
   result?: number;
+  /**
+   * Quanto da venda está sem custo conhecido (02/01/2027): a tela mostra um
+   * traço no custo que não se sabe e avisa o valor. Vem junto com o custo
+   */
+  unknownCostValue?: number;
 }
 
 export interface ProductsSoldResponse {
@@ -28,4 +33,5 @@ export interface ProductsSoldResponse {
   totalValue: number;
   totalCost?: number;
   totalResult?: number;
+  totalUnknownCostValue?: number;
 }

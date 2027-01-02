@@ -172,6 +172,29 @@ export function soldItemCost(qp: {
 }
 
 /**
+ * Quanto da venda do item está sem custo conhecido (Maicol, 02/01/2027: o
+ * relatório mostra um traço e avisa quanto das vendas está sem custo, em vez
+ * de contar custo zero). É a parte do próprio item quando ele não tem retrato
+ * nem custo gravado: o produto sem composição e sem custo no cadastro, e o
+ * terceirizado ou o material vendido antes de o custo ser gravado na venda.
+ * As linhas acrescentadas têm o custo delas e ficam fora.
+ */
+export function soldItemUnknownCostValue(qp: {
+  finalValue?: number | null;
+  totalValue?: number | null;
+  ownCost?: number | null;
+  snapshot?: unknown;
+  lines?: { price?: number | null }[] | null;
+}): number {
+  if (qp.snapshot || (qp.ownCost ?? null) !== null) return 0;
+  const lines = (qp.lines ?? []).reduce(
+    (sum, line) => sum + Math.max(0, line.price ?? 0),
+    0,
+  );
+  return Math.max(0, (qp.finalValue ?? qp.totalValue ?? 0) - lines);
+}
+
+/**
  * O que foi vendido, para os relatórios: o produto; o material com a
  * variação; ou o item montado, pelo nome dele.
  */
