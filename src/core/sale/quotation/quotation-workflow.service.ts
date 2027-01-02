@@ -27,6 +27,7 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { add } from 'date-fns';
 import { CancelOrderDto } from '../order/dto/create-order.dto';
 import { QuotationFinancialService } from './quotation-financial.service';
+import { isFullUpfront } from './full-upfront';
 import { DeliveryScheduleService } from '../delivery-schedule/delivery-schedule.service';
 import {
   QuotationForFinancial,
@@ -677,7 +678,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
         totalValue: true,
         pendingSale: { select: { id: true } },
         client: { select: { id: true, status: true, blockClient: true } },
-        deliveryInfo: { select: { id: true } },
+        deliveryInfo: { select: { id: true, value: true } },
         // O limite de desconto do vendedor do orçamento (EC-2)
         seller: {
           select: { sellerProfile: { select: { maxDiscount: true } } },
@@ -691,6 +692,7 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
             discountType: true,
             downPayment: true,
             downPaymentDueDate: true,
+            commission: { select: { type: true, totalCommission: true } },
             _count: { select: { quotationInstallment: true } },
           },
         },
@@ -775,7 +777,13 @@ export class QuotationWorkflowService implements PaymentHoldReleaser {
     const payment = current.quotationPayment;
     const hasCondition =
       payment?.billing === 'NO_INVOICE' ||
-      (payment?._count.quotationInstallment ?? 0) > 0;
+      (payment?._count.quotationInstallment ?? 0) > 0 ||
+      // O recebimento integral à vista não tem parcelas (02/01/2027)
+      isFullUpfront({
+        totalValue: current.totalValue,
+        deliveryValue: current.deliveryInfo.value,
+        payment,
+      });
     if (!atCheckout && !hasCondition) {
       throw new BadRequestException(PAYMENT_CONDITION_REQUIRED);
     }

@@ -988,6 +988,34 @@ describe('QuotationWorkflowService', () => {
       ).not.toHaveBeenCalled();
     });
 
+    // "Receber R$ X à vista" (02/01/2027): a venda inteira na entrada, sem
+    // parcelas, é condição de pagamento; desatualizada, não é
+    it('paga inteira à vista aprova; com o total alterado depois, não', async () => {
+      const upfront = (totalValue: number) =>
+        prisma.quotation.findUnique.mockImplementation(async (args) =>
+          args.select
+            ? currentQuotation({
+                totalValue,
+                quotationPayment: {
+                  billing: 'ON_ORDER',
+                  downPayment: 50000,
+                  downPaymentDueDate: new Date(),
+                  _count: { quotationInstallment: 0 },
+                },
+              })
+            : { ...mockQuotation, quotationProduct: [], deliveryInfo: null },
+        );
+
+      upfront(60000);
+      await expect(
+        service.approve(mockQuotationId, mockUserId),
+      ).rejects.toThrow(new BadRequestException(PAYMENT_CONDITION_REQUIRED));
+
+      upfront(50000);
+      await service.approve(mockQuotationId, mockUserId);
+      expect(committed).toContain('quotation:APPROVED');
+    });
+
     // A entrada com valor e sem vencimento faria o financeiro falhar dentro
     // da transação: a recusa sai antes, com o que corrigir (O.S. 295 da
     // Creativa, 27/10/2026)
