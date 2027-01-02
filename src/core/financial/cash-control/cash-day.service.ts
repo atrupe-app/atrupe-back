@@ -1077,7 +1077,7 @@ export class CashDayService {
       for (const item of breaks) {
         if (reversed.has(item.id)) continue;
         // A conta paga da quebra sai com ela (01/01/2027)
-        fileKeys.push(...(await detachPaidTitle(tx, item.id)));
+        fileKeys.push(...(await detachPaidTitle(tx, item.id, actor)));
         await tx.transaction.delete({ where: { id: item.id } });
         await tx.cashRegister.update({
           where: { id: day.id },

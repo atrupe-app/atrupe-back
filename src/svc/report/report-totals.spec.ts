@@ -1073,6 +1073,64 @@ describe('totais dos relatórios com dados de exemplo (31/12/2026)', () => {
           lastQuotation: { id: 'de-junho', value: 900 },
         });
       });
+
+      it('clientes inativos: o vendedor que só vê as próprias vendas recebe o total e a última venda só das dele', async () => {
+        const { service, prisma } = build();
+        // Na ordem em que o banco devolve: a mais recente primeiro
+        const sales = [
+          // Do mesmo cliente, com outro vendedor: maior e mais recente
+          sale('do-colega-de-junho', {
+            sellerId: 'vend-2',
+            approvedAt: at('2026-06-20T13:00:00Z'),
+            totalValue: 40000,
+            description: 'Frota inteira',
+          }),
+          sale('minha-de-maio', { approvedAt: at('2026-05-10T13:00:00Z') }),
+        ];
+        prisma.quotation = {
+          ...table(sales),
+          groupBy: jest.fn((args: any) => {
+            const rows = sales.filter((row) => matches(row, args.where));
+            const clients = [...new Set(rows.map((row) => row.clientId))];
+            return Promise.resolve(
+              clients.map((clientId) => {
+                const own = rows.filter((row) => row.clientId === clientId);
+                return {
+                  clientId,
+                  _max: {
+                    approvedAt: new Date(
+                      Math.max(...own.map((row) => row.approvedAt.getTime())),
+                    ),
+                  },
+                  _count: { _all: own.length },
+                };
+              }),
+            );
+          }),
+        };
+        prisma.client = table([
+          { id: 'cli-1', name: 'Cliente', mobile: null, phone: null },
+        ]);
+
+        const mine = await service.getInactiveClients('c1', 90, 'vend-1');
+
+        expect(mine.clients).toHaveLength(1);
+        expect(mine.clients[0]).toMatchObject({
+          purchases: 1,
+          // Só a venda dele: 1.000 − 100 de desconto
+          total: 900,
+          lastPurchaseAt: '2026-05-10T13:00:00.000Z',
+          lastQuotation: { id: 'minha-de-maio', value: 900 },
+        });
+
+        // Quem vê as vendas de todos continua com o cliente inteiro
+        const all = await service.getInactiveClients('c1', 90);
+        expect(all.clients[0]).toMatchObject({
+          purchases: 2,
+          total: 40800,
+          lastQuotation: { id: 'do-colega-de-junho' },
+        });
+      });
     });
 
     /**

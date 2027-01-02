@@ -24,6 +24,7 @@ import {
   allSettledNote,
   autoNotCoveredNote,
   autoProvisionedNote,
+  partlySettledNote,
 } from './settlement-notes';
 import {
   differenceDescriptionOf,
@@ -1641,6 +1642,23 @@ export class ReceivableService {
       );
     }
 
+    // A regra da conta para a forma escolhida: é o que a nota das
+    // Observações conta (provisiona ou não, compensa sozinha ou não)
+    const ruleOfAccount = () =>
+      this.prisma.bankAccountCashControl.findFirst({
+        where: {
+          bankAccountId: dto.bankAccountId,
+          paymentCondition: { id: dto.paymentConditionId },
+        },
+        select: {
+          incomeType: true,
+          autoCompensate: true,
+          autoCompensateSince: true,
+          paymentCondition: { select: { name: true } },
+          bankAccount: { select: { name: true } },
+        },
+      });
+
     let done = 0;
     let clickedResult: Awaited<ReturnType<typeof this.payInstallment>> | null =
       null;
@@ -1668,6 +1686,19 @@ export class ReceivableService {
         // A primeira recusa acontece antes de qualquer escrita: vale a
         // mensagem dela. Depois disso, a pessoa precisa saber o que entrou
         if (!done) throw error;
+        // O que entrou fica explicado no título, como na baixa inteira
+        await this.appendTitleNote(clicked.receivableId, async () => {
+          const rule = await ruleOfAccount();
+          return partlySettledNote({
+            settled: open.slice(0, done).map((item) => item.installmentNumber),
+            left: open.slice(done).map((item) => item.installmentNumber),
+            method: rule?.paymentCondition?.name ?? '',
+            account: rule?.bankAccount?.name ?? '',
+            day: calendarDateBR(new Date(dto.paidDate)),
+            provisioned: rule?.incomeType === 'PROVISION',
+            reason: error?.message ?? '',
+          });
+        });
         throw new BadRequestException(
           `Foram baixadas ${done} de ${open.length} parcelas. A parcela ${row.installmentNumber} não foi baixada: ${error?.message}`,
         );
@@ -1675,19 +1706,7 @@ export class ReceivableService {
     }
 
     await this.appendTitleNote(clicked.receivableId, async () => {
-      const rule = await this.prisma.bankAccountCashControl.findFirst({
-        where: {
-          bankAccountId: dto.bankAccountId,
-          paymentCondition: { id: dto.paymentConditionId },
-        },
-        select: {
-          incomeType: true,
-          autoCompensate: true,
-          autoCompensateSince: true,
-          paymentCondition: { select: { name: true } },
-          bankAccount: { select: { name: true } },
-        },
-      });
+      const rule = await ruleOfAccount();
       const provisioned = rule?.incomeType === 'PROVISION';
       // As parcelas com data de antes de a opção ser ligada: essas o
       // sistema não compensa sozinho, e a nota diz quais são

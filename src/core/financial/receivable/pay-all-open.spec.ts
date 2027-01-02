@@ -381,6 +381,45 @@ describe('Baixa de todas as parcelas em aberto do título', () => {
     expect(payInstallment).toHaveBeenCalledTimes(3);
   });
 
+  it('e as Observações dizem o que entrou e o que ficou em aberto', async () => {
+    payInstallment
+      .mockResolvedValueOnce({ message: 'ok', installment: { id: 'p1' } })
+      .mockResolvedValueOnce({ message: 'ok', installment: { id: 'p2' } })
+      .mockRejectedValueOnce(new BadRequestException('banco fora do ar.'));
+    await expect(call()).rejects.toThrow('Foram baixadas 2 de 4 parcelas');
+    expect(prisma.receivable.update).toHaveBeenCalledTimes(1);
+    expect(prisma.receivable.update.mock.calls[0][0].data.notes).toContain(
+      'Baixa de todas as parcelas interrompida: as parcelas 1 e 2 foram recebidas em Cartão de Crédito, em 01/01/2027, e ficaram Provisionadas na conta Banco Sicredi. A parcela 3 não foi baixada (banco fora do ar). As parcelas 3 e 4 continuam em aberto.',
+    );
+  });
+
+  it('parou na última, na conta que compensa na baixa: uma ficou em aberto', async () => {
+    prisma.receivableInstallment.findMany.mockResolvedValue(open.slice(0, 2));
+    prisma.bankAccountCashControl.findFirst.mockResolvedValue(
+      rule({ incomeType: 'PAYSOFF', autoCompensate: false }),
+    );
+    payInstallment
+      .mockResolvedValueOnce({ message: 'ok', installment: { id: 'p1' } })
+      // Um erro sem mensagem: a nota não inventa o motivo
+      .mockRejectedValueOnce(new Error(''));
+    await expect(call({ amount: 50000 })).rejects.toThrow(
+      'Foram baixadas 1 de 2 parcelas',
+    );
+    expect(prisma.receivable.update.mock.calls[0][0].data.notes).toContain(
+      'Baixa de todas as parcelas interrompida: a parcela 1 foi recebida em Cartão de Crédito, em 01/01/2027, e ficou Paga na conta Banco Sicredi. A parcela 2 não foi baixada. Ela continua em aberto.',
+    );
+  });
+
+  it('a nota da baixa interrompida que não gravar não muda a mensagem', async () => {
+    prisma.receivable.update.mockRejectedValue(new Error('x'));
+    payInstallment
+      .mockResolvedValueOnce({ message: 'ok', installment: { id: 'p1' } })
+      .mockRejectedValueOnce(new BadRequestException('banco fora do ar'));
+    await expect(call()).rejects.toThrow(
+      'Foram baixadas 1 de 4 parcelas. A parcela 2 não foi baixada: banco fora do ar',
+    );
+  });
+
   it('a nota que não gravar não desfaz a baixa', async () => {
     prisma.receivable.update.mockRejectedValue(new Error('x'));
     await expect(call()).resolves.toMatchObject({ settled: 4 });
