@@ -3,6 +3,7 @@ import { PrismaModule } from 'nestjs-prisma';
 import { AuthModule } from '../auth/auth.module';
 import { PlanControlModule } from '../plan/plan-control.module';
 import {
+  RentalAssetController,
   RentalContractModelController,
   RentalController,
   RentalOngoingController,
@@ -15,6 +16,7 @@ import { ContractModelService } from './contract-model.service';
   imports: [AuthModule, PrismaModule, PlanControlModule],
   controllers: [
     RentalController,
+    RentalAssetController,
     RentalContractModelController,
     RentalOngoingController,
   ],

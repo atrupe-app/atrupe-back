@@ -855,6 +855,8 @@ model Asset {
   costs                      AssetCost[]
   setups                     AssetSetup[]
   readings                   AssetReading[]
+  /// Os produtos de locação que alugam este bem
+  rentalProducts             Product[]
 
   @@index([companyId, active])
   @@map("assets")
@@ -2212,6 +2214,10 @@ model Product {
   rentalSingle          Boolean              @default(false)
   /// Dados do ponto: { address, face, lit, artSize }; entram na proposta e no contrato
   rentalSpot            Json?
+  /// O patrimônio que este produto de locação aluga (PRO, 01/01/2027): de
+  /// onde vem o custo do painel no resultado da locação
+  rentalAssetId         String?
+  rentalAsset           Asset?               @relation(fields: [rentalAssetId], references: [id], onDelete: SetNull)
   suppliers             Supplier[]           @relation("ProductSuppliers")
   items                 ProductItem[]
   category              Category             @relation(fields: [categoryId], references: [id])
@@ -2230,6 +2236,7 @@ model Product {
 
   @@unique([code, companyId])
   @@unique([companyId, legacyId])
+  @@index([rentalAssetId])
   @@map("products")
 }
 

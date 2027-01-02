@@ -16,6 +16,7 @@ import { FeatureGuard } from '../../core/plan/guards/feature.guard';
 import { RequiresFeature } from '../../core/plan/decorators/requires-feature.decorator';
 import { AbacService } from '../../core/auth/abac/abac.service';
 import { BreakEvenService } from './break-even.service';
+import { RentalResultService } from './rental-result.service';
 import { SalesReportFilterDto } from './dto/sales-report.dto';
 
 /**
@@ -62,5 +63,36 @@ export class BreakEvenController {
     const user = (req as any).user;
     await this.assertAllowed(user);
     return this.breakEven.bySector(user?.companyId, filters);
+  }
+}
+
+/**
+ * O resultado da locação por painel (PRO, 01/01/2027): segue a permissão do
+ * Resultado por setor e mostra o custo do patrimônio, da Base de custos.
+ */
+@UseGuards(JwtAuthGuard, PermissionsGuard, BlockLevelGuard, FeatureGuard)
+@ValuesOnly()
+@RequiresFeature('cost_base')
+@Controller('report/rental-results')
+export class RentalResultController {
+  constructor(
+    private readonly results: RentalResultService,
+    private readonly abac: AbacService,
+  ) {}
+
+  @Get()
+  @HasAnyPermission({ action: 'view', resource: 'reports:sector_result' })
+  async byAsset(@Query() filters: SalesReportFilterDto, @Req() req: Request) {
+    const user = (req as any).user;
+    const allowed =
+      user?.isAdmin ||
+      ((await this.abac.canAccessOtherSellers(user)) &&
+        (await this.abac.hasPermission(user, 'view', 'cost:base')));
+    if (!allowed) {
+      throw new ForbiddenException(
+        'O resultado da locação é de quem vê as vendas de todos e a Base de custos',
+      );
+    }
+    return this.results.byAsset(user?.companyId, filters);
   }
 }

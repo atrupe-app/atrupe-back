@@ -81,6 +81,27 @@ export class RentalController {
   }
 }
 
+/** Os patrimônios para ligar ao produto de locação (PRO, 01/01/2027). */
+@ApiTags('Locação: patrimônios')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
+@RequiresFeature('cost_base')
+@Controller('rental/assets')
+export class RentalAssetController {
+  constructor(private readonly service: RentalService) {}
+
+  @Get()
+  @HasAnyPermission(
+    { action: 'view', resource: PRODUCTS },
+    { action: 'create', resource: PRODUCTS },
+    { action: 'edit', resource: PRODUCTS },
+  )
+  @ApiOperation({ summary: 'Os patrimônios ativos, só com o nome' })
+  list(@Req() req) {
+    return this.service.assets(req.user.companyId);
+  }
+}
+
 /** As locações em andamento (área 14): quem vê as ordens de serviço. */
 @ApiTags('Locação: em andamento')
 @ApiBearerAuth()
