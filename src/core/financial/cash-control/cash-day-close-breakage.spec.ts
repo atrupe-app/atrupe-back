@@ -62,24 +62,30 @@ describe('CashDayService: a quebra do fechamento vira conta paga', () => {
         create: jest
           .fn()
           .mockResolvedValue({ id: 'p1', installments: [{ id: 'pi1' }] }),
+        findUnique: jest.fn().mockResolvedValue(null),
+        update: jest.fn(),
         delete: jest.fn(),
       },
       payableHistory: { create: jest.fn(), deleteMany: jest.fn() },
       payableInstallment: {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
+        update: jest.fn(),
         deleteMany: jest.fn(),
       },
       receivable: {
         create: jest
           .fn()
           .mockResolvedValue({ id: 'r1', installments: [{ id: 'ri1' }] }),
+        findUnique: jest.fn().mockResolvedValue(null),
+        update: jest.fn(),
         delete: jest.fn(),
       },
       receivableHistory: { create: jest.fn(), deleteMany: jest.fn() },
       receivableInstallment: {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
+        update: jest.fn(),
         deleteMany: jest.fn(),
       },
       financialFile: {
@@ -249,15 +255,58 @@ describe('CashDayService: a quebra do fechamento vira conta paga', () => {
       );
     });
 
-    it('a conta que o usuário parcelou depois fica; a quebra sai', async () => {
+    /**
+     * Como o banco responde a um filtro: o `NOT` não devolve a linha que tem
+     * o campo nulo. A parcela em aberto não tem lançamento, e por isso a
+     * conta parcelada parecia ter uma parcela só e era apagada inteira.
+     */
+    const hit = (row: any, where: any): boolean =>
+      Object.entries(where ?? {}).every(([key, value]: [string, any]) => {
+        if (key === 'OR') return value.some((part: any) => hit(row, part));
+        if (key === 'NOT') {
+          return Object.entries(value).every(
+            ([field, other]) => row[field] != null && row[field] !== other,
+          );
+        }
+        if (value && typeof value === 'object' && 'in' in value) {
+          return value.in.includes(row[key]);
+        }
+        return row[key] === value;
+      });
+    const answering = (rows: any[]) => ({
+      findMany: ({ where }: any) =>
+        Promise.resolve(rows.filter((row) => hit(row, where))),
+      count: ({ where }: any) =>
+        Promise.resolve(rows.filter((row) => hit(row, where)).length),
+    });
+
+    it('a conta que o usuário parcelou depois fica, só sem a parcela da quebra', async () => {
       const { service, prisma } = build({
         status: 'CLOSED',
         transactions: [breakage],
       });
-      prisma.payableInstallment.findMany.mockImplementation(({ where }: any) =>
-        Promise.resolve(where.transactionId ? [{ payableId: 'p1' }] : []),
-      );
-      prisma.payableInstallment.count.mockResolvedValue(1);
+      const rows = answering([
+        {
+          id: 'pi1',
+          payableId: 'p1',
+          installmentNumber: 1,
+          amount: 500,
+          status: 'PAID',
+          transactionId: 'mov-1',
+        },
+        // A parcela que o usuário acrescentou: em aberto, sem lançamento
+        {
+          id: 'pi2',
+          payableId: 'p1',
+          installmentNumber: 2,
+          amount: 3000,
+          status: 'PENDING',
+          transactionId: null,
+        },
+      ]);
+      prisma.payableInstallment.findMany.mockImplementation(rows.findMany);
+      prisma.payableInstallment.count.mockImplementation(rows.count);
+      prisma.payable.findUnique.mockResolvedValue({ totalAmount: 3500 });
 
       await service.reopen(
         'empresa-a',
@@ -267,8 +316,136 @@ describe('CashDayService: a quebra do fechamento vira conta paga', () => {
       );
 
       expect(prisma.payable.delete).not.toHaveBeenCalled();
+      expect(prisma.payableHistory.deleteMany).not.toHaveBeenCalled();
+      // Só a parcela da quebra sai
+      expect(prisma.payableInstallment.deleteMany).toHaveBeenCalledTimes(1);
+      expect(prisma.payableInstallment.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['pi1'] } },
+      });
+      // A que ficou passa a ser a primeira, e o título acompanha
+      expect(prisma.payableInstallment.update).toHaveBeenCalledWith({
+        where: { id: 'pi2' },
+        data: { installmentNumber: 1 },
+      });
+      expect(prisma.payable.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: {
+          installmentQty: 1,
+          totalAmount: 3000,
+          totalValue: 3000,
+          status: 'PENDING',
+        },
+      });
+      expect(prisma.payableHistory.create.mock.calls[0][0].data).toMatchObject({
+        payableId: 'p1',
+        action: 'UPDATE_INSTALLMENTS',
+        createdBy: 'u1',
+        createdByName: 'Ana',
+      });
       expect(prisma.transaction.delete).toHaveBeenCalledWith({
         where: { id: 'mov-1' },
+      });
+    });
+
+    it('a outra parcela já paga por outro lançamento: o título continua pago', async () => {
+      const { service, prisma } = build({
+        status: 'CLOSED',
+        transactions: [breakage],
+      });
+      const rows = answering([
+        {
+          id: 'pi1',
+          payableId: 'p1',
+          installmentNumber: 1,
+          amount: 500,
+          status: 'PAID',
+          transactionId: 'mov-1',
+        },
+        {
+          id: 'pi2',
+          payableId: 'p1',
+          installmentNumber: 2,
+          amount: 3000,
+          status: 'PAID',
+          transactionId: 'mov-9',
+        },
+      ]);
+      prisma.payableInstallment.findMany.mockImplementation(rows.findMany);
+      prisma.payable.findUnique.mockResolvedValue({ totalAmount: 3500 });
+
+      await service.reopen(
+        'empresa-a',
+        'd1',
+        { reason: 'contagem refeita' } as any,
+        actor,
+      );
+
+      expect(prisma.payable.delete).not.toHaveBeenCalled();
+      expect(prisma.payableInstallment.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['pi1'] } },
+      });
+      expect(prisma.payable.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: {
+          installmentQty: 1,
+          totalAmount: 3000,
+          totalValue: 3000,
+          status: 'PAID',
+        },
+      });
+    });
+
+    it('a sobra parcelada depois: a conta a receber fica, só sem a parcela da quebra', async () => {
+      const { service, prisma } = build({
+        status: 'CLOSED',
+        transactions: [
+          { ...breakage, id: 'mov-2', type: 'INCOME', kind: 'OVERAGE' },
+        ],
+      });
+      const rows = answering([
+        {
+          id: 'ri1',
+          receivableId: 'r1',
+          installmentNumber: 1,
+          amount: 500,
+          status: 'PAID',
+          transactionId: 'mov-2',
+        },
+        {
+          id: 'ri2',
+          receivableId: 'r1',
+          installmentNumber: 2,
+          amount: 3000,
+          status: 'PENDING',
+          transactionId: null,
+        },
+      ]);
+      prisma.receivableInstallment.findMany.mockImplementation(rows.findMany);
+      prisma.receivable.findUnique.mockResolvedValue({ totalAmount: 3500 });
+
+      await service.reopen(
+        'empresa-a',
+        'd1',
+        { reason: 'contagem refeita' } as any,
+        actor,
+      );
+
+      expect(prisma.receivable.delete).not.toHaveBeenCalled();
+      expect(prisma.receivableInstallment.deleteMany).toHaveBeenCalledTimes(1);
+      expect(prisma.receivableInstallment.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['ri1'] } },
+      });
+      expect(prisma.receivable.update).toHaveBeenCalledWith({
+        where: { id: 'r1' },
+        data: {
+          installmentQty: 1,
+          totalAmount: 3000,
+          totalValue: 3000,
+          status: 'PENDING',
+        },
+      });
+      expect(prisma.transaction.delete).toHaveBeenCalledWith({
+        where: { id: 'mov-2' },
       });
     });
 
