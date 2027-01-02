@@ -47,11 +47,13 @@ describe('stopScheduledJobs', () => {
 describe('as rotinas que continuam no beta', () => {
   it('a rotina da lista segue ligada, e a conta é só das paradas', () => {
     const resumo = { stop: jest.fn() };
+    const compensar = { stop: jest.fn() };
     const cobranca = { stop: jest.fn() };
     const registry = {
       getCronJobs: () =>
         new Map([
           ['ai-morning-email', resumo],
+          ['auto-compensate-provisioned', compensar],
           ['cobranca', cobranca],
         ]),
       getIntervals: () => [],
@@ -62,17 +64,28 @@ describe('as rotinas que continuam no beta', () => {
 
     expect(stopScheduledJobs(registry as any, JOBS_KEPT_ON_BETA)).toBe(1);
     expect(resumo.stop).not.toHaveBeenCalled();
+    expect(compensar.stop).not.toHaveBeenCalled();
     expect(cobranca.stop).toHaveBeenCalled();
   });
 
-  it('só o e-mail da manhã, que confere o canal e reserva o dia', () => {
-    expect(JOBS_KEPT_ON_BETA).toEqual(['ai-morning-email']);
-    const source = readFileSync(
-      join(__dirname, '../../core/ai/ai-morning-email.service.ts'),
-      'utf8',
-    );
-    // O nome é o elo entre a lista e a rotina: trocado lá, ela pararia aqui
-    expect(source).toContain("name: 'ai-morning-email'");
-    expect(source).toContain('betaChannel.assertChannel(companyId)');
+  // Cada uma confere o canal da empresa e reserva a vez no banco
+  const kept: Record<string, string> = {
+    'ai-morning-email': '../../core/ai/ai-morning-email.service.ts',
+    'auto-compensate-provisioned':
+      '../../core/financial/receivable/auto-compensate.service.ts',
+  };
+
+  it('só o e-mail da manhã e o compensar sozinho na data', () => {
+    expect([...JOBS_KEPT_ON_BETA]).toEqual(Object.keys(kept));
   });
+
+  it.each(Object.entries(kept))(
+    '%s confere o canal da empresa antes de agir',
+    (name, file) => {
+      const source = readFileSync(join(__dirname, file), 'utf8');
+      // O nome é o elo entre a lista e a rotina: trocado lá, ela pararia aqui
+      expect(source).toContain(`name: '${name}'`);
+      expect(source).toContain('betaChannel.assertChannel(companyId)');
+    },
+  );
 });

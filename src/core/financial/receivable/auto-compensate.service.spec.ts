@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AutoCompensateService } from './auto-compensate.service';
 import { FEE_SUPPLIER_REQUIRED } from './card-fee';
 
@@ -22,7 +22,7 @@ describe('Compensar sozinho na data', () => {
     bankAccountId: 'conta-banco',
     paymentConditionId: 'cond-cartao',
     autoCompensateSince: new Date('2027-01-01T15:00:00Z'),
-    bankAccount: { name: 'Banco Sicredi' },
+    bankAccount: { name: 'Banco Sicredi', companyId: 'emp-a' },
   };
 
   const installment = (over: Record<string, unknown> = {}) => ({
@@ -110,14 +110,26 @@ describe('Compensar sozinho na data', () => {
       createReceivableHistory: jest.fn().mockResolvedValue(null),
     };
     const planControl = { hasFeature: jest.fn().mockResolvedValue(true) };
+    const betaChannel = {
+      assertChannel: jest.fn().mockResolvedValue(undefined),
+    };
     const service = new AutoCompensateService(
       prisma as any,
       receivables as any,
       history as any,
       planControl as any,
       {} as any,
+      betaChannel as any,
     );
-    return { service, prisma, tx, receivables, history, planControl };
+    return {
+      service,
+      prisma,
+      tx,
+      receivables,
+      history,
+      planControl,
+      betaChannel,
+    };
   };
 
   beforeEach(() => jest.clearAllMocks());
@@ -579,6 +591,57 @@ describe('Compensar sozinho na data', () => {
     prisma.receivableHistory.findMany.mockResolvedValue([]);
     expect(await service.run(NOW)).toEqual({ compensated: 1, skipped: 0 });
     expect(history.createReceivableHistory).not.toHaveBeenCalled();
+  });
+
+  describe('o beta e a produção no mesmo banco: cada API cuida das suas empresas', () => {
+    const ruleOf = (bankAccountId: string, companyId: string) => ({
+      ...rule,
+      bankAccountId,
+      bankAccount: { name: 'Banco Sicredi', companyId },
+    });
+
+    it('a empresa da outra API fica de fora, e a desta compensa', async () => {
+      const { service, prisma, tx, betaChannel } = build();
+      prisma.bankAccountCashControl.findMany.mockResolvedValue([
+        ruleOf('conta-de-la', 'emp-de-la'),
+        ruleOf('conta-banco', 'emp-a'),
+      ]);
+      betaChannel.assertChannel.mockImplementation(async (id: string) => {
+        if (id === 'emp-de-la') {
+          throw new ConflictException({ code: 'WRONG_CHANNEL_STABLE' });
+        }
+      });
+      expect(await service.run(NOW)).toEqual({ compensated: 1, skipped: 0 });
+      expect(prisma.receivableInstallment.findMany).toHaveBeenCalledTimes(1);
+      expect(
+        prisma.receivableInstallment.findMany.mock.calls[0][0].where
+          .bankAccountId,
+      ).toBe('conta-banco');
+      expect(tx.transaction.create.mock.calls[0][0].data.bankAccountId).toBe(
+        'conta-banco',
+      );
+      // Não é pendência: nada se escreve no título da empresa da outra API
+      expect(prisma.receivable.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('a empresa sai da conta da regra, lida junto com ela', async () => {
+      const { service, prisma, betaChannel } = build();
+      await service.run(NOW);
+      expect(
+        prisma.bankAccountCashControl.findMany.mock.calls[0][0].select
+          .bankAccount,
+      ).toEqual({ select: { name: true, companyId: true } });
+      expect(betaChannel.assertChannel).toHaveBeenCalledWith('emp-a');
+    });
+
+    it('sem conseguir ler a lista do beta, nada é compensado e o erro aparece', async () => {
+      const { service, prisma, betaChannel } = build();
+      betaChannel.assertChannel.mockRejectedValue(
+        new Error('banco fora do ar'),
+      );
+      await expect(service.run(NOW)).rejects.toThrow('banco fora do ar');
+      expect(prisma.receivableInstallment.findMany).not.toHaveBeenCalled();
+    });
   });
 
   it('a rotina da madrugada nunca derruba o servidor', async () => {
