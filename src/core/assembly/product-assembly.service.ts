@@ -26,7 +26,6 @@ import {
   assemblyFields,
   assemblyFormulas,
   blockRules,
-  blockSector,
   engineVariation,
   mergedLines,
   partIdsOf,
@@ -1061,7 +1060,6 @@ export class ProductAssemblyService {
         ...dto.resourceIds,
         ...(sibling?.resourceIds ?? []),
       ]),
-      sectorSaleUnit: blockSector(block)?.saleUnit ?? 'HOUR',
       formulaIds: this.formulaIds(assembly),
     };
     const { line, options } = newLineData(dto, lineCtx);
@@ -1230,12 +1228,11 @@ export class ProductAssemblyService {
       ...(target.row?.options.map((option) => option.resourceId) ?? []),
       dto.resourceId,
     ]);
-    const sectorSaleUnit = blockSector(block)?.saleUnit ?? 'HOUR';
     // Confere antes de copiar a linha do processo
     newOptionData(
       target.kind === 'own' || target.row?.overridden ? target.row! : source,
       dto,
-      { resources, sectorSaleUnit },
+      { resources },
     );
 
     const id = await this.prisma.$transaction(async (tx) => {
@@ -1245,7 +1242,6 @@ export class ProductAssemblyService {
           : (await this.overridden(tx, block, target)).row;
       const { option, selectedOptionId } = newOptionData(row, dto, {
         resources,
-        sectorSaleUnit,
       });
       await tx.assemblyLineOption.create({
         data: { ...option, lineId: row.id },
