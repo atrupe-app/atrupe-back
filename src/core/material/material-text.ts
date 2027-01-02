@@ -1,4 +1,4 @@
-import { MaterialUnit } from '@prisma/client';
+import { AssetUnit, MaterialUnit } from '@prisma/client';
 
 /**
  * Minúsculas, sem acento e com os espaços colapsados: a busca, o de-para da
@@ -45,7 +45,7 @@ export const unitFromText = (
 ): MaterialUnit | null => UNIT_ALIASES[normalizeText(value)] ?? null;
 
 /** A sigla da unidade, como a Precificação e a composição mostram. */
-export const UNIT_SYMBOL: Record<MaterialUnit, string> = {
+export const UNIT_SYMBOL: Record<MaterialUnit | AssetUnit, string> = {
   M2: 'm²',
   M: 'm',
   UN: 'un',
@@ -53,6 +53,8 @@ export const UNIT_SYMBOL: Record<MaterialUnit, string> = {
   LT: 'l',
   HR: 'h',
   KM: 'km',
+  // Só do patrimônio de locação: o material não é medido em dias
+  DAY: 'dia',
 };
 
 /** `MAT-nn`, sequencial por empresa. */

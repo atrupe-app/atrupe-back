@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { PAPER_SELECT } from '../material/paper';
 import { bleedOf, setupSheetsOf } from '../material/print-count';
+import { rentalDaysOf } from '../rental/rental-product';
 import { AssemblyResource } from './assembly-resource.service';
 import {
   LINE_INCLUDE,
@@ -75,6 +76,8 @@ export const PRODUCT_SELECT = {
   structure: true,
   bleedMm: true,
   setupSheets: true,
+  // O período do produto de locação: os dias em que o painel é usado
+  rentalDays: true,
   company: { select: { printBleedMm: true, printSetupSheets: true } },
   id: true,
   name: true,
@@ -128,6 +131,7 @@ export const PRODUCT_SELECT = {
         select: { ...PAPER_SELECT, cost: true, price: true, wholeSheets: true },
       },
       colors: true,
+      rentalDays: true,
     },
   },
 } satisfies Prisma.ProductSelect;
@@ -497,6 +501,9 @@ export class EngineBuilder {
       fields: assemblyFields(assembly),
       formulas: assemblyFormulas(assembly),
       ...(product.isActive ? {} : { inactive: true }),
+      ...(product.structure === 'RENTAL'
+        ? { rentalDays: rentalDaysOf(product) }
+        : {}),
       // O impresso conta as folhas com o padrão da gráfica (19/12/2026)
       ...(product.structure === 'SHEET'
         ? {
@@ -573,6 +580,7 @@ export const engineVariation = (
         unitPrice: variation.unitPrice,
         priceTiers: variation.priceTiers.length ? variation.priceTiers : null,
         print: variationPrint(variation),
+        rentalDays: rentalDaysOf(variation),
       }
     : null;
 

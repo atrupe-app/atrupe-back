@@ -40,6 +40,11 @@ export const round = (value: number, digits = 2) =>
  */
 export const ceilCount = (value: number) => Math.ceil(round(value, 9));
 
+/** A máquina medida em dias: o painel ou equipamento de locação. */
+export const RENTAL_UNIT = 'dia';
+const isRentedByDay = (kind: EngineLine['kind'], unit?: string) =>
+  kind === 'MACHINE' && unit === RENTAL_UNIT;
+
 export const lineQuantity = (
   line: Pick<EngineLine, 'formula' | 'perUnit'>,
   measure: Measure,
@@ -395,6 +400,12 @@ export const computeAssembly = (
   // O papel da variação na linha da folha (gráfica rápida no PRO)
   const assembly = withVariationPaper(source, variation);
   const sides = printSides(variation?.print);
+  // O painel é alugado por dia: o consumo dele vale para cada dia do período
+  // (o da variação escolhida, senão o do produto)
+  const rentalDays =
+    assembly.rentalDays === undefined
+      ? 1
+      : (variation?.rentalDays ?? assembly.rentalDays);
   const fields = fieldsWithImplied(assembly);
 
   // Sem preço próprio, a variação vale o preço do produto (PV-4); com tabela
@@ -571,7 +582,10 @@ export const computeAssembly = (
       let qty =
         raw === null
           ? null
-          : raw * people * (1 + (calcLine.lossPercent || 0) / 100);
+          : raw *
+            people *
+            (isRentedByDay(line.kind, selected?.unit) ? rentalDays : 1) *
+            (1 + (calcLine.lossPercent || 0) / 100);
       const minimumApplied =
         qty !== null && calcLine.minimum !== null && qty < calcLine.minimum;
       if (qty !== null && calcLine.minimum !== null) {

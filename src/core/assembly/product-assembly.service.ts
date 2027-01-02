@@ -168,6 +168,7 @@ export const draftOwner = (draft: {
   structure: 'STANDARD',
   bleedMm: null,
   setupSheets: null,
+  rentalDays: null,
   company: null,
   items: [
     {

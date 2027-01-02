@@ -3585,6 +3585,8 @@ enum AssetRegisterType {
   OFFSET_PRINTER
   FINISHING
   VEHICLE
+  /// O painel, outdoor ou equipamento que a empresa aluga, por dia (01/01/2027)
+  RENTAL
 }
 
 enum AssetKind {
@@ -3601,6 +3603,8 @@ enum AssetUnit {
   UN
   KG
   LT
+  /// O dia alugado, do painel ou equipamento de locação (01/01/2027)
+  DAY
 }
 
 enum AssetCostNature {
