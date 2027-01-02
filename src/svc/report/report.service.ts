@@ -5298,6 +5298,9 @@ export class ReportService {
           status: 'APPROVED',
           NOT: { order: { status: 'CANCELED' } },
           clientId: { in: ids },
+          // O total e a última venda saem daqui: quem só vê as próprias
+          // vendas não recebe o que o cliente comprou com outro vendedor
+          ...(sellerId ? { sellerId } : {}),
         },
         orderBy: { approvedAt: 'desc' },
         select: {

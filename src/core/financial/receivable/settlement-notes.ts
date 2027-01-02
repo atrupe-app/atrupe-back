@@ -71,6 +71,44 @@ export function allSettledNote(input: {
   return `${kept} Cada parcela vira Paga sozinha na data do vencimento dela, ${AUTO_EXPLAINED} A opção ${since}: ${rest}, ${BY_HAND}.`;
 }
 
+/**
+ * A baixa de todas as parcelas que parou no meio (outra pessoa baixou uma
+ * delas, ou o pedido caiu): as Observações dizem o que entrou e o que ficou
+ * em aberto, como na baixa inteira.
+ */
+export function partlySettledNote(input: {
+  /** As parcelas que entraram, na ordem */
+  settled: number[];
+  /** A parcela em que a baixa parou, com as que vinham depois */
+  left: number[];
+  method: string;
+  account: string;
+  /** dd/MM/aaaa da baixa */
+  day: string;
+  provisioned: boolean;
+  /** Por que a baixa parou */
+  reason: string;
+}): string {
+  const one = input.settled.length === 1;
+  const received = one
+    ? `a parcela ${listed(input.settled)} foi recebida`
+    : `as parcelas ${listed(input.settled)} foram recebidas`;
+  const state = input.provisioned
+    ? one
+      ? 'ficou Provisionada'
+      : 'ficaram Provisionadas'
+    : one
+      ? 'ficou Paga'
+      : 'ficaram Pagas';
+  const reason = input.reason.replace(/\.$/, '');
+  const why = reason ? ` (${reason})` : '';
+  const open =
+    input.left.length === 1
+      ? 'Ela continua em aberto.'
+      : `As parcelas ${listed(input.left)} continuam em aberto.`;
+  return `Baixa de todas as parcelas interrompida: ${received} em ${input.method}, em ${input.day}, e ${state} na conta ${input.account}. A parcela ${input.left[0]} não foi baixada${why}. ${open}`;
+}
+
 /** Uma parcela provisionada na conta que compensa sozinha na data. */
 export const autoProvisionedNote = (input: {
   installmentNumber: number;
