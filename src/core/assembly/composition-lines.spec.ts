@@ -1,7 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { AssemblyResource } from './assembly-resource.service';
 import {
-  EQUIPMENT_SECTOR_LABOR,
   WHOLE_MATERIAL_ONLY_SINGLE,
   LineRow,
   findByName,
@@ -38,13 +37,12 @@ const RESOURCES = new Map(
     resource('material:couche', 'un', {
       sheet: { width: 297, height: 420, wholeSheets: true },
     }),
-    resource('labor:impressao', 'min', { unitCost: 75, unitSale: 200 }),
+    resource('labor:producao', 'min', { unitCost: 75, unitSale: 200 }),
   ].map((item) => [item.resourceId, item]),
 );
 
 const context = (extra = {}) => ({
   resources: RESOURCES,
-  sectorSaleUnit: 'HOUR',
   formulaIds: new Set(['fx-1']),
   ...extra,
 });
@@ -141,20 +139,20 @@ describe('linhas da composição: a linha nova (IP-31)', () => {
     expect(message(() => line(body as Partial<CreateLineDto>))).toBe(expected);
   });
 
-  it('mão de obra não entra no setor que vende pelo equipamento (AB-19)', () => {
+  // A etapa de Impressão pode usar a hora da Produção (Maicol, 02/01/2027). A
+  // hora do próprio setor de equipamento não chega aqui: a lista de recursos só
+  // traz a dos setores que vendem por hora
+  it('a mão de obra de outro setor entra em qualquer etapa', () => {
+    const { options } = line({
+      kind: 'LABOR',
+      resourceIds: ['labor:producao'],
+    });
+    expect(options.map((option) => option.resourceId)).toEqual([
+      'labor:producao',
+    ]);
     expect(
-      message(() =>
-        newLineData(
-          {
-            name: 'Impressor',
-            kind: 'LABOR',
-            mode: 'SINGLE',
-            resourceIds: ['labor:impressao'],
-          },
-          context({ sectorSaleUnit: 'M2' }),
-        ),
-      ),
-    ).toBe(EQUIPMENT_SECTOR_LABOR);
+      message(() => line({ kind: 'LABOR', resourceIds: ['labor:impressao'] })),
+    ).toBe('Recurso não encontrado');
   });
 
   it('a primeira opção é a escolhida; o padrão é consumo 1, fixo, sem perda', () => {
@@ -202,7 +200,7 @@ describe('linhas da composição: a linha nova (IP-31)', () => {
           name: 'Impressor',
           kind: 'LABOR',
           mode: 'SINGLE',
-          resourceIds: ['labor:impressao'],
+          resourceIds: ['labor:producao'],
           people,
         },
         context(),
@@ -299,7 +297,7 @@ describe('linhas da composição: o ajuste (IP-22, IP-26)', () => {
 });
 
 describe('linhas da composição: as opções (IP-27)', () => {
-  const ctx = { resources: RESOURCES, sectorSaleUnit: 'HOUR' };
+  const ctx = { resources: RESOURCES };
 
   it.each([
     [

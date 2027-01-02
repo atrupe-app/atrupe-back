@@ -939,7 +939,6 @@ export class ProcessService {
         ...dto.resourceIds,
         ...(sibling?.resourceIds ?? []),
       ]),
-      sectorSaleUnit: process.sector.saleUnit,
       formulaIds: new Set(process.formulas.map((formula) => formula.id)),
     };
     const { line, options } = newLineData(dto, ctx);
@@ -1036,7 +1035,7 @@ export class ProcessService {
     lineId: string,
     dto: CreateOptionDto,
   ) {
-    const process = await this.processForWrite(companyId, id);
+    await this.processForWrite(companyId, id);
     const row = await this.findLine(id, lineId);
     const resources = await this.resources.resolve(companyId, [
       ...resourceIdsOf([row]),
@@ -1044,7 +1043,6 @@ export class ProcessService {
     ]);
     const { option, selectedOptionId } = newOptionData(row, dto, {
       resources,
-      sectorSaleUnit: process.sector.saleUnit,
     });
 
     await this.prisma.$transaction(async (tx) => {
@@ -1380,14 +1378,13 @@ export class ProcessService {
     return row;
   }
 
-  /** O que as escritas conferem: setor, campos e fórmulas do processo. */
+  /** O que as escritas conferem: campos e fórmulas do processo. */
   private async processForWrite(companyId: string, id: string) {
     const row = await this.prisma.process.findFirst({
       where: { id, companyId },
       select: {
         id: true,
         name: true,
-        sector: { select: { saleUnit: true } },
         fields: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
         formulas: { select: { id: true } },
       },

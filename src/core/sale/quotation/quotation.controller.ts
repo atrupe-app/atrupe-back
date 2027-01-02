@@ -976,6 +976,30 @@ export class QuotationController {
     res.send(file);
   }
 
+  @Patch(':id/item/:itemId/line/:lineId')
+  @HasPermission('edit', 'sale:quotation')
+  @ApiOperation({ summary: 'Altera a medida ou o material de uma linha' })
+  async updateItemLine(
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Param('lineId') lineId: string,
+    @Body() dto: ItemLineDto,
+    @Req() req,
+  ) {
+    await this.validateItemEdit(id, req.user);
+    const needed = lineFeatures(dto);
+    if (needed) {
+      await this.planControlService.enforceFeature(req.user.companyId, needed);
+    }
+    return this.lines.update(
+      id,
+      itemId,
+      lineId,
+      dto,
+      await canViewValues(req, this.abacService),
+    );
+  }
+
   // Retirar uma linha de dentro do registro é editar o registro
   @Delete(':id/item/:itemId/line/:lineId')
   @HasPermission('edit', 'sale:quotation')
