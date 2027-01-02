@@ -283,32 +283,79 @@ export class QuotationLinesService {
     const item = await this.itemOf(quotationId, itemId);
     const quote = await this.quote(item, dto, values);
     const line = await this.prisma.quotationItemLine.create({
-      data: {
-        quotationProductId: item.id,
-        kind: quote.kind,
-        name: quote.name,
-        sector: quote.sector,
-        tags: quote.tags,
-        processId: quote.processId,
-        productId: quote.productId,
-        variationId: quote.variationId ?? null,
-        supplierId: quote.supplierId,
-        supplierName: quote.supplierName,
-        followsBase: quote.followsBase,
-        measure: quote.measure ? asJson(quote.measure) : Prisma.DbNull,
-        fields: quote.fields ? asJson(quote.fields) : Prisma.DbNull,
-        price: quote.price,
-        cost: quote.cost,
-        resolved:
-          quote.resolved !== null && quote.resolved !== undefined
-            ? asJson(quote.resolved)
-            : Prisma.DbNull,
-      },
+      data: { quotationProductId: item.id, ...this.lineData(quote) },
       select: LINE_VIEW_SELECT,
     });
     const summary = await this.refreshItem(item.id);
     await this.afterItemChange(item.id);
     return omit({ line, item: summary }, values);
+  }
+
+  /**
+   * A linha já lançada, com a medida, a quantidade ou o material trocados
+   * (Maicol, 02/01/2027): refeita no lugar dela, sem sair do item. O processo
+   * ou o produto é sempre o da linha; a tela manda só o que se altera.
+   */
+  async update(
+    quotationId: string,
+    itemId: string,
+    lineId: string,
+    dto: ItemLineDto,
+    values: boolean,
+  ) {
+    const item = await this.itemOf(quotationId, itemId);
+    const current = await this.prisma.quotationItemLine.findFirst({
+      where: { id: lineId, quotationProductId: item.id },
+      select: { id: true, kind: true, processId: true, productId: true },
+    });
+    if (!current || current.kind !== dto.kind) {
+      throw new NotFoundException(LINE_NOT_FOUND);
+    }
+    // O terceirizado não volta à tela com o custo (ORC-7), e o avulso como
+    // item tem a edição dele (updateOutsourced)
+    if (current.kind === 'LOOSE') bad('O terceirizado não se altera por aqui');
+    const quote = await this.quote(
+      item,
+      {
+        ...dto,
+        processId: current.processId ?? undefined,
+        productId: current.productId ?? undefined,
+        replaces: current.id,
+      },
+      values,
+    );
+    const line = await this.prisma.quotationItemLine.update({
+      where: { id: current.id },
+      data: { ...this.lineData(quote), resolvedAt: new Date() },
+      select: LINE_VIEW_SELECT,
+    });
+    const summary = await this.refreshItem(item.id);
+    await this.afterItemChange(item.id);
+    return omit({ line, item: summary }, values);
+  }
+
+  /** O que a linha guarda do cálculo, ao lançar e ao editar. */
+  private lineData(quote: LineQuote) {
+    return {
+      kind: quote.kind,
+      name: quote.name,
+      sector: quote.sector,
+      tags: quote.tags,
+      processId: quote.processId,
+      productId: quote.productId,
+      variationId: quote.variationId ?? null,
+      supplierId: quote.supplierId,
+      supplierName: quote.supplierName,
+      followsBase: quote.followsBase,
+      measure: quote.measure ? asJson(quote.measure) : Prisma.DbNull,
+      fields: quote.fields ? asJson(quote.fields) : Prisma.DbNull,
+      price: quote.price,
+      cost: quote.cost,
+      resolved:
+        quote.resolved !== null && quote.resolved !== undefined
+          ? asJson(quote.resolved)
+          : Prisma.DbNull,
+    };
   }
 
   /* ------------------------------------- terceirizado como item (T-6) */
@@ -799,8 +846,8 @@ export class QuotationLinesService {
     };
   }
 
-  private async quote(item: ItemContext, dto: ItemLineDto, values: boolean) {
-    const choices = await this.choicesFor(item, dto);
+  private async quote(item: ItemContext, sent: ItemLineDto, values: boolean) {
+    const { dto, choices } = await this.keepReplaced(item, sent);
     switch (dto.kind) {
       case 'PROCESS':
         return this.processQuote(item, dto, choices);
@@ -812,22 +859,35 @@ export class QuotationLinesService {
   }
 
   /**
-   * As escolhas nas listas do processo: as que o vendedor mandou ou, na
-   * linha que substitui outra (a edição da quantidade), as que a antiga
-   * tinha, lidas do retrato dela. Sem isso, editar a quantidade voltava à
-   * opção padrão.
+   * A linha editada mantém o que a tela não mandou: a variação do produto e
+   * as escolhas nas listas do processo, lidas do retrato dela. Sem isso,
+   * editar a quantidade voltava à opção padrão e perdia a variação.
    */
-  private async choicesFor(
+  private async keepReplaced(
     item: ItemContext,
     dto: ItemLineDto,
-  ): Promise<LineChoice[] | undefined> {
-    if (dto.choices?.length || !dto.replaces) return dto.choices;
+  ): Promise<{ dto: ItemLineDto; choices?: LineChoice[] }> {
+    if (!dto.replaces) return { dto, choices: dto.choices };
     const replaced = await this.prisma.quotationItemLine.findFirst({
       where: { id: dto.replaces, quotationProductId: item.id },
-      select: { resolved: true },
+      select: { resolved: true, productId: true, variationId: true },
     });
-    const kept = storedChoices(replaced?.resolved);
-    return kept.length ? kept : undefined;
+    // O que foi trocado agora vale; as outras listas seguem como estavam
+    const choices: LineChoice[] = [
+      ...storedChoices(replaced?.resolved).filter(
+        (kept) => !dto.choices?.some((choice) => choice.lineId === kept.lineId),
+      ),
+      ...(dto.choices ?? []),
+    ];
+    return {
+      dto:
+        !dto.variationId &&
+        replaced?.variationId &&
+        replaced.productId === dto.productId
+          ? { ...dto, variationId: replaced.variationId }
+          : dto,
+      choices: choices.length ? choices : undefined,
+    };
   }
 
   private async processQuote(

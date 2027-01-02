@@ -20,9 +20,6 @@ export const LINE_NOT_FOUND = 'Linha não encontrada';
 export const OPTION_NOT_FOUND = 'Opção não encontrada';
 export const FIELD_NOT_FOUND = 'Campo não encontrado';
 export const FORMULA_NOT_FOUND = 'Fórmula não encontrada';
-/** AB-19: no setor que vende pelo equipamento, o impressor já está no m² */
-export const EQUIPMENT_SECTOR_LABOR =
-  'Este setor vende pelo equipamento: a mão de obra já está no preço dele';
 
 /** Na escolha e na lista, cada variação é uma opção */
 export const WHOLE_MATERIAL_ONLY_SINGLE =
@@ -40,8 +37,6 @@ export type LineRow = Prisma.AssemblyLineGetPayload<{
 export type LineContext = {
   /** Os recursos citados, resolvidos do cadastro */
   resources: Map<string, AssemblyResource>;
-  /** Como vende o setor da etapa (AB-19) */
-  sectorSaleUnit: string;
   /** As fórmulas do dono (processo ou composição) */
   formulaIds: Set<string>;
 };
@@ -137,9 +132,6 @@ export const newLineData = (dto: CreateLineDto, ctx: LineContext) => {
   const found = resources as AssemblyResource[];
   if (found.some((resource) => resource.kind !== dto.kind)) {
     bad('Este recurso não é do tipo da linha');
-  }
-  if (dto.kind === 'LABOR' && ctx.sectorSaleUnit !== 'HOUR') {
-    bad(EQUIPMENT_SECTOR_LABOR);
   }
   if (dto.mode !== 'SINGLE' && found.some((item) => item.variations)) {
     bad(WHOLE_MATERIAL_ONLY_SINGLE);
@@ -277,16 +269,13 @@ export const lineUpdateData = (
 export const newOptionData = (
   row: LineRow,
   dto: CreateOptionDto,
-  ctx: Pick<LineContext, 'resources' | 'sectorSaleUnit'>,
+  ctx: Pick<LineContext, 'resources'>,
 ) => {
   if (row.mode === 'SINGLE') bad('Recurso único não tem opções');
   const resource = ctx.resources.get(dto.resourceId);
   if (!resource) return bad('Recurso não encontrado');
   if (resource.kind !== row.kind) bad('Este recurso não é do tipo da linha');
   if (resource.variations) bad(WHOLE_MATERIAL_ONLY_SINGLE);
-  if (row.kind === 'LABOR' && ctx.sectorSaleUnit !== 'HOUR') {
-    bad(EQUIPMENT_SECTOR_LABOR);
-  }
   const first = row.options[0] && ctx.resources.get(row.options[0].resourceId);
   if (row.mode === 'CHOOSE' && first && first.unit !== resource.unit) {
     bad(`As opções desta linha são em ${first.unit}`);
