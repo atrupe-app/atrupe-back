@@ -15,6 +15,7 @@ import { QuotationWorkflowService } from '../quotation/quotation-workflow.servic
 import { QuickSaleSettingsDto } from './dto/quick-sale.dto';
 import { ReceiptDto } from '../../financial/cash-control/dto/receipt-part.dto';
 import {
+  cardInstallmentsOf,
   recordSaleReceipt,
   resolveParts,
   roundingOf,
@@ -60,6 +61,11 @@ type Settings = {
   responsibleId: string | null;
   roundingType: 'VALUE' | 'PERCENT';
   roundingLimit: number;
+  /**
+   * O recebimento do balcão aceita o cartão parcelado (02/01/2027): a tela
+   * só mostra e só envia "Parcelas" quando o servidor diz que sabe recebê-las
+   */
+  cardInstallments: boolean;
 };
 
 /** A situação da venda rápida no caixa (FC-11), em centavos. */
@@ -71,7 +77,8 @@ export type CashStatus = {
   paid: number;
   delivered: boolean;
   cancelled: boolean;
-  parts: { method: string; amount: number }[];
+  /** `installments`: o cartão parcelado, em quantas vezes (02/01/2027) */
+  parts: { method: string; amount: number; installments?: number }[];
   /** O arredondamento no balcão e o troco do último recebimento (FC-16) */
   discount: number;
   change: number;
@@ -228,6 +235,7 @@ export class QuickSaleService {
       responsibleId: saved?.responsibleId ?? null,
       // O arredondamento no balcão da frente padrão (FC-18), para o "Cobrar"
       ...(await this.rounding(companyId)),
+      cardInstallments: true,
     };
   }
 
@@ -463,7 +471,11 @@ export class QuickSaleService {
     change: number;
   }): CashStatus {
     const parts = Array.isArray(sale.parts)
-      ? (sale.parts as { method: string; amount: number }[])
+      ? (sale.parts as {
+          method: string;
+          amount: number;
+          installments?: number;
+        }[])
       : [];
     return {
       quotationId: sale.quotationId,
@@ -478,6 +490,9 @@ export class QuickSaleService {
       parts: parts.map((part) => ({
         method: part.method,
         amount: part.amount,
+        ...(cardInstallmentsOf(part) > 1
+          ? { installments: cardInstallmentsOf(part) }
+          : {}),
       })),
     };
   }

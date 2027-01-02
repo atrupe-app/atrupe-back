@@ -5,6 +5,7 @@ import { PrismaService } from 'nestjs-prisma';
 import { PlanControlService } from 'src/core/plan/plan-control.service';
 import { releaseHeldSales } from 'src/core/sale/quotation/payment-hold';
 import { baixaTarget } from '../cash-control/cash-ledger';
+import { splitCents } from '../cash-control/sale-receipt';
 import { FinancialHistoryService } from '../history/history.service';
 import {
   calendarDateBR,
@@ -314,9 +315,11 @@ export class AutoCompensateService {
   /**
    * Em quantas vezes o recebimento foi feito: é a linha da taxa da
    * operadora. No título lançado no financeiro, o número de parcelas dele, a
-   * mesma conta que a tela de compensar sugere. A venda cobrada no balcão
-   * grava uma parcela por parte recebida, e em quantas vezes o cartão foi
-   * passado fica na parte da venda (FC-10).
+   * mesma conta que a tela de compensar sugere. Na venda cobrada no balcão,
+   * em quantas vezes o cartão foi passado fica na parte da venda (FC-10): à
+   * vista, a parcela tem o valor da parte; parcelado (02/01/2027), a parcela
+   * é uma das fatias da parte, e a venda com mais de uma forma tem mais
+   * parcelas no título do que o cartão teve.
    */
   private async feeParts(
     installment: {
@@ -338,12 +341,23 @@ export class AutoCompensateService {
             installments?: number;
           }[])
         : [];
-      const part = parts.find(
-        (row) =>
-          row?.paymentConditionId === installment.paymentConditionId &&
-          wholeCents(Number(row.amount)) === received,
+      const sameMethod = parts.filter(
+        (row) => row?.paymentConditionId === installment.paymentConditionId,
       );
-      if (part) return Math.max(1, Math.round(Number(part.installments) || 1));
+      const timesOf = (row: { installments?: number }) =>
+        Math.max(1, Math.round(Number(row.installments) || 1));
+      const part = sameMethod.find(
+        (row) => wholeCents(Number(row.amount)) === received,
+      );
+      if (part) return timesOf(part);
+      const split = sameMethod.find(
+        (row) =>
+          timesOf(row) > 1 &&
+          splitCents(wholeCents(Number(row.amount)), timesOf(row)).includes(
+            received,
+          ),
+      );
+      if (split) return timesOf(split);
     }
     return installmentQty || 1;
   }

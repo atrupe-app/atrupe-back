@@ -33,6 +33,7 @@ describe('PdvService.close', () => {
     parts: Record<string, unknown>[],
     {
       rule = { bankAccountId: 'banco-pix' } as { bankAccountId: string } | null,
+      reversed = [] as Record<string, unknown>[],
     } = {},
   ) {
     const session = {
@@ -43,7 +44,10 @@ describe('PdvService.close', () => {
       openingBalance: 0,
       openedAt: new Date(),
       cashFront: { shortageTolerance: null, drawerAccountId: 'gaveta' },
-      movements: [{ kind: 'SALE', parts }],
+      movements: [
+        { kind: 'SALE', parts },
+        ...(reversed.length ? [{ kind: 'REVERSAL', parts: reversed }] : []),
+      ],
     };
     const tx = {
       cashSession: { update: jest.fn() },
@@ -219,5 +223,102 @@ describe('PdvService.close', () => {
     await service.close(user, 's1', { countedCash: 8000 } as any, actor);
 
     expect(attachBreakageTitle).not.toHaveBeenCalled();
+  });
+
+  // 02/01/2027 (Maicol): o caixa recebe o valor cheio, e o cartão parcelado
+  // vai para o Fluxo financeiro em parcelas, para conciliar depois
+  describe('cartão parcelado', () => {
+    const parcelado = {
+      method: 'CARD',
+      paymentConditionId: 'credito',
+      bankAccountId: 'banco',
+      amount: 100000,
+      installments: 4,
+      provisioned: true,
+    };
+
+    it('provisionado no a receber, não entra no movimento do fechamento', async () => {
+      const { service } = setup([
+        parcelado,
+        {
+          method: 'CARD',
+          paymentConditionId: 'credito',
+          bankAccountId: 'banco',
+          amount: 5000,
+        },
+      ]);
+      const result = await service.close(
+        user,
+        's1',
+        { countedCash: 0 } as any,
+        actor,
+      );
+      // Só o cartão à vista vai para a conta
+      expect(result.transfers).toEqual([
+        expect.objectContaining({
+          method: 'CARD',
+          amount: 5000,
+          bankAccountId: 'banco',
+        }),
+      ]);
+      expect(result.installmentCards).toEqual([
+        { amount: 100000, bankAccountId: 'banco', destination: '' },
+      ]);
+      expect(postMovement).toHaveBeenCalledTimes(1);
+      expect(postMovement).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ bankAccountId: 'banco', amount: 5000 }),
+      );
+    });
+
+    it('só cartão parcelado: nada é lançado nas contas', async () => {
+      const { service, cashDay } = setup([parcelado]);
+      const result = await service.close(
+        user,
+        's1',
+        { countedCash: 0 } as any,
+        actor,
+      );
+      expect(result.transfers).toEqual([]);
+      expect(result.installmentCards).toEqual([
+        expect.objectContaining({ amount: 100000, bankAccountId: 'banco' }),
+      ]);
+      expect(postMovement).not.toHaveBeenCalled();
+      // Nem o dia da conta é aberto: nada entra nela agora
+      expect(cashDay.open).not.toHaveBeenCalled();
+    });
+
+    it('estornado no mesmo caixa, some do resumo e continua fora das contas', async () => {
+      const { service } = setup([parcelado], { reversed: [parcelado] });
+      const result = await service.close(
+        user,
+        's1',
+        { countedCash: 0 } as any,
+        actor,
+      );
+      expect(result.transfers).toEqual([]);
+      expect(result.installmentCards).toEqual([]);
+      expect(postMovement).not.toHaveBeenCalled();
+    });
+
+    it('na operadora (sem a marca) segue a FC-10: o valor cheio vai no fechamento', async () => {
+      const { service } = setup([
+        { ...parcelado, bankAccountId: 'operadora', provisioned: undefined },
+      ]);
+      const result = await service.close(
+        user,
+        's1',
+        { countedCash: 0 } as any,
+        actor,
+      );
+      expect(result.transfers).toEqual([
+        expect.objectContaining({
+          method: 'CARD',
+          amount: 100000,
+          bankAccountId: 'operadora',
+        }),
+      ]);
+      expect(result.installmentCards).toEqual([]);
+    });
   });
 });

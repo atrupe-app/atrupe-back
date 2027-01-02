@@ -120,12 +120,40 @@ type Candidate = {
   kind: 'transaction' | 'receivable' | 'payable';
   id: string;
   day: string;
+  /**
+   * O vencimento da parcela provisionada antes de vencer (o cartão parcelado
+   * recebido de uma vez, 02/01/2027): o dinheiro dela cai perto do
+   * vencimento, meses depois da provisão. Os dois dias valem para casar
+   */
+  dueDay?: string;
   amount: number;
   description: string;
   /** client:<id> ou supplier:<id>: quem paga ou recebe o título */
   party: string | null;
   partyName: string | null;
 };
+
+/** O dia da provisão e, na parcela provisionada antes de vencer, o vencimento. */
+const provisionedDays = (row: {
+  provisionDate: Date | null;
+  dueDate: Date;
+}) => {
+  const day = calendarDayKey(row.provisionDate ?? row.dueDate);
+  const dueDay = calendarDayKey(row.dueDate);
+  return dueDay > day ? { day, dueDay } : { day };
+};
+
+/** Os dias em que o candidato pode aparecer no extrato. */
+const daysOf = (candidate: Candidate) =>
+  candidate.dueDay ? [candidate.day, candidate.dueDay] : [candidate.day];
+
+/** Quantos dias separam o candidato da linha do extrato, pelo dia mais perto. */
+const distanceOf = (candidate: Candidate, day: string) =>
+  Math.min(
+    ...daysOf(candidate).map((own) =>
+      Math.abs((new Date(own).getTime() - new Date(day).getTime()) / 86400000),
+    ),
+  );
 
 type Party = { id: string; name: string | null } | null | undefined;
 const partyOf = (client: Party, supplier: Party) =>
@@ -258,6 +286,9 @@ export class ConciliationService {
           OR: [
             { provisionDate: { gte, lte } },
             { provisionDate: null, dueDate: { gte, lte } },
+            // Provisionada antes da janela e com o vencimento nela: a
+            // parcela do cartão parcelado, no mês em que o dinheiro cai
+            { provisionDate: { lt: gte }, dueDate: { gte, lte } },
           ],
         },
         select: {
@@ -281,6 +312,9 @@ export class ConciliationService {
           OR: [
             { provisionDate: { gte, lte } },
             { provisionDate: null, dueDate: { gte, lte } },
+            // Provisionada antes da janela e com o vencimento nela: a
+            // parcela do cartão parcelado, no mês em que o dinheiro cai
+            { provisionDate: { lt: gte }, dueDate: { gte, lte } },
           ],
         },
         select: {
@@ -313,7 +347,7 @@ export class ConciliationService {
       ...receivables.map((row) => ({
         kind: 'receivable' as const,
         id: row.id,
-        day: calendarDayKey(row.provisionDate ?? row.dueDate),
+        ...provisionedDays(row),
         amount: Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.receivable?.description ?? ''}`,
         ...partyOf(row.receivable?.client, null),
@@ -321,7 +355,7 @@ export class ConciliationService {
       ...payables.map((row) => ({
         kind: 'payable' as const,
         id: row.id,
-        day: calendarDayKey(row.provisionDate ?? row.dueDate),
+        ...provisionedDays(row),
         amount: -Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.payable?.description ?? ''}`,
         ...partyOf(null, row.payable?.supplier),
@@ -782,10 +816,7 @@ export class ConciliationService {
         .filter((candidate) => candidate.amount === line.amount)
         .map((candidate) => ({
           candidate,
-          distance: Math.abs(
-            (new Date(candidate.day).getTime() - new Date(day).getTime()) /
-              86400000,
-          ),
+          distance: distanceOf(candidate, day),
         }))
         .filter((option) => option.distance <= SUGGEST_DAYS)
         .sort((a, b) => a.distance - b.distance);
@@ -809,7 +840,9 @@ export class ConciliationService {
         pairs: options.length,
         overrodeDate:
           options[0].reason !== null && best !== byDate[0]?.candidate,
-        businessDays: businessDaysBetween(best.day, day),
+        businessDays: Math.min(
+          ...daysOf(best).map((own) => businessDaysBetween(own, day)),
+        ),
         reason: options[0].reason,
       });
       const matchedNow = decision.status === 'MATCHED';
@@ -992,9 +1025,15 @@ export class ConciliationService {
           [row.id, `Previsto · ${row.payable?.description ?? ''}`] as const,
       ),
     ]);
-    const pool = (await this.candidates(account.id, from, to)).filter(
-      (row) => row.day >= from && row.day <= to,
-    );
+    // O previsto entra na lista pelo dia que cai no período: o da provisão
+    // ou, na parcela provisionada antes de vencer, o do vencimento
+    const inPeriod = (day: string) => day >= from && day <= to;
+    const pool = (await this.candidates(account.id, from, to))
+      .filter((row) => daysOf(row).some(inPeriod))
+      .map(({ dueDay, ...row }) => ({
+        ...row,
+        day: dueDay && inPeriod(dueDay) ? dueDay : row.day,
+      }));
     // As operadoras que depositam nesta conta (12/11/2026): a liquidação do
     // cartão já as sugere
     const settlingCards = await this.prisma.bankAccount.findMany({

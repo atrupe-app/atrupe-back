@@ -1960,17 +1960,22 @@ export class ReceivableService {
       }
 
       // A venda recebida na frente de caixa se estorna pelo cancelamento
-      // dela no caixa (FC-13): o dinheiro está na gaveta, não na conta
-      const atCashier = await this.prisma.pendingSale.findFirst({
-        where: {
-          path: 'POS',
-          cancelled: false,
-          quotation: {
-            receivable: { some: { id: installmentData.receivableId } },
-          },
-        },
-        select: { id: true },
-      });
+      // dela no caixa (FC-13): o dinheiro está na gaveta, não na conta.
+      // Menos a parcela que tem o lançamento dela na conta (02/01/2027): a
+      // do cartão parcelado já compensada entrou na conta depois do caixa, e
+      // desfazer a baixa estorna esse lançamento
+      const atCashier = installmentData.transactionId
+        ? null
+        : await this.prisma.pendingSale.findFirst({
+            where: {
+              path: 'POS',
+              cancelled: false,
+              quotation: {
+                receivable: { some: { id: installmentData.receivableId } },
+              },
+            },
+            select: { id: true },
+          });
       if (atCashier) {
         throw new BadRequestException(
           'Esta venda foi recebida na frente de caixa: o estorno é pelo cancelamento da venda no caixa',

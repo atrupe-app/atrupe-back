@@ -6,6 +6,7 @@ import {
   autoProvisionedNote,
   autoSkippedMark,
   autoSkippedNote,
+  counterCardNote,
 } from './settlement-notes';
 
 /**
@@ -184,5 +185,53 @@ describe('Notas do cartão parcelado nas observações', () => {
     ).toContain(
       'Parcela 3 não foi compensada sozinha: a parcela não tem valor recebido registrado. Ela continua',
     );
+  });
+
+  // 02/01/2027: o cartão parcelado recebido no balcão
+  describe('cartão parcelado no balcão', () => {
+    const counter = {
+      count: 4,
+      amount: 100000,
+      method: 'Cartão de Crédito',
+      account: 'Banco Sicredi',
+      day: '02/01/2027',
+    };
+
+    it('provisionadas: diz que o caixa recebeu cheio e como cada uma vira paga', () => {
+      expect(
+        counterCardNote({
+          ...counter,
+          provisioned: true,
+          autoCompensate: false,
+        }),
+      ).toBe(
+        'Cartão em 4 parcelas: R$\u00a01.000,00 recebidos em Cartão de Crédito, em 02/01/2027. O caixa recebeu o valor cheio, e as 4 parcelas, uma a cada vencimento, ficaram Provisionadas na conta Banco Sicredi. Cada parcela vira Paga quando for compensada, pelo botão Compensar ou pela conciliação.',
+      );
+    });
+
+    it('na conta que compensa sozinha: diz a data e de onde vem a regra', () => {
+      expect(
+        counterCardNote({
+          ...counter,
+          provisioned: true,
+          autoCompensate: true,
+        }),
+      ).toBe(
+        'Cartão em 4 parcelas: R$\u00a01.000,00 recebidos em Cartão de Crédito, em 02/01/2027. O caixa recebeu o valor cheio, e as 4 parcelas, uma a cada vencimento, ficaram Provisionadas na conta Banco Sicredi. Cada parcela vira Paga sozinha na data do vencimento dela, e a taxa cadastrada na forma de pagamento sai como despesa. Quem faz isso é a opção "Compensar sozinho na data" da conta.',
+      );
+    });
+
+    it('na operadora: pagas, com o valor cheio no fechamento e a liquidação', () => {
+      expect(
+        counterCardNote({
+          ...counter,
+          account: 'Operadora Stone',
+          provisioned: false,
+          autoCompensate: false,
+        }),
+      ).toBe(
+        'Cartão em 4 parcelas: R$\u00a01.000,00 recebidos em Cartão de Crédito, em 02/01/2027. O caixa recebeu o valor cheio, e as 4 parcelas, uma a cada vencimento, ficaram Pagas. O valor vai cheio para a conta Operadora Stone no fechamento do caixa e sai dela quando a operadora depositar (liquidação do cartão).',
+      );
+    });
   });
 });
