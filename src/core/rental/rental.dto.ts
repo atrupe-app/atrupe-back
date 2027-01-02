@@ -93,15 +93,6 @@ export class SaveRentalSettingsDto {
   spot?: RentalSpotDto | null;
 
   @IsOptional()
-  @IsUUID('all', { message: 'Patrimônio não encontrado' })
-  @ApiProperty({
-    required: false,
-    nullable: true,
-    description: 'O patrimônio que o produto aluga (PRO); nulo desliga',
-  })
-  assetId?: string | null;
-
-  @IsOptional()
   @IsArray()
   @ArrayMaxSize(100)
   @ValidateNested({ each: true })

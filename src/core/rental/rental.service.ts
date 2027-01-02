@@ -1,16 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'nestjs-prisma';
-import { PlanControlService } from '../plan/plan-control.service';
 import { RentalAvailabilityDto, SaveRentalSettingsDto } from './rental.dto';
 import { ongoingRentals, rentalReservations } from './rental-item';
 import { dayOf, parseSpot, rentalDaysOf, rentalEnd } from './rental-product';
 
 export const PRODUCT_NOT_FOUND = 'Produto não encontrado';
 export const VARIATION_NOT_FOUND = 'Variação não encontrada';
-export const ASSET_NOT_FOUND = 'Patrimônio não encontrado';
-/** O custo do bem vem do patrimônio, que é do plano com a Base de custos. */
-const ASSET_FEATURE = 'cost_base';
 
 /**
  * A locação no cadastro do produto (área 14, LITE): os dias do período, o
@@ -19,10 +15,7 @@ const ASSET_FEATURE = 'cost_base';
  */
 @Injectable()
 export class RentalService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly plans: PlanControlService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   private async productOf(companyId: string, id: string) {
     const product = await this.prisma.product.findFirst({
@@ -33,7 +26,6 @@ export class RentalService {
         rentalDays: true,
         rentalSingle: true,
         rentalSpot: true,
-        rentalAsset: { select: { id: true, name: true } },
         variations: {
           select: { id: true, name: true, rentalDays: true },
           orderBy: { position: 'asc' },
@@ -51,8 +43,6 @@ export class RentalService {
       days: product.rentalDays,
       single: product.rentalSingle,
       spot: parseSpot(product.rentalSpot),
-      // O patrimônio que o produto aluga: só o nome, sem valor
-      asset: product.rentalAsset,
       // Cada variação é um período (Diária, Bissemana, Mês)
       variations: product.variations.map((variation) => ({
         id: variation.id,
@@ -69,17 +59,6 @@ export class RentalService {
     if (rows.some((row) => !own.has(row.id))) {
       throw new NotFoundException(VARIATION_NOT_FOUND);
     }
-    if (dto.assetId !== undefined) {
-      await this.plans.enforceFeature(companyId, ASSET_FEATURE);
-      // O que já estava ligado continua, mesmo inativado depois
-      if (dto.assetId && dto.assetId !== product.rentalAsset?.id) {
-        const asset = await this.prisma.asset.findFirst({
-          where: { id: dto.assetId, companyId, active: true },
-          select: { id: true },
-        });
-        if (!asset) throw new NotFoundException(ASSET_NOT_FOUND);
-      }
-    }
     const spot = dto.spot === undefined ? undefined : parseSpot(dto.spot);
     await this.prisma.$transaction([
       this.prisma.product.update({
@@ -90,7 +69,6 @@ export class RentalService {
           ...(spot !== undefined && {
             rentalSpot: spot ?? Prisma.DbNull,
           }),
-          ...(dto.assetId !== undefined && { rentalAssetId: dto.assetId }),
         },
       }),
       ...rows.map((row) =>
@@ -101,19 +79,6 @@ export class RentalService {
       ),
     ]);
     return this.settings(companyId, id);
-  }
-
-  /**
-   * Os patrimônios que o produto de locação pode alugar: só o nome, sem
-   * valor, para quem cadastra produto e não vê a tela de patrimônios.
-   */
-  async assets(companyId: string) {
-    const rows = await this.prisma.asset.findMany({
-      where: { companyId, active: true },
-      select: { id: true, name: true },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-    });
-    return { data: rows };
   }
 
   /**
