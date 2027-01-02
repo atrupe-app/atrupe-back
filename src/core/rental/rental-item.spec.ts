@@ -273,4 +273,23 @@ describe('As locações em andamento', () => {
       orderId: 'o1',
     });
   });
+
+  it('a imagem é a do item do orçamento ou, sem ela, a do produto', async () => {
+    const base = row('2026-11-20', '2026-12-03');
+    const product = { ...base.product, imageUrl: 'produto.jpg' };
+    const findMany = jest.fn().mockResolvedValue([
+      { ...base, product, imageUrl: 'item.jpg' },
+      { ...base, product, imageUrl: null },
+      { ...base, imageUrl: null },
+    ]);
+    const list = await ongoingRentals(
+      { quotationProduct: { findMany } } as any,
+      { companyId: 'c1', now: new Date('2026-11-28T15:00:00Z') },
+    );
+    expect(list.map((item) => item.imageUrl)).toEqual([
+      'item.jpg',
+      'produto.jpg',
+      null,
+    ]);
+  });
 });
