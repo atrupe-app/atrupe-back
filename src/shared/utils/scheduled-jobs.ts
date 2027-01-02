@@ -24,9 +24,13 @@ export function scheduledJobsEnabled(
  * aqui a que confere o canal da empresa antes de agir (BetaChannelService) e
  * reserva a vez no banco: cada API cuida das suas empresas, e nada sai em
  * dobro. Sem o e-mail da manhã na lista, a empresa do beta nunca o receberia,
- * porque a API de sempre recusa quem está no beta.
+ * porque a API de sempre recusa quem está no beta. O mesmo vale para o
+ * "Compensar sozinho na data" (02/01/2027), que pega cada parcela uma vez só.
  */
-export const JOBS_KEPT_ON_BETA: readonly string[] = ['ai-morning-email'];
+export const JOBS_KEPT_ON_BETA: readonly string[] = [
+  'ai-morning-email',
+  'auto-compensate-provisioned',
+];
 
 /** Para as rotinas já registradas: cron (menos as de `keep`), intervalos e timeouts. */
 export function stopScheduledJobs(

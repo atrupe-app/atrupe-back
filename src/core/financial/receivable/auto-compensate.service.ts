@@ -1,7 +1,13 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from 'nestjs-prisma';
+import { BetaChannelService } from 'src/core/auth/beta-channel.service';
 import { PlanControlService } from 'src/core/plan/plan-control.service';
 import { releaseHeldSales } from 'src/core/sale/quotation/payment-hold';
 import { baixaTarget } from '../cash-control/cash-ledger';
@@ -36,7 +42,7 @@ type Rule = {
   bankAccountId: string;
   paymentConditionId: string;
   autoCompensateSince: Date | null;
-  bankAccount: { name: string };
+  bankAccount: { name: string; companyId: string };
 };
 
 export type AutoCompensateResult = {
@@ -57,8 +63,10 @@ export type AutoCompensateResult = {
  * - Vale do dia em que a opção foi ligada em diante: o que já tinha vencido
  *   antes continua esperando o Compensar ou a conciliação.
  * - Quem compensa antes, à mão ou pela conciliação, ganha: a parcela só é
- *   tocada enquanto está provisionada, e só uma execução a pega (o beta e a
- *   produção rodam esta rotina no mesmo banco).
+ *   tocada enquanto está provisionada, e só uma execução a pega.
+ * - O beta e a produção usam o mesmo banco: cada API compensa só as empresas
+ *   dela (BetaChannelService), e por isso a rotina continua ligada no beta
+ *   (JOBS_KEPT_ON_BETA).
  * - O que não dá para lançar (a forma tem taxa e não tem o fornecedor dela)
  *   fica provisionado, com o motivo escrito nas Observações do título.
  */
@@ -72,6 +80,7 @@ export class AutoCompensateService {
     private readonly history: FinancialHistoryService,
     private readonly planControl: PlanControlService,
     private readonly moduleRef: ModuleRef,
+    private readonly betaChannel: BetaChannelService,
   ) {}
 
   @Cron('35 3 * * *', {
@@ -107,12 +116,13 @@ export class AutoCompensateService {
         bankAccountId: true,
         paymentConditionId: true,
         autoCompensateSince: true,
-        bankAccount: { select: { name: true } },
+        bankAccount: { select: { name: true, companyId: true } },
       },
     });
 
     const result: AutoCompensateResult = { compensated: 0, skipped: 0 };
     for (const rule of rules) {
+      if (!(await this.belongsHere(rule.bankAccount.companyId))) continue;
       const due = await this.prisma.receivableInstallment.findMany({
         where: {
           status: 'PROVISIONED',
@@ -139,6 +149,20 @@ export class AutoCompensateService {
       }
     }
     return result;
+  }
+
+  /**
+   * A empresa é desta API? Só a recusa do canal diz que não: o erro de
+   * leitura da lista sobe, para não passar por "não é daqui" em silêncio.
+   */
+  private async belongsHere(companyId: string): Promise<boolean> {
+    try {
+      await this.betaChannel.assertChannel(companyId);
+      return true;
+    } catch (error) {
+      if (error instanceof ConflictException) return false;
+      throw error;
+    }
   }
 
   /**

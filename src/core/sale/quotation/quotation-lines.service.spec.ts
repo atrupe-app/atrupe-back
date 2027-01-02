@@ -429,7 +429,7 @@ describe('QuotationLinesService', () => {
 
       expect(prisma.quotationItemLine.findFirst).toHaveBeenCalledWith({
         where: { id: 'linha-antiga', quotationProductId: itemId },
-        select: { resolved: true },
+        select: { resolved: true, productId: true, variationId: true },
       });
       expect(processes.lineQuote).toHaveBeenCalledWith(
         'c-1',
@@ -442,6 +442,75 @@ describe('QuotationLinesService', () => {
           choices: [{ lineId: 'l-1', resourceId: 'material:ps2' }],
         },
       );
+    });
+
+    it('a linha lançada é refeita no lugar dela, com o material novo (02/01/2027)', async () => {
+      prisma.product.findFirst.mockResolvedValue(withProcess(true));
+      prisma.quotationItemLine.findFirst = jest.fn().mockResolvedValue({
+        id: 'l-9',
+        kind: 'PART',
+        processId: null,
+        productId: 'pr-2',
+        variationId: null,
+        resolved: [{ lineId: 'l-1', resourceId: 'material:ps1' }],
+      });
+      prisma.quotationItemLine.update = jest.fn(({ data }) => data);
+      const choices = [{ lineId: 'l-1', optionId: 'o-2' }];
+
+      await service.update(
+        quotationId,
+        itemId,
+        'l-9',
+        // O produto é o da linha, qualquer que seja o enviado
+        { ...dto, productId: 'outro', choices },
+        true,
+      );
+
+      expect(prisma.product.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'pr-2' }),
+        }),
+      );
+      expect(processes.lineQuote).toHaveBeenCalledWith(
+        'c-1',
+        'p-9',
+        { quantity: 2, width: 900, height: 1200 },
+        [],
+        true,
+        { tolerant: false, choices },
+      );
+      expect(prisma.quotationItemLine.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'l-9' },
+          data: expect.objectContaining({ price: 2160, cost: 1080 }),
+        }),
+      );
+      expect(prisma.quotationItemLine.create).not.toHaveBeenCalled();
+    });
+
+    it('o terceirizado não se altera por esta rota', async () => {
+      prisma.quotationItemLine.findFirst = jest.fn().mockResolvedValue({
+        id: 'l-3',
+        kind: 'LOOSE',
+        processId: null,
+        productId: null,
+      });
+      await expect(
+        service.update(
+          quotationId,
+          itemId,
+          'l-3',
+          { kind: 'LOOSE', description: 'Letra caixa', cost: 1000 } as any,
+          true,
+        ),
+      ).rejects.toThrow('O terceirizado não se altera por aqui');
+    });
+
+    it('a linha de outro item não é alterada', async () => {
+      prisma.quotationItemLine.findFirst = jest.fn().mockResolvedValue(null);
+      await expect(
+        service.update(quotationId, itemId, 'l-x', dto, true),
+      ).rejects.toThrow('Linha não encontrada');
     });
 
     it('a prévia devolve as listas de escolha do processo', async () => {
