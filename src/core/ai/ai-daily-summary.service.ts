@@ -23,7 +23,8 @@ export interface AiDailyItem {
   count: number;
   title: string;
   detail?: string;
-  href: string;
+  /** Sem a permissão da tela que resolve, o aviso é só a frase. */
+  href?: string;
   ask?: string;
   /**
    * A marca de cada registro por trás do aviso: é por ela que o assistente
@@ -36,6 +37,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Só o atraso recente: o legado migrado tem parcela aberta de anos atrás. */
 const OVERDUE_WINDOW_DAYS = 30;
 const REJECTION_WINDOW_DAYS = 7;
+
+/** O cliente de exemplo que toda conta nova recebe (company.service.ts). */
+const SAMPLE_CLIENT_NAME = 'Cliente Exemplo';
 
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
@@ -88,7 +92,7 @@ export class AiDailySummaryService {
         features.has('nota_fiscal'),
         () => this.fiscalItems(user, now),
       ],
-      ['setup', true, () => this.setup(user)],
+      ['setup', true, () => this.setup(user, features)],
     ];
     const results = await Promise.all(
       parts
@@ -267,37 +271,65 @@ export class AiDailySummaryService {
    * Os primeiros passos da conta nova (o teste guiado): sem produto, sem
    * cliente ou sem orçamento, o resumo mostra o passo, para quem pode dá-lo.
    * A conta que já tem os cadastros não vê nada daqui.
+   *
+   * A conta nasce sem produtos: a lista sugerida de cada setor só entra
+   * quando a empresa ativa o setor. Por isso o passo dos produtos leva a
+   * Setores, e não ao cadastro de produtos (31/12/2026).
    */
-  private async setup(user: AiRequestUser): Promise<AiDailyItem[]> {
+  private async setup(
+    user: AiRequestUser,
+    features: AiPlanFeatures,
+  ): Promise<AiDailyItem[]> {
     const companyId = user.companyId;
-    const [canProduct, canClient, canQuotation] = await Promise.all([
-      this.abacService.hasPermission(
-        user,
-        'create',
-        'product_settings:products',
-      ),
-      this.abacService.hasPermission(user, 'create', 'register:client'),
-      this.abacService.hasPermission(user, 'create', 'sale:quotation'),
-    ]);
+    const [canSectors, canProduct, canClient, canQuotation] = await Promise.all(
+      [
+        features.has('sectors_configuration') &&
+          this.abacService.hasPermission(
+            user,
+            'edit',
+            'company_settings:sectors',
+          ),
+        this.abacService.hasPermission(
+          user,
+          'create',
+          'product_settings:products',
+        ),
+        this.abacService.hasPermission(user, 'create', 'register:client'),
+        this.abacService.hasPermission(user, 'create', 'sale:quotation'),
+      ],
+    );
     const [products, clients, quotations] = await Promise.all([
-      canProduct || canQuotation
+      canSectors || canProduct || canQuotation
         ? this.prisma.product.count({ where: { companyId } })
         : -1,
-      canClient ? this.prisma.client.count({ where: { companyId } }) : -1,
+      // O cliente de exemplo não é cadastro da empresa: contado, este passo
+      // nunca aparecia
+      canClient
+        ? this.prisma.client.count({
+            where: { companyId, NOT: { name: SAMPLE_CLIENT_NAME } },
+          })
+        : -1,
       canQuotation ? this.prisma.quotation.count({ where: { companyId } }) : -1,
     ]);
 
     const items: AiDailyItem[] = [];
-    if (canProduct && products === 0) {
+    if ((canSectors || canProduct) && products === 0) {
       items.push({
         key: 'setup_products',
         tone: 'info',
         count: 1,
-        title: 'Cadastre os seus produtos',
-        detail:
-          'Com os produtos no cadastro, o assistente monta o orçamento a partir do pedido do cliente.',
-        href: '/configuracoes/produtos',
-        ask: 'Como cadastro um produto vendido por m²?',
+        title: 'Sua conta ainda não tem produtos',
+        ...(canSectors
+          ? {
+              detail:
+                'Ative os setores da sua empresa e escolha, entre os produtos sugeridos de cada um, os que você vende.',
+              href: '/configuracoes/empresa-e-sistema/setores',
+              ask: 'Como ativo os setores da minha empresa?',
+            }
+          : {
+              detail:
+                'Peça ao administrador da conta para ativar os setores da empresa, que já vêm com produtos sugeridos.',
+            }),
         refs: [noticeRef('setup_products')],
       });
     }
