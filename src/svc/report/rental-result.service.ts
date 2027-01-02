@@ -239,6 +239,9 @@ export class RentalResultService {
           name: panel.name,
           // O grupo não tem uma tela só: o atalho é o do bem único
           assetId: panel.assets.length === 1 ? panel.assets[0].id : null,
+          // A foto do patrimônio; no grupo, a do primeiro que tem
+          imageUrl:
+            panel.assets.find((asset) => asset.imageUrl)?.imageUrl ?? null,
           active: active.length > 0,
           products: own.map(({ id, name }) => ({ id, name })),
           occupiedDays: occupiedDaysOf(
