@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
@@ -13,6 +14,7 @@ import {
   dayOf,
   toReais,
 } from '../cash-control/cash-ledger';
+import { calendarDayKey } from '../utils/calendar-day';
 import { CashDayService } from '../cash-control/cash-day.service';
 import { differenceKindOf, differenceSuggestionOf } from './difference-kind';
 import { attachPaidTitle } from '../cash-control/paid-title';
@@ -41,6 +43,7 @@ import {
 } from './dto/conciliation.dto';
 import { PayableService } from '../payable/payable.service';
 import { ReceivableService } from '../receivable/receivable.service';
+import { FinancialHistoryService } from '../history/history.service';
 import { PlanControlService } from '../../plan/plan-control.service';
 
 import { rankByName, usefulMemoKey } from './conciliation-name';
@@ -117,12 +120,40 @@ type Candidate = {
   kind: 'transaction' | 'receivable' | 'payable';
   id: string;
   day: string;
+  /**
+   * O vencimento da parcela provisionada antes de vencer (o cartão parcelado
+   * recebido de uma vez, 02/01/2027): o dinheiro dela cai perto do
+   * vencimento, meses depois da provisão. Os dois dias valem para casar
+   */
+  dueDay?: string;
   amount: number;
   description: string;
   /** client:<id> ou supplier:<id>: quem paga ou recebe o título */
   party: string | null;
   partyName: string | null;
 };
+
+/** O dia da provisão e, na parcela provisionada antes de vencer, o vencimento. */
+const provisionedDays = (row: {
+  provisionDate: Date | null;
+  dueDate: Date;
+}) => {
+  const day = calendarDayKey(row.provisionDate ?? row.dueDate);
+  const dueDay = calendarDayKey(row.dueDate);
+  return dueDay > day ? { day, dueDay } : { day };
+};
+
+/** Os dias em que o candidato pode aparecer no extrato. */
+const daysOf = (candidate: Candidate) =>
+  candidate.dueDay ? [candidate.day, candidate.dueDay] : [candidate.day];
+
+/** Quantos dias separam o candidato da linha do extrato, pelo dia mais perto. */
+const distanceOf = (candidate: Candidate, day: string) =>
+  Math.min(
+    ...daysOf(candidate).map((own) =>
+      Math.abs((new Date(own).getTime() - new Date(day).getTime()) / 86400000),
+    ),
+  );
 
 type Party = { id: string; name: string | null } | null | undefined;
 const partyOf = (client: Party, supplier: Party) =>
@@ -149,6 +180,8 @@ const signed = (type: TransactionType, amount: number) =>
  */
 @Injectable()
 export class ConciliationService {
+  private readonly logger = new Logger(ConciliationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cashDay: CashDayService,
@@ -253,6 +286,9 @@ export class ConciliationService {
           OR: [
             { provisionDate: { gte, lte } },
             { provisionDate: null, dueDate: { gte, lte } },
+            // Provisionada antes da janela e com o vencimento nela: a
+            // parcela do cartão parcelado, no mês em que o dinheiro cai
+            { provisionDate: { lt: gte }, dueDate: { gte, lte } },
           ],
         },
         select: {
@@ -276,6 +312,9 @@ export class ConciliationService {
           OR: [
             { provisionDate: { gte, lte } },
             { provisionDate: null, dueDate: { gte, lte } },
+            // Provisionada antes da janela e com o vencimento nela: a
+            // parcela do cartão parcelado, no mês em que o dinheiro cai
+            { provisionDate: { lt: gte }, dueDate: { gte, lte } },
           ],
         },
         select: {
@@ -308,7 +347,7 @@ export class ConciliationService {
       ...receivables.map((row) => ({
         kind: 'receivable' as const,
         id: row.id,
-        day: dayOf(row.provisionDate ?? row.dueDate),
+        ...provisionedDays(row),
         amount: Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.receivable?.description ?? ''}`,
         ...partyOf(row.receivable?.client, null),
@@ -316,7 +355,7 @@ export class ConciliationService {
       ...payables.map((row) => ({
         kind: 'payable' as const,
         id: row.id,
-        day: dayOf(row.provisionDate ?? row.dueDate),
+        ...provisionedDays(row),
         amount: -Math.round(row.paidAmount ?? row.amount),
         description: `Previsto · ${row.payable?.description ?? ''}`,
         ...partyOf(null, row.payable?.supplier),
@@ -440,6 +479,87 @@ export class ConciliationService {
       });
     }
     return created.id;
+  }
+
+  /**
+   * O que vem depois de a conciliação realizar a parcela provisionada
+   * (01/01/2027): o título passa a Pago quando esta era a última parcela, e
+   * o histórico guarda quem conciliou. Antes o título seguia Pendente e o
+   * histórico parava na baixa, como se ninguém tivesse compensado. Nada aqui
+   * desfaz a conciliação, que já está gravada.
+   */
+  private async afterRealized(
+    kind: 'receivable' | 'payable',
+    installmentId: string,
+    actor: CashActor,
+  ) {
+    try {
+      const history = this.moduleRef.get(FinancialHistoryService, {
+        strict: false,
+      });
+      const select = {
+        installmentNumber: true,
+        amount: true,
+        paidAmount: true,
+        paidDate: true,
+        bankAccount: { select: { name: true } },
+      };
+      if (kind === 'receivable') {
+        const row = await this.prisma.receivableInstallment.findUnique({
+          where: { id: installmentId },
+          select: { ...select, receivableId: true },
+        });
+        if (!row) return;
+        await this.moduleRef
+          .get(ReceivableService, { strict: false })
+          .updateReceivableStatus(row.receivableId);
+        if (!actor.id) return;
+        await history.createReceivableHistory({
+          receivableId: row.receivableId,
+          action: 'COMPENSATE',
+          description: history.getConciliationDescription(
+            row.installmentNumber,
+          ),
+          metadata: {
+            installmentNumber: row.installmentNumber,
+            bankAccountName: row.bankAccount?.name,
+            paidAmount: row.paidAmount ?? row.amount,
+            paidDate: row.paidDate,
+            conciliation: true,
+          },
+          createdBy: actor.id,
+          createdByName: actor.name,
+        });
+        return;
+      }
+      const row = await this.prisma.payableInstallment.findUnique({
+        where: { id: installmentId },
+        select: { ...select, payableId: true },
+      });
+      if (!row) return;
+      await this.moduleRef
+        .get(PayableService, { strict: false })
+        .updatePayableStatus(row.payableId);
+      if (!actor.id) return;
+      await history.createPayableHistory({
+        payableId: row.payableId,
+        action: 'COMPENSATE',
+        description: history.getConciliationDescription(row.installmentNumber),
+        metadata: {
+          installmentNumber: row.installmentNumber,
+          bankAccountName: row.bankAccount?.name,
+          paidAmount: row.paidAmount ?? row.amount,
+          paidDate: row.paidDate,
+          conciliation: true,
+        },
+        createdBy: actor.id,
+        createdByName: actor.name,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Parcela ${installmentId} realizada pela conciliação, mas o registro depois dela falhou: ${error?.message}`,
+      );
+    }
   }
 
   /**
@@ -696,10 +816,7 @@ export class ConciliationService {
         .filter((candidate) => candidate.amount === line.amount)
         .map((candidate) => ({
           candidate,
-          distance: Math.abs(
-            (new Date(candidate.day).getTime() - new Date(day).getTime()) /
-              86400000,
-          ),
+          distance: distanceOf(candidate, day),
         }))
         .filter((option) => option.distance <= SUGGEST_DAYS)
         .sort((a, b) => a.distance - b.distance);
@@ -723,7 +840,9 @@ export class ConciliationService {
         pairs: options.length,
         overrodeDate:
           options[0].reason !== null && best !== byDate[0]?.candidate,
-        businessDays: businessDaysBetween(best.day, day),
+        businessDays: Math.min(
+          ...daysOf(best).map((own) => businessDaysBetween(own, day)),
+        ),
         reason: options[0].reason,
       });
       const matchedNow = decision.status === 'MATCHED';
@@ -906,9 +1025,15 @@ export class ConciliationService {
           [row.id, `Previsto · ${row.payable?.description ?? ''}`] as const,
       ),
     ]);
-    const pool = (await this.candidates(account.id, from, to)).filter(
-      (row) => row.day >= from && row.day <= to,
-    );
+    // O previsto entra na lista pelo dia que cai no período: o da provisão
+    // ou, na parcela provisionada antes de vencer, o do vencimento
+    const inPeriod = (day: string) => day >= from && day <= to;
+    const pool = (await this.candidates(account.id, from, to))
+      .filter((row) => daysOf(row).some(inPeriod))
+      .map(({ dueDay, ...row }) => ({
+        ...row,
+        day: dueDay && inPeriod(dueDay) ? dueDay : row.day,
+      }));
     // As operadoras que depositam nesta conta (12/11/2026): a liquidação do
     // cartão já as sugere
     const settlingCards = await this.prisma.bankAccount.findMany({
@@ -1409,6 +1534,13 @@ export class ConciliationService {
       await releaseHeldSales(this.moduleRef, this.prisma, [
         line.receivableInstallmentId,
       ]);
+      await this.afterRealized(
+        'receivable',
+        line.receivableInstallmentId,
+        actor,
+      );
+    } else if (line.payableInstallmentId) {
+      await this.afterRealized('payable', line.payableInstallmentId, actor);
     }
     await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);
@@ -1575,6 +1707,9 @@ export class ConciliationService {
     });
     if (target.kind === 'receivable') {
       await releaseHeldSales(this.moduleRef, this.prisma, [target.id]);
+    }
+    if (target.kind !== 'transaction') {
+      await this.afterRealized(target.kind, target.id, actor);
     }
     await this.placeOnInvoice(line.bankAccountId, line.importId);
     return this.lineView(id);
@@ -2061,7 +2196,7 @@ export class ConciliationService {
         description: row.description,
         party: row.party,
         installment: row.installment,
-        dueDate: dayOf(row.dueDate),
+        dueDate: calendarDayKey(row.dueDate),
         amount: row.amount,
         difference: value - row.amount,
         differenceLabel:

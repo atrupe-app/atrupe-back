@@ -249,6 +249,9 @@ export class ConditionService {
             select: {
               id: true,
               name: true,
+              // O tipo da forma (CRD, DEB, PIX…): a baixa oferece "todas as
+              // parcelas" no cartão (01/01/2027)
+              code: true,
             },
           },
         },

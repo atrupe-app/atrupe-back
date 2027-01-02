@@ -45,4 +45,12 @@ export class AddOutsourcedItemDto extends PreviewOutsourcedItemDto {
   @Min(0, { message: 'Preço inválido' })
   @ApiProperty({ required: false, example: 29000 })
   price?: number;
+
+  // O setor da venda (01/01/2027), como no legado: para onde a venda e o
+  // custo do terceirizado vão no resultado por setor. Sem ele, o item não
+  // entra em setor nenhum
+  @IsOptional()
+  @IsUUID('4', { message: 'Setor não encontrado' })
+  @ApiProperty({ required: false, description: 'Setor da venda' })
+  sectorId?: string | null;
 }

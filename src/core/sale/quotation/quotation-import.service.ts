@@ -11,6 +11,7 @@ import { add } from 'date-fns';
 import * as fs from 'fs';
 import * as fastCsv from 'fast-csv';
 import { QuotationWorkflowService } from './quotation-workflow.service';
+import { wholeCents } from '../../financial/utils/whole-cents';
 
 /**
  * QuotationImportService
@@ -300,7 +301,9 @@ export class QuotationImportService {
               description: row.referencia || '',
               status: status as QuotationStatus,
               dueDate,
-              totalValue: parseFloat(row.venda_valor_total) * 100 || 0,
+              // Os valores do sistema antigo entram em centavos inteiros
+              // (01/01/2027); só o custo unitário da linha segue com a fração
+              totalValue: wholeCents(parseFloat(row.venda_valor_total) * 100),
               finishedAt:
                 row.venda_data_fechamento &&
                 row.venda_data_fechamento !== '0000-00-00 00:00:00'
@@ -331,8 +334,8 @@ export class QuotationImportService {
               deliveryType: deliveryType as any,
               daysAfterApproval,
               estimatedDate,
-              cost: parseFloat(row.entrega_custo) * 100 || 0,
-              value: parseFloat(row.entrega_valor) * 100 || 0,
+              cost: wholeCents(parseFloat(row.entrega_custo) * 100),
+              value: wholeCents(parseFloat(row.entrega_valor) * 100),
             },
           });
 
@@ -354,14 +357,19 @@ export class QuotationImportService {
             data: {
               quotationId: quotation.id,
               billing: series.billing,
-              totalValue: parseFloat(row.venda_valor_final) * 100 || 0,
-              finalValue:
+              totalValue: wholeCents(parseFloat(row.venda_valor_final) * 100),
+              finalValue: wholeCents(
                 (parseFloat(row.venda_valor_final) -
                   parseFloat(row.venda_valor_desconto)) *
-                  100 || 0,
+                  100,
+              ),
               discountType: 'VALUE',
-              discountValue: parseFloat(row.venda_valor_desconto) * 100 || 0,
-              discountTotal: parseFloat(row.venda_valor_desconto) * 100 || 0,
+              discountValue: wholeCents(
+                parseFloat(row.venda_valor_desconto) * 100,
+              ),
+              discountTotal: wholeCents(
+                parseFloat(row.venda_valor_desconto) * 100,
+              ),
               installmentQty: 1,
               minInstallmentQty: 1,
               maxInstallmentQty: 1,
@@ -374,10 +382,11 @@ export class QuotationImportService {
               quotationPaymentId: quotationPayment.id,
               paymentConditionId: defaultPaymentMethod.id,
               dueDate: quotation.dueDate,
-              value:
+              value: wholeCents(
                 (parseFloat(row.venda_valor_final) -
                   parseFloat(row.venda_valor_desconto)) *
-                  100 || 0,
+                  100,
+              ),
             },
           });
 
@@ -399,12 +408,16 @@ export class QuotationImportService {
                     quotationId: quotation.id,
                     productId: product.id,
                     description: row.vendaitem_referencia,
-                    totalValue: parseFloat(row.vendaitem_valor_item) * 100 || 0,
-                    discount:
-                      parseFloat(row.vendaitem_valor_desconto) * 100 || 0,
+                    totalValue: wholeCents(
+                      parseFloat(row.vendaitem_valor_item) * 100,
+                    ),
+                    discount: wholeCents(
+                      parseFloat(row.vendaitem_valor_desconto) * 100,
+                    ),
                     discountType: 'VALUE',
-                    finalValue:
-                      parseFloat(row.vendaitem_valor_final) * 100 || 0,
+                    finalValue: wholeCents(
+                      parseFloat(row.vendaitem_valor_final) * 100,
+                    ),
                     quantity: parseInt(row.vendaitem_quantidade) || 1,
                   },
                 });
@@ -457,9 +470,12 @@ export class QuotationImportService {
                     width: parseFloat(row.vendaitem_dim_largura) || null,
                     length: parseFloat(row.vendaitem_dim_comprimento) || null,
                     unitCost: parseFloat(row.vendaitem_custo_total) * 100 || 0,
-                    salePrice: parseFloat(row.vendaitem_valor_item) * 100 || 0,
-                    totalValue:
-                      parseFloat(row.vendaitem_valor_total) * 100 || 0,
+                    salePrice: wholeCents(
+                      parseFloat(row.vendaitem_valor_item) * 100,
+                    ),
+                    totalValue: wholeCents(
+                      parseFloat(row.vendaitem_valor_total) * 100,
+                    ),
                   },
                 });
               }

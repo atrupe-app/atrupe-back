@@ -819,6 +819,73 @@ describe('QuotationCrudService', () => {
         expect.objectContaining({ where: { quotationProductId: 'qp-d' } }),
       );
     });
+
+    describe('dinheiro gravado é centavo inteiro (01/01/2027)', () => {
+      // O banner de 1,07 m² a R$ 85,37 o m², como era gravado: R$ 91,354437
+      const perMm2 = 0.008537;
+      const fraction = perMm2 * 1_070_100;
+      const banner = {
+        ...buildProduct('M2'),
+        totalValue: fraction,
+        finalValue: fraction,
+        items: [
+          {
+            productItemId: 'item-M2-1',
+            name: 'Banner',
+            unitKind: 'AREA',
+            width: 1070.1,
+            height: 1000,
+            quantity: 1,
+            unitCost: perMm2,
+            salePrice: fraction,
+            totalValue: fraction,
+          },
+        ],
+      };
+      const original = (product: Record<string, unknown>) =>
+        prisma.quotation.findUnique.mockResolvedValue({
+          ...mockQuotation,
+          seriesId: mockSeriesId,
+          deliveryInfo: {},
+          quotationPayment: {},
+          quotationProduct: [product],
+        });
+      const copied = () => ({
+        item: prisma.quotationProduct.create.mock.calls[0][0].data,
+        line: prisma.quotationProductItem.create.mock.calls[0][0].data,
+      });
+
+      it('a cópia da venda gravada com fração nasce arredondada', async () => {
+        original(banner);
+
+        await service.duplicate(mockQuotationId, {});
+
+        const { item, line } = copied();
+        expect(item).toMatchObject({ totalValue: 9135, finalValue: 9135 });
+        expect(line).toMatchObject({ salePrice: 9135, totalValue: 9135 });
+        // O preço por unidade fica com a fração dele
+        expect(line.unitCost).toBe(perMm2);
+      });
+
+      it('com o preço de hoje: a linha, o item e o desconto em % saem inteiros', async () => {
+        original({ ...banner, discount: 7, discountType: 'PERCENT' });
+        (prisma as any).product = {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'product-M2',
+              items: [{ id: 'item-M2-1', salePrice: perMm2, unitCost: perMm2 }],
+            },
+          ]),
+        };
+
+        await service.duplicate(mockQuotationId, { updatePrices: true });
+
+        const { item, line } = copied();
+        // 7% de R$ 91,35 = R$ 84,9555
+        expect(item).toMatchObject({ totalValue: 9135, finalValue: 8496 });
+        expect(line).toMatchObject({ salePrice: 9135, totalValue: 9135 });
+      });
+    });
   });
 
   describe('getUserIdFromEmployee', () => {

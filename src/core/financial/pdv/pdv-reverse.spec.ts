@@ -21,10 +21,24 @@ describe('PdvService.reverse', () => {
     movements: [],
   };
 
+  const pix = {
+    method: 'PIX',
+    paymentConditionId: 'pix',
+    bankAccountId: 'conta',
+    amount: 1000,
+  };
+
   function setup({
     elsewhere = 0,
     closed = 0,
-  }: { elsewhere?: number; closed?: number } = {}) {
+    parts = [pix] as Record<string, unknown>[],
+    compensated = 0,
+  }: {
+    elsewhere?: number;
+    closed?: number;
+    parts?: Record<string, unknown>[];
+    compensated?: number;
+  } = {}) {
     const tx = {
       cashSessionMovement: {
         create: jest.fn().mockResolvedValue({ id: 'estorno-1' }),
@@ -44,14 +58,7 @@ describe('PdvService.reverse', () => {
           total: 1000,
           paid: 1000,
           cancelled: false,
-          parts: [
-            {
-              method: 'PIX',
-              paymentConditionId: 'pix',
-              bankAccountId: 'conta',
-              amount: 1000,
-            },
-          ],
+          parts,
           quotation: { quotationNumber: 7, series: { code: 'T' } },
         }),
       },
@@ -62,6 +69,9 @@ describe('PdvService.reverse', () => {
           .fn()
           .mockResolvedValueOnce(closed)
           .mockResolvedValueOnce(elsewhere),
+      },
+      receivableInstallment: {
+        count: jest.fn().mockResolvedValue(compensated),
       },
       $transaction: jest.fn(async (fn) => fn(tx)),
     };
@@ -134,5 +144,60 @@ describe('PdvService.reverse', () => {
     await expect(
       service.reverse(operator, 'venda-1', '  ', actor),
     ).rejects.toThrow('justificativa');
+  });
+
+  // 02/01/2027: o cartão parcelado fica em parcelas provisionadas, fora do
+  // movimento do fechamento
+  describe('cartão parcelado', () => {
+    const parcelado = {
+      method: 'CARD',
+      paymentConditionId: 'credito',
+      bankAccountId: 'banco',
+      amount: 600,
+      installments: 3,
+      provisioned: true,
+    };
+    const aVista = {
+      method: 'CARD',
+      paymentConditionId: 'credito',
+      bankAccountId: 'banco',
+      amount: 400,
+    };
+
+    it('o estorno dele fica à parte do cartão à vista, com a marca', async () => {
+      const { service, tx, prisma } = setup({ parts: [parcelado, aVista] });
+      await service.reverse(operator, 'venda-1', 'Cliente desistiu', actor);
+      expect(tx.cashSessionMovement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          kind: 'REVERSAL',
+          parts: [parcelado, aVista],
+        }),
+      });
+      // Nenhuma parcela compensada: pode cancelar
+      expect(prisma.receivableInstallment.count).toHaveBeenCalledWith({
+        where: {
+          receivable: { quotationId: 'orc-1', status: { not: 'CANCELED' } },
+          status: 'PAID',
+          transactionId: { not: null },
+        },
+      });
+    });
+
+    it('com parcela já compensada na conta, pede para desfazer a baixa antes', async () => {
+      const { service, tx } = setup({ parts: [parcelado], compensated: 1 });
+      await expect(
+        service.reverse(operator, 'venda-1', 'Cliente desistiu', actor),
+      ).rejects.toThrow(
+        'Esta venda tem parcela do cartão já compensada na conta: desfaça a baixa dela em Contas a receber antes de cancelar a venda',
+      );
+      expect(tx.cashSessionMovement.create).not.toHaveBeenCalled();
+      expect(tx.pendingSale.update).not.toHaveBeenCalled();
+    });
+
+    it('sem cartão parcelado, nem consulta as parcelas', async () => {
+      const { service, prisma } = setup();
+      await service.reverse(operator, 'venda-1', 'Cliente desistiu', actor);
+      expect(prisma.receivableInstallment.count).not.toHaveBeenCalled();
+    });
   });
 });

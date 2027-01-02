@@ -1,4 +1,6 @@
-import { Prisma } from '@prisma/client';
+import { PaymentStatus, Prisma } from '@prisma/client';
+import { deleteEntryFilesInTx } from '../files/entry-files-cleanup';
+import { resolveTitleStatus } from '../utils/title-status.util';
 
 type Tx = Prisma.TransactionClient;
 
@@ -94,4 +96,141 @@ export async function attachPaidTitle(tx: Tx, input: PaidTitleInput) {
     id: receivable.id,
     installmentId: receivable.installments[0].id,
   };
+}
+
+/**
+ * Desfaz a conta paga de um lançamento que vai ser apagado (a quebra que
+ * sai quando o caixa é reaberto). A conta de uma parcela só, que é como ela
+ * nasce, sai inteira: a parcela, o histórico, os arquivos e a conta. A que o
+ * usuário parcelou depois fica com as outras parcelas: só a da quebra sai, e
+ * o total e a situação do título acompanham. Devolve as chaves dos arquivos,
+ * para saírem do armazenamento depois que a transação fechar.
+ */
+export async function detachPaidTitle(
+  tx: Tx,
+  transactionId: string,
+  actor?: { id: string | null; name: string },
+) {
+  const fileKeys: string[] = [];
+  // A parcela em aberto não tem lançamento (`transactionId` nulo), e o
+  // `NOT` do Prisma não a devolve: sem o `null` escrito, a conta parcelada
+  // parecia ter uma parcela só e era apagada inteira
+  const others = { OR: [{ transactionId: null }, { NOT: { transactionId } }] };
+  const history = {
+    action: 'UPDATE_INSTALLMENTS',
+    description: 'Caixa reaberto: a parcela da quebra saiu desta conta',
+    createdBy: actor?.id as string,
+    createdByName: actor?.name,
+  };
+
+  const payables = await tx.payableInstallment.findMany({
+    where: { transactionId },
+    select: { id: true, payableId: true, amount: true },
+  });
+  for (const id of new Set(payables.map((row) => row.payableId))) {
+    const kept = await tx.payableInstallment.findMany({
+      where: { payableId: id, ...others },
+      orderBy: { installmentNumber: 'asc' },
+      select: { id: true, status: true },
+    });
+    if (kept.length) {
+      const gone = payables.filter((row) => row.payableId === id);
+      await tx.payableInstallment.deleteMany({
+        where: { id: { in: gone.map((row) => row.id) } },
+      });
+      for (const [index, row] of kept.entries()) {
+        await tx.payableInstallment.update({
+          where: { id: row.id },
+          data: { installmentNumber: index + 1 },
+        });
+      }
+      const title = await tx.payable.findUnique({
+        where: { id },
+        select: { totalAmount: true },
+      });
+      const total = remainingTotal(title?.totalAmount, gone);
+      await tx.payable.update({
+        where: { id },
+        data: {
+          installmentQty: kept.length,
+          totalAmount: total,
+          totalValue: total,
+          status: statusOf(kept),
+        },
+      });
+      if (actor?.id) {
+        await tx.payableHistory.create({
+          data: { payableId: id, ...history },
+        });
+      }
+      continue;
+    }
+    await tx.payableInstallment.deleteMany({ where: { payableId: id } });
+    await tx.payableHistory.deleteMany({ where: { payableId: id } });
+    fileKeys.push(...(await deleteEntryFilesInTx(tx, 'PAYABLE', id)));
+    await tx.payable.delete({ where: { id } });
+  }
+
+  const receivables = await tx.receivableInstallment.findMany({
+    where: { transactionId },
+    select: { id: true, receivableId: true, amount: true },
+  });
+  for (const id of new Set(receivables.map((row) => row.receivableId))) {
+    const kept = await tx.receivableInstallment.findMany({
+      where: { receivableId: id, ...others },
+      orderBy: { installmentNumber: 'asc' },
+      select: { id: true, status: true },
+    });
+    if (kept.length) {
+      const gone = receivables.filter((row) => row.receivableId === id);
+      await tx.receivableInstallment.deleteMany({
+        where: { id: { in: gone.map((row) => row.id) } },
+      });
+      for (const [index, row] of kept.entries()) {
+        await tx.receivableInstallment.update({
+          where: { id: row.id },
+          data: { installmentNumber: index + 1 },
+        });
+      }
+      const title = await tx.receivable.findUnique({
+        where: { id },
+        select: { totalAmount: true },
+      });
+      const total = remainingTotal(title?.totalAmount, gone);
+      await tx.receivable.update({
+        where: { id },
+        data: {
+          installmentQty: kept.length,
+          totalAmount: total,
+          totalValue: total,
+          status: statusOf(kept),
+        },
+      });
+      if (actor?.id) {
+        await tx.receivableHistory.create({
+          data: { receivableId: id, ...history },
+        });
+      }
+      continue;
+    }
+    await tx.receivableInstallment.deleteMany({ where: { receivableId: id } });
+    await tx.receivableHistory.deleteMany({ where: { receivableId: id } });
+    fileKeys.push(...(await deleteEntryFilesInTx(tx, 'RECEIVABLE', id)));
+    await tx.receivable.delete({ where: { id } });
+  }
+  return fileKeys;
+}
+
+/** O total do título sem as parcelas que saíram. */
+function remainingTotal(
+  total: number | null | undefined,
+  gone: { amount: number | null }[],
+) {
+  const removed = gone.reduce((sum, row) => sum + (row.amount ?? 0), 0);
+  return Math.max(0, Math.round((total ?? 0) - removed));
+}
+
+/** A situação do título pelas parcelas que ficaram; só provisionadas, em aberto. */
+function statusOf(kept: { status: PaymentStatus }[]): PaymentStatus {
+  return resolveTitleStatus(kept.map((row) => row.status)) ?? 'PENDING';
 }

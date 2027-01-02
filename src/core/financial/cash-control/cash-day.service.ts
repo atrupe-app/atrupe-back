@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
@@ -24,7 +25,10 @@ import {
   toCents,
   toReais,
 } from './cash-ledger';
-import { attachPaidTitle } from './paid-title';
+import { attachPaidTitle, detachPaidTitle } from './paid-title';
+import { attachBreakageTitle } from './breakage-title';
+import { discardEntryFiles } from '../files/entry-files-cleanup';
+import { ProductionStorageService } from '../../production/storage/production-storage.service';
 import {
   AccountMovementsFilterDto,
   CashAdjustmentDto,
@@ -192,7 +196,11 @@ export const dayTotals = (opening: number, movements: Movement[]) => {
  */
 @Injectable()
 export class CashDayService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // Os arquivos da conta da quebra que sai na reabertura (ARQ-1)
+    @Optional() private readonly fileStorage?: ProductionStorageService,
+  ) {}
 
   /** Quem age: o colaborador da empresa, ou o usuário. */
   actorOf(user: { userId?: string; companyId: string }) {
@@ -967,7 +975,7 @@ export class CashDayService {
     await this.prisma.$transaction(async (tx) => {
       if (posted) {
         const amount = Math.abs(toReais(difference));
-        await tx.transaction.create({
+        const row = await tx.transaction.create({
           data: {
             type: difference < 0 ? 'OUTCOME' : 'INCOME',
             kind: difference < 0 ? 'SHORTAGE' : 'OVERAGE',
@@ -980,6 +988,20 @@ export class CashDayService {
             bankAccountId: day.bankAccountId,
             operationDate: day.openingDate,
           },
+          select: { id: true },
+        });
+        // A quebra vira conta paga em "Quebra de caixa": aparece no fluxo e
+        // nos relatórios, como o ajuste (01/01/2027)
+        await attachBreakageTitle(tx, {
+          companyId,
+          transactionId: row.id,
+          type: difference < 0 ? 'OUTCOME' : 'INCOME',
+          amount,
+          date: day.openingDate,
+          bankAccountId: day.bankAccountId,
+          note,
+          actor,
+          origin: 'Lançada pelo fechamento do controle de caixa',
         });
         await tx.cashRegister.update({
           where: { id: day.id },
@@ -1035,8 +1057,27 @@ export class CashDayService {
     const breaks = day.transactions.filter(
       (item) => item.kind === 'SHORTAGE' || item.kind === 'OVERAGE',
     );
+    // A quebra que já foi estornada (o pagamento da conta dela foi desfeito)
+    // fica, com o estorno: apagar só ela contaria o estorno sozinho no saldo
+    const reversed = new Set(
+      breaks.length
+        ? (
+            await this.prisma.transaction.findMany({
+              where: {
+                kind: 'REVERSAL',
+                linkedId: { in: breaks.map((item) => item.id) },
+              },
+              select: { linkedId: true },
+            })
+          ).map((row) => row.linkedId)
+        : [],
+    );
+    const fileKeys: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       for (const item of breaks) {
+        if (reversed.has(item.id)) continue;
+        // A conta paga da quebra sai com ela (01/01/2027)
+        fileKeys.push(...(await detachPaidTitle(tx, item.id, actor)));
         await tx.transaction.delete({ where: { id: item.id } });
         await tx.cashRegister.update({
           where: { id: day.id },
@@ -1063,6 +1104,7 @@ export class CashDayService {
         },
       });
     });
+    await discardEntryFiles(this.prisma, this.fileStorage, fileKeys);
     return this.detail(companyId, id);
   }
 

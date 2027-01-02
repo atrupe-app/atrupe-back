@@ -172,6 +172,128 @@ describe('PaymentService', () => {
       ).rejects.toThrow('Condição de pagamento inválida');
     });
 
+    describe('dinheiro gravado é centavo inteiro (01/01/2027)', () => {
+      const dueDate = (month: number) => `2027-0${month}-10T03:00:00.000Z`;
+      const savedInstallments = () =>
+        prisma.quotationInstallment.createMany.mock.calls[0][0].data as {
+          value: number;
+          additionalFee: number;
+        }[];
+
+      it('o desconto em % chega com fração e é gravado inteiro', async () => {
+        // 7% de R$ 91,35: o desconto dá R$ 6,3945 e o total, R$ 84,9555
+        await service.updatePayment(quotationId, {
+          totalValue: 8495.55,
+          finalValue: 8495.55,
+          discount: {
+            discountType: 'PERCENT',
+            discountValue: 7,
+            discountTotal: 639.45,
+          },
+        });
+
+        const { data } = prisma.quotationPayment.update.mock.calls[0][0];
+        expect(data.totalValue).toBe(8496);
+        expect(data.finalValue).toBe(8496);
+        expect(data.discountTotal).toBe(639);
+        // O percentual fica como foi digitado
+        expect(data.discountValue).toBe(7);
+      });
+
+      it('a comissão em % é gravada inteira, com o percentual como veio', async () => {
+        prisma.commission.create.mockResolvedValue({ id: 'commission-1' });
+        await service.updatePayment(quotationId, {
+          commission: {
+            type: 'SUB',
+            supplier: { label: 'Agência', value: 'supplier-1' },
+            transferMethod: 'SINGLE',
+            commissionType: 'PERCENT',
+            commissionValue: 3.5,
+            // 3,5% de R$ 84,9555
+            totalCommission: 297.34425,
+          },
+        });
+
+        const { data } = prisma.commission.create.mock.calls[0][0];
+        expect(data.totalCommission).toBe(297);
+        expect(data.commissionValue).toBe(3.5);
+      });
+
+      it('R$ 100,00 em 3 vezes: parcelas inteiras, a diferença na última', async () => {
+        await service.updatePayment(quotationId, {
+          paymentConditionId,
+          totalValue: 10000,
+          installments: [1, 2, 3].map((month) => ({
+            dueDate: dueDate(month),
+            amount: 10000 / 3,
+            additionalFee: 0,
+          })),
+        });
+
+        expect(savedInstallments().map((row) => row.value)).toEqual([
+          3333, 3333, 3334,
+        ]);
+      });
+
+      it('a venda por m² com fração fecha no total arredondado', async () => {
+        // 3 × R$ 91,354437 = R$ 274,063311
+        await service.updatePayment(quotationId, {
+          paymentConditionId,
+          totalValue: 27406.3311,
+          installments: [1, 2, 3].map((month) => ({
+            dueDate: dueDate(month),
+            amount: 9135.4437,
+            additionalFee: 12.4,
+          })),
+        });
+
+        const rows = savedInstallments();
+        expect(rows.map((row) => row.value)).toEqual([9135, 9135, 9136]);
+        expect(rows.map((row) => row.additionalFee)).toEqual([12, 12, 12]);
+        const { data } = prisma.quotationPayment.update.mock.calls[0][0];
+        expect(data.totalValue).toBe(27406);
+      });
+
+      it('a entrada e o acréscimo dela são gravados inteiros', async () => {
+        await service.updatePayment(quotationId, {
+          hasDownPayment: true,
+          totalValue: 27406.3311,
+          downPayment: {
+            amount: 9135.4437,
+            additionalFee: 45.6772,
+            dueDate: dueDate(1),
+            paymentConditionId,
+          },
+        });
+
+        const { data } = prisma.quotationPayment.update.mock.calls[0][0];
+        expect(data.downPayment).toBe(9135);
+        expect(data.downPaymentAdditionalFee).toBe(46);
+      });
+
+      it('à vista integral: a entrada de R$ 91,35 cobre a venda de R$ 91,354437', async () => {
+        // A tela mostra R$ 91,35 e é esse o valor digitado na entrada: com a
+        // fração, a entrada "não cobria" o total e a parcela antiga ficava
+        await service.updatePayment(quotationId, {
+          hasDownPayment: true,
+          totalValue: 9135.4437,
+          downPayment: {
+            amount: 9135,
+            dueDate: dueDate(1),
+            paymentConditionId,
+          },
+          installments: [],
+        });
+
+        expect(prisma.quotationInstallment.deleteMany).toHaveBeenCalledWith({
+          where: { quotationPaymentId: 'payment-1' },
+        });
+        const { data } = prisma.quotationPayment.update.mock.calls[0][0];
+        expect(data.installmentQty).toBe(0);
+        expect(data.totalValue).toBe(9135);
+      });
+    });
+
     describe('faturamento definido pelo vendedor (Maicol, 01/12/2026)', () => {
       const billingSaved = () =>
         prisma.quotationPayment.update.mock.calls.at(-1)[0].data.billing;

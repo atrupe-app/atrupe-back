@@ -30,6 +30,8 @@ export const MONEY_COLUMNS = {
     'linesTotal',
     // O preço por unidade do material de venda direta (ORG-1)
     'unitPrice',
+    // O custo do item sem composição, gravado na aprovação (01/01/2027)
+    'ownCost',
   ],
   // A linha acrescentada no item (ORC-5); o custo nem é lido pelo detalhe
   QuotationItemLine: ['price', 'cost'],

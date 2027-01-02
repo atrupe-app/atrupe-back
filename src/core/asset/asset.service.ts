@@ -224,7 +224,9 @@ export const computeAsset = (row: AssetRow, today: Date, pool = 0) => {
   const productivity = productivityOf(input, setups);
   const depreciation = depreciationOf(input, today);
   const status = statusOf(input, today, {
-    sectorByTime: row.sector?.allocationCriterion === 'ACTIVITY_TIME',
+    // O painel de locação não tem tempo de operação para informar
+    sectorByTime:
+      row.unit !== 'DAY' && row.sector?.allocationCriterion === 'ACTIVITY_TIME',
     setups,
   });
   const setupProductivity = new Map(

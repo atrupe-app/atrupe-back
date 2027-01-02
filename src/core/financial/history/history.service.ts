@@ -162,6 +162,15 @@ export class FinancialHistoryService {
     return `Parcela ${installmentNumber} paga`;
   }
 
+  getCompensateDescription(installmentNumber: number): string {
+    return `Parcela ${installmentNumber} compensada`;
+  }
+
+  /** A parcela provisionada que o extrato confirmou, na conciliação. */
+  getConciliationDescription(installmentNumber: number): string {
+    return `Parcela ${installmentNumber} compensada pela conciliação`;
+  }
+
   getUndoPaymentDescription(installmentNumber: number): string {
     return `Pagamento da parcela ${installmentNumber} desfeito`;
   }

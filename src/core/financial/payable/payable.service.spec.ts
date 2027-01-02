@@ -3,7 +3,12 @@ import { PayableService } from './payable.service';
 import { PrismaService } from 'nestjs-prisma';
 import { FinancialHistoryService } from '../history/history.service';
 import { BaseTransactionService } from '../utils/base-transaction.service';
+import { CURRENT_INSTALLMENT_SELECT } from '../utils/current-installment';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  INSTALLMENT_NOT_OPEN,
+  INSTALLMENT_NOT_PROVISIONED,
+} from '../utils/title-status.util';
 
 const mockCompanyId = 'company-uuid-123';
 const mockPayableId = 'payable-uuid-456';
@@ -86,6 +91,7 @@ const createMockHistoryService = () => ({
     .fn()
     .mockReturnValue('Cancelamento desfeito - título reativado'),
   getPayInstallmentDescription: jest.fn().mockReturnValue('Parcela 1 paga'),
+  getCompensateDescription: jest.fn().mockReturnValue('Parcela 1 compensada'),
   getUndoPaymentDescription: jest
     .fn()
     .mockReturnValue('Pagamento da parcela 1 desfeito'),
@@ -390,6 +396,167 @@ describe('PayableService', () => {
     });
   });
 
+  // ─── findAll ───────────────────────────────────────────────────────
+
+  /**
+   * A conta vencida cancelada antes de 01/01/2027 ficou com o título
+   * cancelado e a parcela em aberto no banco. A lista trata essa parcela
+   * como cancelada, como os totais do fluxo (canceled-installment.ts).
+   */
+  /**
+   * A lista montava a parcela da linha sem a forma de pagamento, a conta e o
+   * dia do pagamento: a coluna "Forma de pagamento" saía vazia, a baixa abria
+   * sem a forma e o Compensar abria sem a conta (achado de 01/01/2027). Agora
+   * é a mesma parcela que o Fluxo manda.
+   */
+  describe('findAll: a parcela da linha', () => {
+    it('leva a forma de pagamento, a conta e o dia do pagamento, como no Fluxo', async () => {
+      const day = new Date('2099-03-10T03:00:00.000Z');
+      const paid = new Date('2099-03-01T15:00:00.000Z');
+      const compensated = new Date('2099-03-04T12:00:00.000Z');
+      const row = {
+        id: 'cheque-1',
+        status: 'PAID',
+        amount: 40000,
+        additionalFee: 0,
+        dueDate: day,
+        paidDate: compensated,
+      };
+      prisma.payableInstallment.findMany
+        .mockResolvedValueOnce([
+          {
+            id: 'cheque-1',
+            dueDate: day,
+            paidDate: compensated,
+            provisionDate: paid,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            ...row,
+            payable: {
+              id: 'titulo',
+              status: 'PAID',
+              installments: [
+                {
+                  ...row,
+                  installmentNumber: 1,
+                  paidAmount: 40000,
+                  provisionDate: paid,
+                  paymentCondition: { id: 'pc-cheque', name: 'Cheque' },
+                  bankAccount: {
+                    id: 'conta-1',
+                    name: 'Conta corrente',
+                    bank: { id: 'banco-1', name: 'Banco' },
+                  },
+                },
+              ],
+            },
+          },
+        ]);
+
+      const result: any = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+      } as any);
+
+      expect(result.data[0].transactions[0].currentInstallment).toEqual({
+        id: 'cheque-1',
+        installmentNumber: 1,
+        status: 'PAID',
+        paymentCondition: { id: 'pc-cheque', name: 'Cheque' },
+        bankAccount: { id: 'conta-1', name: 'Conta corrente' },
+        bank: { id: 'banco-1', name: 'Banco' },
+        value: 40000,
+        additionalFee: 0,
+        dueDate: day,
+        paidValue: 40000,
+        // O dia do pagamento e o dia em que compensou na conta
+        paymentDate: paid,
+        compensateDate: compensated,
+        current: true,
+      });
+      // A consulta pede a forma, a conta e o dia do pagamento
+      expect(
+        prisma.payableInstallment.findMany.mock.calls[1][0].select.payable
+          .select.installments.select,
+      ).toBe(CURRENT_INSTALLMENT_SELECT);
+    });
+  });
+
+  describe('findAll: a parcela em aberto de um título cancelado', () => {
+    it('aparece como cancelada, no filtro "Cancelado"', async () => {
+      const day = new Date('2020-03-10T03:00:00.000Z');
+      const row = {
+        id: 'antiga',
+        status: 'PENDING',
+        amount: 70,
+        additionalFee: 0,
+        dueDate: day,
+        paidDate: null,
+      };
+      // Pela data ela seria "Atrasado"
+      baseService.getActualStatus.mockReturnValue('OVERDUE');
+      prisma.payableInstallment.findMany
+        .mockResolvedValueOnce([
+          { id: 'antiga', dueDate: day, paidDate: null, provisionDate: null },
+        ])
+        .mockResolvedValueOnce([
+          {
+            ...row,
+            payable: {
+              id: 'titulo',
+              status: 'CANCELED',
+              installments: [{ ...row, installmentNumber: 1 }],
+            },
+          },
+        ]);
+
+      const result: any = await service.findAll({
+        companyId: mockCompanyId,
+        page: '1',
+        limit: '10',
+        status: 'CANCELED',
+      } as any);
+
+      const line = result.data[0].transactions[0];
+      expect(line.currentInstallment.status).toBe('CANCELED');
+      const where = prisma.payableInstallment.findMany.mock.calls[0][0].where;
+      expect(where.status).toBeUndefined();
+      expect(where.AND).toContainEqual({
+        OR: [
+          { status: 'CANCELED' },
+          {
+            status: { in: ['PENDING', 'OVERDUE'] },
+            payable: { status: 'CANCELED' },
+          },
+        ],
+      });
+    });
+
+    it.each(['PENDING', 'OVERDUE'])(
+      'fica de fora do filtro %s',
+      async (status) => {
+        prisma.payableInstallment.findMany.mockResolvedValue([]);
+
+        await service.findAll({
+          companyId: mockCompanyId,
+          page: '1',
+          limit: '10',
+          status,
+        } as any);
+
+        const where = prisma.payableInstallment.findMany.mock.calls[0][0].where;
+        expect(where.status).toBe('PENDING');
+        expect(where.payable).toMatchObject({
+          companyId: mockCompanyId,
+          status: { not: 'CANCELED' },
+        });
+      },
+    );
+  });
+
   // ─── cancel ────────────────────────────────────────────────────────
 
   describe('cancel', () => {
@@ -438,6 +605,49 @@ describe('PayableService', () => {
 
       expect(result.message).toBe('Conta a pagar cancelada com sucesso.');
       expect(prisma.$transaction).toHaveBeenCalled();
+    });
+
+    it('cancela também a parcela já vencida (antes ela seguia em aberto no banco)', async () => {
+      // O `findOne` devolve a parcela vencida como OVERDUE. Olhando só
+      // PENDING, o título era cancelado e a parcela continuava contando
+      // como vencida no fluxo (achado de 01/01/2027)
+      baseService.applyDynamicStatus.mockImplementation((inst: any) =>
+        inst.id === 'vencida' ? { ...inst, status: 'OVERDUE' } : inst,
+      );
+      prisma.payable.findUnique.mockResolvedValue({
+        id: mockPayableId,
+        status: 'PENDING',
+        quotationId: null,
+        financialType: null,
+        installments: [
+          { id: 'vencida', status: 'PENDING', dueDate: new Date('2020-01-10') },
+          {
+            id: 'a-vencer',
+            status: 'PENDING',
+            dueDate: new Date('2090-01-10'),
+          },
+        ],
+        supplier: {},
+        nature: {},
+        subCategory: null,
+      });
+      prisma.$transaction.mockResolvedValue(undefined);
+
+      await service.cancel(
+        mockPayableId,
+        cancelDto as any,
+        mockUserId,
+        mockUserName,
+      );
+
+      for (const id of ['vencida', 'a-vencer']) {
+        expect(prisma.payableInstallment.update).toHaveBeenCalledWith({
+          where: { id },
+          data: { status: 'CANCELED' },
+        });
+      }
+      // As duas parcelas e o título
+      expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(3);
     });
 
     it('recusa cancelar titulo com parcela ja paga', async () => {
@@ -1004,11 +1214,13 @@ describe('PayableService', () => {
       prisma.$transaction.mockImplementation(async (callback) => {
         const tx = {
           payableInstallment: {
-            update: jest.fn().mockResolvedValue({
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+            findUniqueOrThrow: jest.fn().mockResolvedValue({
               id: mockInstallmentId,
               status: 'PAID',
               paidAmount: 450,
             }),
+            update: jest.fn().mockResolvedValue({}),
             findFirst: jest.fn().mockResolvedValue({
               id: mockInstallmentId,
               paidAmount: 450,
@@ -1108,7 +1320,10 @@ describe('PayableService', () => {
         .mockImplementationOnce(async (callback) => {
           const tx = {
             payableInstallment: {
-              update: jest.fn().mockResolvedValue(mockUpdatedInstallment),
+              updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+              findUniqueOrThrow: jest
+                .fn()
+                .mockResolvedValue(mockUpdatedInstallment),
             },
             payable: { findUnique: jest.fn() },
             bankAccount: {
@@ -1197,6 +1412,307 @@ describe('PayableService', () => {
 
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(result.message).toBe('Parcela paga com sucesso.');
+    });
+
+    it('centavo inteiro: a conta gravada com fração baixa pelo valor da tela, sem diferença (01/01/2027)', async () => {
+      // A comissão em % gravada com R$ 2,9734425: a tela mostra R$ 2,97
+      prisma.payableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        installmentNumber: 1,
+        amount: 297.34425,
+        payableId: mockPayableId,
+        payable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+        },
+      });
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        paymentType: 'PAYMENT',
+      });
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const findUniqueOrThrow = jest.fn().mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PAID',
+        paidAmount: 297,
+        installmentNumber: 1,
+        payableId: mockPayableId,
+      });
+      const cash = {
+        bankAccount: {
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ cashControl: true, kind: 'BANK' }),
+        },
+        cashRegister: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'cash-1',
+            bankAccountId: mockBankAccountId,
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        transaction: { create: jest.fn().mockResolvedValue({}) },
+      };
+      const createReceivable = jest.fn();
+      prisma.$transaction
+        .mockImplementationOnce(async (callback) =>
+          callback({
+            ...cash,
+            payableInstallment: { updateMany, findUniqueOrThrow },
+            payable: { findUnique: jest.fn() },
+            receivable: { create: createReceivable },
+            receivableInstallment: { create: jest.fn() },
+          }),
+        )
+        .mockImplementationOnce(async (callback) =>
+          callback({
+            ...cash,
+            payableInstallment: {
+              findFirst: jest.fn().mockResolvedValue({
+                id: mockInstallmentId,
+                paidAmount: 297,
+                bankAccountId: mockBankAccountId,
+              }),
+              update: jest.fn().mockResolvedValue({}),
+            },
+          }),
+        );
+      prisma.payableInstallment.findMany.mockResolvedValue([
+        { status: 'PAID' },
+      ]);
+      prisma.payable.update.mockResolvedValue({});
+      prisma.payable.findUnique.mockResolvedValue({
+        expenseSource: 'SUPPLIER',
+        financialType: 'MAIN',
+        employeeId: null,
+        referenceDate: new Date(),
+      });
+      prisma.payableInstallment.findUnique.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PAID',
+        paidAmount: 297,
+        amount: 297.34425,
+        installmentNumber: 1,
+        payableId: mockPayableId,
+        dueDate: new Date('2026-04-01'),
+        paidDate: new Date('2026-03-15'),
+        paymentCondition: { id: mockPaymentConditionId, name: 'PIX' },
+        bankAccount: { id: mockBankAccountId, name: 'Main Account' },
+      });
+      baseService.validatePaymentDifference.mockClear();
+
+      await service.payInstallment(mockInstallmentId, {
+        ...payDto,
+        amount: 297.34425,
+        difference: -0.34425,
+      } as any);
+
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: mockInstallmentId, status: 'PENDING' },
+        data: expect.objectContaining({ paidAmount: 297, status: 'PAID' }),
+      });
+      expect(baseService.validatePaymentDifference).not.toHaveBeenCalled();
+      expect(createReceivable).not.toHaveBeenCalled();
+    });
+
+    // Antes a baixa gravava sem olhar a situação: dois pedidos ao mesmo
+    // tempo (duas pessoas, duas abas) passavam os dois e o pagamento saía
+    // duas vezes da conta (01/01/2027)
+    it('duas baixas da mesma parcela ao mesmo tempo: a segunda é recusada e não sai nada da conta', async () => {
+      prisma.payableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        status: 'PENDING',
+        installmentNumber: 1,
+        amount: 500,
+        payableId: mockPayableId,
+        payable: {
+          natureId: mockNatureId,
+          subCategoryId: mockSubCategoryId,
+        },
+      });
+      prisma.bankAccountCashControl.findFirst.mockResolvedValue({
+        bankAccountId: mockBankAccountId,
+        paymentType: 'PAYMENT',
+      });
+      const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+      const findUniqueOrThrow = jest.fn();
+      const createTransaction = jest.fn();
+      prisma.$transaction.mockImplementation(async (callback) =>
+        callback({
+          payableInstallment: { updateMany, findUniqueOrThrow },
+          bankAccount: {
+            findUnique: jest
+              .fn()
+              .mockResolvedValue({ cashControl: true, kind: 'BANK' }),
+          },
+          cashRegister: {
+            findFirst: jest.fn().mockResolvedValue({
+              id: 'cash-1',
+              bankAccountId: mockBankAccountId,
+            }),
+            update: jest.fn(),
+          },
+          transaction: { create: createTransaction },
+        }),
+      );
+      historyService.createPayableHistory.mockClear();
+
+      await expect(
+        service.payInstallment(
+          mockInstallmentId,
+          payDto as any,
+          mockUserId,
+          mockUserName,
+        ),
+      ).rejects.toThrow(INSTALLMENT_NOT_OPEN);
+
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: mockInstallmentId, status: 'PENDING' },
+        data: expect.objectContaining({ status: 'PAID' }),
+      });
+      expect(findUniqueOrThrow).not.toHaveBeenCalled();
+      // Só a transação da baixa rodou: a compensação não chegou a ser chamada
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(createTransaction).not.toHaveBeenCalled();
+      expect(historyService.createPayableHistory).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── compensateInstallment ────────────────────────────────────────
+
+  // O "Compensar" não olhava a situação da parcela (01/01/2027): a que já
+  // estava compensada saía de novo da conta
+  describe('compensateInstallment', () => {
+    const tx = {
+      payableInstallment: {
+        findFirst: jest.fn(),
+        updateMany: jest.fn(),
+        update: jest.fn(),
+      },
+      bankAccount: { findUnique: jest.fn() },
+      cashRegister: { findFirst: jest.fn(), update: jest.fn() },
+      transaction: { create: jest.fn() },
+    };
+    let refresh: jest.SpyInstance;
+    beforeEach(() => {
+      tx.payableInstallment.findFirst.mockReset().mockResolvedValue({
+        id: mockInstallmentId,
+        payableId: mockPayableId,
+        installmentNumber: 2,
+        paidAmount: 500,
+        bankAccountId: mockBankAccountId,
+        bankAccount: { name: 'Banco Sicredi' },
+        payable: { description: 'Aluguel' },
+      });
+      tx.payableInstallment.updateMany
+        .mockReset()
+        .mockResolvedValue({ count: 1 });
+      tx.payableInstallment.update.mockReset().mockResolvedValue({});
+      tx.bankAccount.findUnique
+        .mockReset()
+        .mockResolvedValue({ cashControl: true, kind: 'BANK' });
+      tx.cashRegister.findFirst.mockReset().mockResolvedValue({
+        id: 'cash-1',
+        bankAccountId: mockBankAccountId,
+      });
+      tx.cashRegister.update.mockReset().mockResolvedValue({});
+      tx.transaction.create.mockReset().mockResolvedValue({});
+      prisma.$transaction.mockImplementation(async (callback) => callback(tx));
+      refresh = jest
+        .spyOn(service as any, 'updatePayableStatus')
+        .mockResolvedValue(undefined);
+      historyService.createPayableHistory.mockClear();
+    });
+
+    it('a parcela já compensada é recusada e nada sai da conta', async () => {
+      tx.payableInstallment.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.compensateInstallment(
+          mockInstallmentId,
+          { paidDate: '2026-03-15' } as any,
+          { userId: mockUserId, userName: mockUserName },
+        ),
+      ).rejects.toThrow(INSTALLMENT_NOT_PROVISIONED);
+
+      expect(tx.payableInstallment.updateMany).toHaveBeenCalledWith({
+        where: { id: mockInstallmentId, status: 'PROVISIONED' },
+        data: expect.objectContaining({ status: 'PAID' }),
+      });
+      expect(tx.transaction.create).not.toHaveBeenCalled();
+      expect(tx.cashRegister.update).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(historyService.createPayableHistory).not.toHaveBeenCalled();
+    });
+
+    it('a provisionada sai da conta uma vez, o título é conferido e o histórico guarda quem compensou', async () => {
+      await service.compensateInstallment(
+        mockInstallmentId,
+        { paidDate: '2026-03-15' } as any,
+        { userId: mockUserId, userName: mockUserName },
+      );
+
+      expect(tx.transaction.create).toHaveBeenCalledTimes(1);
+      expect(refresh).toHaveBeenCalledWith(mockPayableId);
+      expect(historyService.createPayableHistory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payableId: mockPayableId,
+          action: 'COMPENSATE',
+          createdBy: mockUserId,
+          createdByName: mockUserName,
+          metadata: expect.objectContaining({
+            installmentNumber: 2,
+            bankAccountName: 'Banco Sicredi',
+            paidAmount: 500,
+          }),
+        }),
+      );
+    });
+
+    it('chamado pela baixa, lança na conta sem conferir de novo: a baixa já pegou a parcela', async () => {
+      await service.compensateInstallment(
+        mockInstallmentId,
+        { paidDate: '2026-03-15' } as any,
+        { afterBaixa: true },
+      );
+
+      expect(tx.payableInstallment.updateMany).not.toHaveBeenCalled();
+      expect(tx.transaction.create).toHaveBeenCalledTimes(1);
+      // O título e o histórico são de quem chamou
+      expect(refresh).not.toHaveBeenCalled();
+      expect(historyService.createPayableHistory).not.toHaveBeenCalled();
+    });
+
+    it('recusa compensar parcela sem pagamento registrado, antes de mexer nela', async () => {
+      tx.payableInstallment.findFirst.mockResolvedValue({
+        id: mockInstallmentId,
+        payableId: mockPayableId,
+        paidAmount: 0,
+        bankAccountId: mockBankAccountId,
+      });
+
+      await expect(
+        service.compensateInstallment(mockInstallmentId, {
+          paidDate: '2026-03-15',
+        } as any),
+      ).rejects.toThrow(
+        'Esta parcela não tem pagamento registrado para compensar.',
+      );
+      expect(tx.payableInstallment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('o registro que falhar depois não desfaz a compensação nem devolve erro', async () => {
+      refresh.mockRejectedValue(new Error('x'));
+
+      await expect(
+        service.compensateInstallment(
+          mockInstallmentId,
+          { paidDate: '2026-03-15' } as any,
+          { userId: mockUserId, userName: mockUserName },
+        ),
+      ).resolves.toBeUndefined();
+      expect(tx.transaction.create).toHaveBeenCalledTimes(1);
     });
   });
 

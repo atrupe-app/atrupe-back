@@ -445,6 +445,16 @@ export class ReceivableController {
         'payment_difference',
       );
     }
+    // O cartão parcelado (01/01/2027): a baixa leva junto as outras
+    // parcelas em aberto do título
+    if (payInstallmentDto.allOpen) {
+      return this.receivableService.payAllOpenInstallments(
+        installmentId,
+        payInstallmentDto,
+        req.user.userId,
+        req.user.name,
+      );
+    }
     return this.receivableService.payInstallment(
       installmentId,
       payInstallmentDto,
@@ -506,6 +516,7 @@ export class ReceivableController {
     await this.receivableService.compensateInstallment(
       installmentId,
       compensateDto,
+      { userId: req.user.userId, userName: req.user.name },
     );
     return { message: 'Compensação realizada com sucesso.' };
   }

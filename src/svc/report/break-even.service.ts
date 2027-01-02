@@ -22,11 +22,17 @@ export class BreakEvenService {
     private readonly pricing: PricingParametersService,
   ) {}
 
-  async ofCompany(companyId: string, filters: SalesReportFilterDto) {
+  /** O período pedido; sem ele, o mês atual. */
+  private periodDates(filters: SalesReportFilterDto) {
     const today = new Date();
-    const startDate =
-      filters.startDate ?? format(startOfMonth(today), 'yyyy-MM-dd');
-    const endDate = filters.endDate ?? format(endOfMonth(today), 'yyyy-MM-dd');
+    return {
+      startDate: filters.startDate ?? format(startOfMonth(today), 'yyyy-MM-dd'),
+      endDate: filters.endDate ?? format(endOfMonth(today), 'yyyy-MM-dd'),
+    };
+  }
+
+  async ofCompany(companyId: string, filters: SalesReportFilterDto) {
+    const { startDate, endDate } = this.periodDates(filters);
     const [snapshot, charges, summary] = await Promise.all([
       this.snapshots.load(companyId),
       this.pricing.chargesOf(companyId),
@@ -42,6 +48,97 @@ export class BreakEvenService {
         sold: summary.approvedTotal,
         ...periodOf(startDate, endDate),
       }),
+    };
+  }
+
+  /**
+   * O ponto de equilíbrio de cada setor, no modelo do relatório de custos do
+   * legado (legado-vivasign-relatorios.md §1; Maicol, 01/01/2027): o custo
+   * do mês do setor na Base de custos, origem por origem, o administrativo
+   * recebido com o percentual, o total e quanto o setor precisa vender para
+   * pagá-lo, ao lado do que vendeu no período. No PRO o ponto é "pelas
+   * vendas" (orientação de 23/09/2026) e a conta é a mesma do ponto da
+   * empresa, mas contra o que o setor cobrou pelo próprio trabalho (máquina
+   * e mão de obra): o material e o terceirizado são custo variável da venda
+   * e saem à parte, como no legado ("os equipamentos e custos do setor nem
+   * sempre se pagam", Maicol, 01/01/2027). O setor administrativo não tem ponto: o custo dele é o que os
+   * produtivos recebem no rateio. Só entra o setor com custo ou com venda.
+   */
+  async bySector(companyId: string, filters: SalesReportFilterDto) {
+    const { startDate, endDate } = this.periodDates(filters);
+    const [snapshot, charges, results] = await Promise.all([
+      this.snapshots.load(companyId),
+      this.pricing.chargesOf(companyId),
+      this.reports.getSectorResults(
+        companyId,
+        { startDate, endDate },
+        { withCost: true },
+      ),
+    ]);
+    const salesBySector = new Map(
+      results.sectors.map((sector) => [sector.id, sector]),
+    );
+    const period = periodOf(startDate, endDate);
+    const chargesTotal = chargesTotalOf(charges);
+    return {
+      referenceMonth: snapshot.referenceMonth,
+      startDate,
+      endDate,
+      ...period,
+      chargesPercent: Math.round(chargesTotal) / 10,
+      isDistributing: snapshot.costs.isDistributing,
+      // A empresa inteira, para o par de barras "despesas e receitas" no
+      // formato do legado (Vendas × Empresa, legado-vivasign-relatorios.md
+      // §2; Maicol, 01/01/2027): o custo do mês da Base de custos (produtivo
+      // + administrativo, o mesmo do ponto da empresa), tudo o que foi
+      // vendido no período e o custo do material e do terceirizado gravado
+      // nessas vendas. Inclui a venda sem setor, que não está nas linhas
+      company: {
+        fixedCost: summaryOf(snapshot.costs).total,
+        sold: Math.round(results.generalTotal),
+        materialCost: Math.round(results.generalMaterial?.cost ?? 0),
+        outsourcedCost: Math.round(results.generalOutsourced?.cost ?? 0),
+      },
+      sectors: snapshot.costs.sectors
+        .map((sector) => {
+          const sales = salesBySector.get(sector.id);
+          const none = { value: 0, cost: 0 };
+          const work = sales?.work ?? none;
+          // O que o setor cobrou pelo próprio trabalho: é o que paga o
+          // equipamento e o custo do setor. O material e o terceirizado
+          // são custo variável da venda e ficam à parte
+          const sold = work.value;
+          return {
+            id: sector.id,
+            name: sector.name,
+            nature: sector.nature,
+            labor: sector.labor,
+            assets: sector.assets,
+            depreciation: sector.depreciation,
+            other: sector.other,
+            ownCost: sector.ownCost,
+            percentage: sector.percentage,
+            receivedCost: sector.receivedCost,
+            totalCost: sector.totalCost,
+            sold,
+            work,
+            material: sales?.material ?? none,
+            outsourced: sales?.outsourced ?? none,
+            soldTotal: Math.round(sales?.value ?? 0),
+            breakEven:
+              sector.nature === 'PRODUCTIVE'
+                ? breakEvenOf({
+                    fixedCost: sector.totalCost ?? 0,
+                    charges: chargesTotal,
+                    sold,
+                    ...period,
+                  })
+                : null,
+          };
+        })
+        .filter(
+          (sector) => (sector.totalCost ?? 0) > 0 || sector.soldTotal > 0,
+        ),
     };
   }
 }

@@ -81,6 +81,17 @@ export class BankAccountCashControlDto {
     required: false,
   })
   isDefault?: boolean;
+
+  // "Compensar sozinho na data" (01/01/2027): só vale na regra que provisiona
+  // o recebimento. Sem o campo, a regra que já existe mantém o que tinha
+  @IsOptional()
+  @IsBoolean()
+  @ApiProperty({
+    description:
+      'Na data de cada parcela, a provisionada vira paga sozinha (só com incomeType PROVISION)',
+    required: false,
+  })
+  autoCompensate?: boolean;
 }
 
 export class CreateBankAccountDto {

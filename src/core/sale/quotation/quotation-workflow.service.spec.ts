@@ -158,6 +158,8 @@ const createMockPrismaService = () => ({
   // Os passos de depois da aprovação (Fase 4.3)
   quotationProduct: {
     findMany: jest.fn().mockResolvedValue([]),
+    // O custo do item sem composição, gravado na aprovação (01/01/2027)
+    update: jest.fn(),
   },
   quotationItemSnapshot: {
     count: jest.fn().mockResolvedValue(0),
@@ -333,6 +335,70 @@ describe('QuotationWorkflowService', () => {
         supplierId: 'sup-2',
         supplierName: 'Acrílicos Sul',
       });
+    });
+
+    it('depois da aprovação vale o custo gravado no item, não o do cadastro de hoje', async () => {
+      prisma.quotationProduct.findMany.mockResolvedValue([
+        outsourcedItem({ ownCost: 150000 }),
+      ]);
+
+      const [entry] = await service.outsourcedCosts(mockQuotationId);
+      expect(entry.cost).toBe(150000);
+    });
+  });
+
+  // O custo do item sem composição faz parte do retrato da venda (Maicol,
+  // 01/01/2027): o terceirizado e o material de venda direta ficam com o
+  // custo do cadastro no momento da aprovação
+  describe('freezeOwnCosts', () => {
+    it('grava o custo do produto terceirizado e do material de venda direta', async () => {
+      prisma.quotationProduct.findMany.mockResolvedValue([
+        {
+          id: 'qp-terceiro',
+          quantity: 1,
+          materialId: null,
+          product: { isOutsourced: true, outsourcedCost: 5000 },
+          material: null,
+          materialVariation: null,
+          items: [{ unitKind: 'UNITY', quantity: 2 }],
+        },
+        {
+          id: 'qp-material',
+          quantity: 3,
+          materialId: 'm-1',
+          product: null,
+          material: { cost: 1000, unit: 'M2' },
+          materialVariation: { cost: 1200 },
+          items: [],
+        },
+        // Sem custo no cadastro: nada é gravado
+        {
+          id: 'qp-sem-custo',
+          quantity: 1,
+          materialId: 'm-2',
+          product: null,
+          material: { cost: null, unit: 'UN' },
+          materialVariation: null,
+          items: [],
+        },
+      ]);
+
+      await (service as any).freezeOwnCosts(mockQuotationId);
+
+      // Só o que ainda não tem valor e não tem retrato de composição
+      expect(prisma.quotationProduct.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            quotationId: mockQuotationId,
+            ownCost: null,
+            snapshot: { is: null },
+          }),
+        }),
+      );
+      expect(prisma.quotationProduct.update.mock.calls).toEqual([
+        [{ where: { id: 'qp-terceiro' }, data: { ownCost: 10000 } }],
+        [{ where: { id: 'qp-material' }, data: { ownCost: 3600 } }],
+      ]);
     });
   });
 
@@ -920,6 +986,34 @@ describe('QuotationWorkflowService', () => {
       expect(
         mockFinancialService.generateReceivableFromQuotation,
       ).not.toHaveBeenCalled();
+    });
+
+    // "Receber R$ X à vista" (02/01/2027): a venda inteira na entrada, sem
+    // parcelas, é condição de pagamento; desatualizada, não é
+    it('paga inteira à vista aprova; com o total alterado depois, não', async () => {
+      const upfront = (totalValue: number) =>
+        prisma.quotation.findUnique.mockImplementation(async (args) =>
+          args.select
+            ? currentQuotation({
+                totalValue,
+                quotationPayment: {
+                  billing: 'ON_ORDER',
+                  downPayment: 50000,
+                  downPaymentDueDate: new Date(),
+                  _count: { quotationInstallment: 0 },
+                },
+              })
+            : { ...mockQuotation, quotationProduct: [], deliveryInfo: null },
+        );
+
+      upfront(60000);
+      await expect(
+        service.approve(mockQuotationId, mockUserId),
+      ).rejects.toThrow(new BadRequestException(PAYMENT_CONDITION_REQUIRED));
+
+      upfront(50000);
+      await service.approve(mockQuotationId, mockUserId);
+      expect(committed).toContain('quotation:APPROVED');
     });
 
     // A entrada com valor e sem vencimento faria o financeiro falhar dentro

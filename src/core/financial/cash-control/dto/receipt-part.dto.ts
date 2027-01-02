@@ -40,7 +40,7 @@ export class ReceiptPartDto {
 
   @ApiPropertyOptional({
     description:
-      'Cartão: em quantas parcelas a operadora cobrou (padrão 1); a taxa prevista no fechamento é a dessa linha da forma',
+      'Cartão: em quantas parcelas (padrão 1), até o máximo do cadastro da forma. Com duas ou mais, o valor entra no a receber em parcelas, uma a cada intervalo da forma; a taxa prevista é a dessa linha da forma',
     minimum: 1,
     maximum: 24,
   })

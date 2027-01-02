@@ -342,7 +342,8 @@ export async function ongoingRentals(
       rentalStart: true,
       rentalEnd: true,
       rentalDays: true,
-      product: { select: { name: true } },
+      imageUrl: true,
+      product: { select: { name: true, imageUrl: true } },
       variation: { select: { name: true } },
       quotation: {
         select: {
@@ -365,6 +366,8 @@ export async function ongoingRentals(
     return {
       id: row.id,
       name: row.description || row.product?.name || 'Locação',
+      // A imagem do item no orçamento ou, sem ela, a do produto
+      imageUrl: row.imageUrl || row.product?.imageUrl || null,
       period: row.variation?.name ?? null,
       quantity: row.quantity,
       client: row.quotation.client?.name ?? null,

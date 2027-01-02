@@ -15,9 +15,23 @@ export interface ProductSoldItem {
   /** Unidade comercial, a mesma que vai na NF-e: M2, UN, M, KG… */
   unit: string;
   value: number;
+  /**
+   * O custo gravado nas vendas e o que sobra (01/01/2027): só com a base de
+   * custos no plano e a permissão do resultado da venda
+   */
+  cost?: number;
+  result?: number;
+  /**
+   * Quanto da venda está sem custo conhecido (02/01/2027): a tela mostra um
+   * traço no custo que não se sabe e avisa o valor. Vem junto com o custo
+   */
+  unknownCostValue?: number;
 }
 
 export interface ProductsSoldResponse {
   products: ProductSoldItem[];
   totalValue: number;
+  totalCost?: number;
+  totalResult?: number;
+  totalUnknownCostValue?: number;
 }

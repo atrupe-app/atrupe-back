@@ -195,6 +195,8 @@ export type EngineVariation = {
    * impressos em cor e quantos em preto.
    */
   print?: VariationPrint | null;
+  /** Os dias do período, na variação do produto de locação */
+  rentalDays?: number;
 };
 
 export type VariationPrint = {
@@ -226,6 +228,12 @@ export type EngineAssembly = {
    * folha inteira.
    */
   print?: { bleedMm: number; setupSheets: number; pieceIsSheet: boolean };
+  /**
+   * Os dias do período do produto de locação (área 14, 01/01/2027): a
+   * máquina medida em dias (o painel) entra pelos dias alugados. Nulo no
+   * produto que não é de locação.
+   */
+  rentalDays?: number;
 };
 
 export type SheetYield = {
